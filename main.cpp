@@ -81,6 +81,7 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
         else throw runtime_error("Opcion desconocida "+key);
     }
+    require(!(o.stripes&&o.subpel),"Elige --franjas o --subpel");
     require(!o.narrow||o.stripes,"--i16 requiere --franjas");
     if(o.fuse&&!o.transform&&!o.transform16&&!o.transform32)o.transform=128;
     bool bench=o.mode=="banco";

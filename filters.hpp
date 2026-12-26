@@ -15,6 +15,27 @@ struct StripeStats {
     bool local=false;
     double dispatchMs=0;
 };
+struct StripePolicy {
+    std::mutex mutex;
+    std::atomic<unsigned> pending{0},stride{1},busy{0};
+    unsigned samples=0;
+    double cpu=0,gpu=0;
+    void reset(){pending=0;stride=1;busy=0;samples=0;cpu=gpu=0;}
+    void observe(double host,double device){
+        std::lock_guard<std::mutex> lk(mutex);
+        // Ignore the first pipeline creation. Hysteresis limits oscillation.
+        if(samples++){
+            double weight=samples==2?1.:0.25;
+            cpu+=weight*(host-cpu);gpu+=weight*(device-gpu);
+            if(samples>=4){
+                if(gpu>cpu*3)stride=16384;
+                else if(gpu>cpu*1.1)stride=1024;
+                else if(gpu<cpu*0.93)stride=1;
+            }
+        }
+    }
+};
+inline StripePolicy stripePolicy;
 inline bool narrowStripe=false;
 inline StripeStats stripes;
 inline std::atomic<unsigned> stripeLimit{0},stripeIssued{0},stripeErrors{0};

@@ -16,7 +16,17 @@
     if(prevLineX)count=std::min(count,(prevLineX->load()-x0+blockSize-1)/blockSize);
     if(count<8)return 0;
     const int w=blockSize,h=std::min<int>(blockSize,orig.Y().height-blockY)&~7;
+    auto& policy=::filters::stripePolicy;
+    const bool adapt=::filters::dynamicMode&&!::filters::audit;
+    if(adapt){
+      thread_local unsigned tick=0;
+      if(++tick%policy.stride.load(std::memory_order_relaxed))return 0;
+      if(policy.pending.load(std::memory_order_relaxed)>=2){++policy.busy;return 0;}
+    }
     if(!h||::filters::stripeIssued.fetch_add(1)>=limit)return 0;
+    struct Load { Load(){++::filters::stripePolicy.pending;} ~Load(){--::filters::stripePolicy.pending;} } load;
+    const auto begin=::trace::Clock::now();
+    double integerMs=0;
     const int taps=m_lowResFltSearch?4:6;
     const int radius=m_searchPttrn?6:12,delta=m_searchPttrn==2?6:4;
     const int side=2*radius/delta+1,first=side*side-(side&1);
@@ -33,7 +43,9 @@
     const CPelBuf ref=buffer.Y();
     for(int b=0;b<count;++b){
       int bx=x0+b*blockSize;
+      auto before=::trace::Clock::now();
       integerStart(bx,0,1,planned[b]);
+      integerMs+=::trace::elapsed(before);
       const auto& v=planned[b].best;
       data.push_back(int16_t(v.x&15));data.push_back(int16_t(v.y&15));
       data.push_back(int16_t(v.error&65535));data.push_back(int16_t(v.error>>16));
@@ -48,6 +60,24 @@
     }
     std::vector<int> result;
     if(!::filters::refine(data,unsigned(count),result))return 0;
+    double deviceMs=::trace::elapsed(begin)-integerMs;
+    if(adapt){
+      auto start=::trace::Clock::now();
+      for(int b=0;b<count;++b){
+        auto& v=planned[b].best;
+        MotionVector oracle;
+        oracle.set(v.x,v.y,v.error);
+        FilteredColumns columns;
+        for(int l=0;l<3;l++){
+          MotionVector center;
+          center.set(oracle.x,oracle.y,oracle.error);
+          testSubpelLattice(orig,buffer,refMargin,x0+b*blockSize,blockY,blockSize,center,l?3-l:radius,l?3-l:delta,columns,oracle);
+        }
+        auto* r=result.data()+b*3;
+        if(oracle.x!=(v.x&~15)+r[0]||oracle.y!=(v.y&~15)+r[1]||oracle.error!=r[2])++::filters::stripeErrors;
+      }
+      policy.observe(::trace::elapsed(start)/count,deviceMs/count);
+    }
     for(int b=0;b<count;++b){
       auto& v=planned[b].best;
       const int* r=result.data()+b*(check?67:3);
