@@ -15,7 +15,7 @@ struct Buffer {
     vk::UniqueDeviceMemory mem;
     vk::UniqueBuffer buf;
     void *ptr=nullptr;
-    bool cached=false;
+    bool local=false,cached=false;
     void create(vk::Device dev, vk::PhysicalDevice phys, size_t n, bool readback=false){
         buf=dev.createBufferUnique({{},n,vk::BufferUsageFlagBits::eStorageBuffer});
         auto req=dev.getBufferMemoryRequirements(*buf);
@@ -31,6 +31,7 @@ struct Buffer {
             }
         }
         if(best<0)throw std::runtime_error("memory type");
+        local=bool(props.memoryTypes[best].propertyFlags&vk::MemoryPropertyFlagBits::eDeviceLocal);
         cached=bool(props.memoryTypes[best].propertyFlags&vk::MemoryPropertyFlagBits::eHostCached);
         mem=dev.allocateMemoryUnique({req.size,uint32_t(best)});
         dev.bindBufferMemory(*buf,*mem,0);
@@ -54,7 +55,7 @@ struct Engine {
     double period=0;
     std::string name;
     vk::CommandBuffer cb;
-    static constexpr size_t IN=32u<<20,OUT=2u<<20;
+    static constexpr size_t IN=112u<<20,OUT=3u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
     explicit Engine(bool raster=false){
@@ -79,7 +80,7 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
-        input.create(*dev,phys,IN);output.create(*dev,phys,OUT,raster);
+        input.create(*dev,phys,raster?IN:32u<<20);output.create(*dev,phys,OUT,raster);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -87,7 +88,7 @@ struct Engine {
         vk::DescriptorPoolSize ps(type,2);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,IN},{*output.buf,0,OUT}};
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?IN:32u<<20},{*output.buf,0,OUT}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]}};
         dev->updateDescriptorSets(2,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));
@@ -115,7 +116,7 @@ struct Engine {
         v.gpu=name;
         const size_t size=size_t(p.w)*p.h;
         size_t count=size_t(nx)*ny*(planes.size()-1);
-        if(size*planes.size()*2>IN||count*sizeof(Match)>OUT)throw std::runtime_error("batch too large");
+        if(size*planes.size()*2>(32u<<20)||count*sizeof(Match)>OUT)throw std::runtime_error("batch too large");
         auto dst=static_cast<int16_t*>(input.ptr);
         for(auto plane:planes)for(uint32_t y=0;y<p.h;y++){
             std::memcpy(dst,plane.p+y*plane.pitch,p.w*2);
@@ -143,6 +144,13 @@ struct Engine {
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
         cb.dispatch(nx,ny,nz);
+        if(p.block==0){
+            vk::MemoryBarrier compute(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+            cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&compute,0,nullptr,0,nullptr);
+            p.block=1;
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            cb.dispatch(1,ny,1);
+        }
         if(timestamps)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
         vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);

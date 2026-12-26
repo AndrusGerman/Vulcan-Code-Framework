@@ -135,7 +135,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
         {"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
         {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
-        {"errors",tz.mismatch},{"histogram",tz.histogram}};
+        {"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};
     e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};
     trace::active=false;
     cout<<e.report["mode"]<<" "<<d.n<<" frames, "<<wall/1000<<" s, "<<d.n*1000/wall<<" fps"<<endl;

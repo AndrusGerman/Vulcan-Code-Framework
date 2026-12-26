@@ -2,28 +2,55 @@
 // X selects a raster candidate, Y an independent coding unit. One workgroup
 // computes the exact 10-bit SAD for one displacement, including row subsampling.
 layout(local_size_x=64) in;
-layout(std430,binding=0) readonly buffer Source { uint src[]; };
+layout(std430,binding=0) buffer Source { uint src[]; };
 layout(std430,binding=1) writeonly buffer Costs { uint result[]; };
-shared uint partial[64];
+layout(push_constant) uniform Config { uint audit; uint mode; uint phase; uint unused; } pc;
+shared uint partial[64],idx[64];
+const uint scratch=1024u*1024u;
 // Bidirectional predictions can produce negative signed Pel values.
 int pixel(uint i) { return bitfieldExtract(int(src[i>>1]),int((i&1u)*16u),16); }
 void main(){
     uint hdr=gl_WorkGroupID.y*12u;
     uint k=gl_WorkGroupID.x;
-    if(k>=src[hdr])return;
+
     uint columns=src[hdr+1], stepSize=src[hdr+2];
     uint w=src[hdr+3], rows=src[hdr+4], stride=src[hdr+5];
     uint origin=src[hdr+6], shift=src[hdr+8];
-    uint ref=src[hdr+7]+(k%columns)*stepSize+(k/columns)*stepSize*stride;
     uint lane=gl_LocalInvocationIndex;
+    uint base=scratch+src[hdr+9];
+    uint table=src[hdr+11];
+    if(pc.phase==1u){
+        uint best=0xffffffffu,win=0xffffffffu;
+        for(uint i=lane;i<src[hdr];i+=64u){
+            uint bits=src[table+i%columns]+src[table+columns+i/columns];
+            uint cost=src[base+i]+src[table+columns+src[hdr]/columns+bits];
+            if(cost<best){best=cost;win=i;}
+        }
+        partial[lane]=best;idx[lane]=win;
+        for(uint n=32u;n>0u;n>>=1){
+            barrier();
+            if(lane<n && (partial[lane+n]<partial[lane] ||
+               (partial[lane+n]==partial[lane] && idx[lane+n]<idx[lane]))){
+                partial[lane]=partial[lane+n];idx[lane]=idx[lane+n];
+            }
+        }
+        if(lane==0u){result[2u*gl_WorkGroupID.y]=idx[0];result[2u*gl_WorkGroupID.y+1u]=src[base+idx[0]];}
+        return;
+    }
+    if(k>=src[hdr])return;
+    uint ref=src[hdr+7]+(k/columns)*stepSize;
     uint sum=0u;
     for(uint i=lane;i<w*rows;i+=64u){
-        sum+=uint(abs(pixel(origin+i)-pixel(ref+((i/w)<<shift)*stride+(i%w))));
+        sum+=uint(abs(pixel(origin+i)-pixel(src[ref+((i/w)<<shift)]+(k%columns)*stepSize+(i%w))));
     }
     partial[lane]=sum;
     for(uint n=32u;n>0u;n>>=1){
         barrier();
         if(lane<n)partial[lane]+=partial[lane+n];
     }
-    if(lane==0u)result[src[hdr+9]+k]=(partial[0]<<shift)>>src[hdr+10];
+    if(lane==0u){
+        uint sad=(partial[0]<<shift)>>src[hdr+10];
+        src[base+k]=sad;
+        if(pc.audit!=0u)result[32u+src[hdr+9]+k]=sad;
+    }
 }
