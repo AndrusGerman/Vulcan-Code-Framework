@@ -2,6 +2,7 @@
 #include "gpu.hpp"
 #include <condition_variable>
 #include <deque>
+#include <unordered_set>
 #include <algorithm>
 #include <atomic>
 namespace raster {
@@ -16,6 +17,7 @@ std::condition_variable ready;
 std::deque<Job*> queue;
 bool busy[2]{};
 Stats stats;
+std::unordered_set<int> frames;
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
@@ -104,7 +106,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
 }
 }
 void reset(){
-    stats={};accepted=0;for(auto& i:distribution)i=0;
+    frames.clear();stats={};accepted=0;for(auto& i:distribution)i=0;
 }
 Stats snapshot(){
     Stats s=stats;
@@ -140,9 +142,15 @@ bool evaluate(const Grid& g,Answer& out){
         if(busy[1-slot])++stats.parallel;
         Job* group[capacity]{};
         unsigned n=0;
-        while(!queue.empty()&&n<capacity){
-            group[n++]=queue.front();queue.pop_front();
+        // Never wait for a complete picture: refinements consume the winner
+        // immediately. Drain every ready scan of the oldest picture first.
+        for(auto it=queue.begin();it!=queue.end() && n<capacity;){
+            if((*it)->g.poc!=me.g.poc){++it;continue;}
+            group[n++]=*it;
+            it=queue.erase(it);
         }
+        frames.insert(me.g.poc);
+        stats.frames=frames.size();
         lk.unlock();
         bool success=true;
         Result amount{};

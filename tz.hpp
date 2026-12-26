@@ -9,10 +9,12 @@ struct Grid {
     const int16_t* ref;
     ptrdiff_t srcPitch,refPitch;
     unsigned w,h,columns,lines,step,shift,precision;
+    int poc;
     uint32_t xb[769]{},yb[769]{},price[129]{};
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t frames=0;
     uint64_t pruned=0,parallel=0;
     uint64_t hits=0,misses=0;
     uint64_t audited=0,mismatch=0;
