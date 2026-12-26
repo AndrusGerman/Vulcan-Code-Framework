@@ -47,7 +47,7 @@ void main(){
         }
         uint lowest=subgroupMin(best);
         uint first=subgroupMin(best==lowest?win:0xffffffffu);
-        uint pruned=subgroupAdd(skips);
+        uint pruned=pc.mode!=0u?subgroupAdd(skips):0u;
         if(lane==0u){
             if(pc.mode!=0u)result[32u+row]=pruned;
             result[2u*row]=first;
@@ -83,9 +83,14 @@ void main(){
             }
         }
     }
+    // TZ widths are powers of two. Convert the index to row/column once
+    // per pair without general integer division in the hot loop.
+    uint logW=uint(findLSB(w));
+    bool regular=(1u<<logW)==w;
     uint sum=0;
     for(uint i=2u*lane;i<n;i+=64u){
-        uint ref=src[refs+((i/w)<<shift)]+x*stepSize+i%w;
+        uint line=regular?i>>logW:i/w;
+        uint ref=src[refs+(line<<shift)]+x*stepSize+(i-line*w);
         ivec2 delta=abs(pairAt(origin+i)-pairAt(ref));
         sum+=uint(delta.x+delta.y);
         // A strict bound preserves ties. This branch is uniform for all
