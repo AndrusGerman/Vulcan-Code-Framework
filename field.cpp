@@ -16,6 +16,7 @@ struct Map {
 struct Job {
     std::shared_ptr<Map> map;
     unsigned id[3]{};
+    bool direct[3]{};
     std::unique_ptr<int16_t[]> data[3];
 };
 struct Key {int poc=INT_MIN; unsigned w=0,h=0; uint64_t age=0;};
@@ -26,6 +27,9 @@ struct State {
     std::deque<Job> queue;
     std::shared_ptr<Map> maps[32];
     Key keys[slots];
+    unsigned pins[slots]{};
+    int16_t* mapped=nullptr;
+    std::unique_ptr<motionvk::Engine> engine;
     std::atomic<int> pending[64];
     bool stop=false,audit=false;
     std::atomic<bool> failed{false};
@@ -65,7 +69,12 @@ void work(){
         static const uint32_t code[]=
 #include "field.inc"
         ;
-        motionvk::Engine engine(false,code,sizeof(code));
+        s.engine=std::make_unique<motionvk::Engine>(false,code,sizeof(code));
+        auto& engine=*s.engine;
+        if(!s.audit){
+            std::lock_guard<std::mutex> lock(s.mu);
+            s.mapped=static_cast<int16_t*>(engine.input.ptr);
+        }
         auto& v=trace::vkdata;
         v.gpu=engine.name;v.setup=engine.setupMs;
         s.stats.local=engine.input.local;
@@ -83,14 +92,19 @@ void work(){
             unsigned packed=0,cols=(m.w+31)/32,rows=(m.h+31)/32;
             for(unsigned i=0;i<=m.n;i++){
                 unsigned id=j.id[i];packed|=id<<(4*i);
-                if(!j.data[i]){++s.stats.hits;continue;}
+                if(!j.direct[i]&&!j.data[i]){++s.stats.hits;continue;}
                 auto bytes=size_t(m.w)*m.h*2;
-                std::memcpy(static_cast<int16_t*>(engine.input.ptr)+capacity*id,j.data[i].get(),bytes);
+                if(j.direct[i])++s.stats.direct;
+                else std::memcpy(static_cast<int16_t*>(engine.input.ptr)+capacity*id,j.data[i].get(),bytes);
                 s.stats.bytes+=bytes;++s.stats.uploads;
                 if(s.audit)shadow[id]=std::move(j.data[i]);
             }
             v.upload+=trace::elapsed(start);
             engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
+            {
+                std::lock_guard<std::mutex> lock(s.mu);
+                for(unsigned i=0;i<=m.n;i++)--s.pins[j.id[i]];
+            }
             start=trace::Clock::now();
             m.data.resize(cols*rows*m.n);
             std::memcpy(m.data.data(),engine.output.ptr,m.data.size()*sizeof(MV));
@@ -144,7 +158,7 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
         j.map=std::make_shared<Map>();
         auto& m=*j.map;m.w=w;m.h=h;m.n=n;m.poc=original.poc;
         // Slots follow FIFO execution order. A hit can reference a queued upload.
-        // The producer only writes private snapshots, never in-flight VRAM.
+        // Pin through fence completion. Queue a private snapshot on conflict.
         for(unsigned i=0;i<=n;i++){
             auto plane=i?refs[i-1]:original;
             if(i)m.ref[i-1]=plane.poc;
@@ -157,9 +171,12 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
             j.id[i]=id;
             auto& key=s.keys[id];
             if(key.poc!=plane.poc||key.w!=w||key.h!=h){
-                auto* dst=new int16_t[w*h];j.data[i].reset(dst);
+                j.direct[i]=s.mapped&&!s.pins[id];
+                if(!j.direct[i])j.data[i].reset(new int16_t[w*h]);
+                auto* dst=j.direct[i]?s.mapped+capacity*id:j.data[i].get();
                 for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,plane.p+y*plane.pitch,w*2);
             }
+            ++s.pins[id];
             key={plane.poc,w,h,1+s.stats.accepted};
         }
         s.queue.push_back(std::move(j));++s.stats.accepted;

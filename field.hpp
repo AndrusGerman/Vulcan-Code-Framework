@@ -7,7 +7,7 @@ namespace field {
 struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;};
 struct MV {int x,y,sad,still;};
 struct Stats {
-    uint64_t accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
+    uint64_t direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool local=false,failed=false;
     double copyMs=0;
     int sample=-1,reference=-1;
