@@ -11,6 +11,7 @@ field_bw.inc
 /tz.inc
 /wave.inc
 /filters.inc
+/bounds.inc
 /lattice.inc
 /lattice16.inc
 /labels.inc

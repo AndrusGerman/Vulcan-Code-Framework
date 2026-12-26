@@ -252,6 +252,16 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
+        if(p.block==65533){
+            const auto stage=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+            for(p.step=0;p.step<2;++p.step){
+                cb.pushConstants(*layout,stage,0,sizeof(p),&p);
+                cb.dispatch(((p.step?p.w:p.h)+63)/64,1,1);
+                cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+            }
+            cb.pushConstants(*layout,stage,0,sizeof(p),&p);
+        }
         if(p.block==65534){
             auto levels=p;levels.block=65533;
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(levels),&levels);

@@ -1,0 +1,34 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) buffer Scratch { int a[]; };
+layout(std430,binding=1) writeonly buffer Results { uint values[]; };
+layout(push_constant) uniform Control { uint width,height,tag,phase; } p;
+const int base=1048592;
+int at(int x,int y){return x<0||y<0?0:a[base+y*int(p.width)+x];}
+void main(){
+    int i=int(gl_GlobalInvocationID.x),W=int(p.width),H=int(p.height);
+    int stepY=a[5];
+    if(p.phase==0){
+        if(i>=H)return;
+        int total=0;
+        for(int x=0;x<W;x++){
+            int k=i*W+x;
+            total+=bitfieldExtract(a[16+k/2],16*(k%2),16);
+            a[base+k]=total;
+        }
+    }else if(p.phase==1){
+        if(i>=W)return;
+        for(int y=stepY;y<H;y++)a[base+y*W+i]+=a[base+(y-stepY)*W+i];
+    }else{
+        if(i>=a[2]*a[3])return;
+        int w=a[0]/2,h=a[1]/2;
+        uint cost=0;
+        for(int q=0;q<4;q++){
+            int x=(i%a[2])*a[4]+(q%2)*w-1;
+            int y=(i/a[2])*a[4]+(q/2)*h-stepY;
+            int sum=at(x+w,y+h)-at(x,y+h)-at(x+w,y)+at(x,y);
+            cost+=uint(abs(sum-a[8+q]));
+        }
+        values[i]=(cost*uint(stepY))>>uint(a[6]);
+    }
+}
