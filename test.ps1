@@ -115,5 +115,14 @@ if($LASTEXITCODE){throw 'CTU + MCTF'}
 $ctu=Get-Content -Raw "$dir/ctu.json"|ConvertFrom-Json
 $g=$ctu.runs[1]
 if(!$ctu.identical -or $g.tz_gpu.ctu_selected -lt 1 -or $g.tz_gpu.checked -ne $g.tz_gpu.candidates -or $g.fusion.errors -or !$g.fusion.levels -or !$g.filters.subpel.checked -or $g.filters.subpel.checked -ne $g.filters.subpel.values -or $g.max_parallel_frames -ne 4){throw 'Auditoria de CTU'}
+& $exe $src "$dir/stripes.mkv" --modo comparar --segundos 2 --hilos 4 --flujo --raster-simd --franjas 24 --auditar-filtros
+if($LASTEXITCODE){throw 'Franjas MCTF'}
+$st=Get-Content -Raw "$dir/stripes.json"|ConvertFrom-Json
+$t=$st.runs[1].stripes
+if(!$st.identical -or !$t.local -or $t.peak -lt 192 -or $t.checked -ne $t.candidates -or $t.errors -or $t.upload_bytes -ge $t.legacy_input_bytes){throw 'Auditoria de franjas'}
+& $exe $src "$dir/trio.mkv" --modo trio --segundos 2 --hilos 4 --repetir 1 --sin-perfil
+if($LASTEXITCODE){throw 'Comparacion de tres rutas'}
+$tr=Get-Content -Raw "$dir/trio.json"|ConvertFrom-Json
+if(!$tr.identical -or $tr.comparison.Count -ne 3 -or $tr.runs[0].pipeline -or $tr.runs[0].raster_simd -or !$tr.runs[1].raster_simd -or !$tr.runs[1].pipeline -or $tr.runs[1].gpu.batches -or !$tr.runs[2].stripes.batches){throw 'Rutas incorrectas'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

@@ -61,7 +61,8 @@ void refresh(){
     bool allow=idle&&(indexOf(mode)==0||indexOf(mode)==2||(indexOf(mode)>=4&&indexOf(mode)<6));
     bool bank=indexOf(mode)==6;
     EnableWindow(decoder,idle&&!bank);
-    EnableWindow(rangeBox,idle&&!bank);
+    if(indexOf(mode)==12)SendMessageW(rangeBox,CB_SETCURSEL,0,0);
+    EnableWindow(rangeBox,idle&&!bank&&indexOf(mode)!=12);
     if(bank){
         if(SendMessageW(decoder,CB_GETCOUNT,0,0)==3)SendMessageW(decoder,CB_ADDSTRING,0,(LPARAM)L"CPU y NVDEC");
         SendMessageW(decoder,CB_SETCURSEL,3,0);
@@ -106,7 +107,7 @@ void launch(){
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
     auto exe=root/L"vulkanvvc.exe";
-    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar"};
+    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan"};
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
@@ -115,9 +116,10 @@ void launch(){
         +L" --inicio "+start+L" --segundos "+lengths[indexOf(rangeBox)]+L" --segmentos "+text(parts)
         +L" --flujo";
     if(m!=8)args+=L" --sin-perfil";
-    if(m>=8)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
+    if(m>=8&&m<12)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
     else args+=L" --raster-simd";
-    if(m>=10)args+=L" --subpel 128 --tr8 128 --tr16 128 --fusion --dinamico --cuadros 4";
+    if(m>=10&&m<12)args+=L" --subpel 128 --tr8 128 --tr16 128 --fusion --dinamico --cuadros 4";
+    if(m==13)args+=L" --franjas 32 --dinamico";
     if(m==7)args+=L" --ajustar-rtx --repetir 2";
     if(m!=0&&m<8)args+=L" --dinamico";
     if(m==4)args+=L" --piramide 32";
@@ -161,13 +163,13 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
     label(L"VulkanVVC",28,16,264,45,title);
-    label(L"STUDIO     /     4.0.0",574,31,190,22,bold);
+    label(L"STUDIO     /     5.0.0",574,31,190,22,bold);
     label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
     dest=edit(30,191,560);button(L"Guardar en…",606,188,130,Save);
-    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF"},0,Mode);
+    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0"},0,Mode);
     decoder=choice(L"Decodificación",265,245,187,{L"NVIDIA NVDEC",L"CPU",L"Vulkan Video"});
     preset=choice(L"Preset",466,245,130,{L"faster",L"fast",L"medium",L"slow"});
     quality=choice(L"Calidad · QP",610,245,126,{L"22",L"26",L"28",L"30",L"32",L"35",L"38"},3);
@@ -246,14 +248,15 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 4.0",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 5.0",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
-    if(n==4&&(wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+    if(n==4&&(wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
         if(wstring(args[1])==L"--smoke-bank"){SendMessageW(mode,CB_SETCURSEL,6,0);refresh();}
         if(wstring(args[1])==L"--smoke-rtx"){SendMessageW(mode,CB_SETCURSEL,7,0);refresh();}
         if(wstring(args[1])==L"--smoke-ctu"){SendMessageW(mode,CB_SETCURSEL,11,0);refresh();}
+        if(wstring(args[1])==L"--smoke-trio"){SendMessageW(mode,CB_SETCURSEL,12,0);refresh();}
         smokeInput=args[2];smokeOutput=args[3];setSource(smokeInput);SetWindowTextW(dest,smokeOutput.c_str());
         SendMessageW(decoder,CB_SETCURSEL,1,0);PostMessageW(h,WM_COMMAND,Start,0);
         if(wstring(args[1])==L"--smoke-stop")PostMessageW(h,WM_COMMAND,Stop,0);

@@ -72,6 +72,10 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
                  <<" μs · GPU "<<m["gpu_us"].get<double>()<<" μs · decisión <b>"<<m["decision"].get<string>()<<"</b></p>";
         }
         auto& v=r["gpu"];
+        if(r.contains("stripes")&&r["stripes"]["batches"].get<int>()){
+            auto& t=r["stripes"];
+            f<<"<p><b>MCTF en franjas</b> · "<<t["temporary_bits"]<<" bits · "<<t["candidates"]<<" candidatos · "<<t["batches"]<<" envíos · pico de "<<t["peak"]<<" candidatos por envío · "<<t["upload_bytes"]<<" bytes enviados · "<<t["read_bytes"]<<" bytes leídos · "<<t["errors"]<<" diferencias.</p>";
+        }
         auto& tz=r["tz_gpu"];
         if(r.contains("fusion")){
             auto& q=r["fusion"];

@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -84,6 +84,11 @@ int wmain(int argc,wchar_t** argv)try{
     require(!(o.stripes&&o.subpel),"Elige --franjas o --subpel");
     require(!o.narrow||o.stripes,"--i16 requiere --franjas");
     if(o.fuse&&!o.transform&&!o.transform16&&!o.transform32)o.transform=128;
+    bool trio=o.mode=="trio";
+    if(trio){
+        require(!o.tz&&!o.subpel&&!o.serialControl&&!o.fuse&&!o.filterAudit&&!o.dynamicMode&&!o.pyramid&&!o.frac&&!o.dmvr&&!o.offset&&!o.transform&&!o.transform16&&!o.transform32&&!o.alf&&!o.sao&&o.seconds>0&&o.seconds<=30,"Trio requiere un corte de hasta 30 s sin otros filtros");
+        if(!repeatExplicit)o.repeat=3;
+    }
     bool bench=o.mode=="banco";
     if(bench){
         require(!o.tz&&!o.vkdecode&&!o.serialControl&&!o.filterAudit&&!o.classic&&o.seconds>0&&o.seconds<=4,
@@ -99,7 +104,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(!(o.refresh||o.noCache)||(automatic&&!(o.refresh&&o.noCache)),"Cache solo para auto");
     require(!o.tuneRTX||(automatic&&!o.tz&&!o.audit&&!o.filterAudit),"--ajustar-rtx requiere --modo auto sin auditoria ni TZ manual");
     if(automatic&&!repeatExplicit)o.repeat=3;
-    bool cmp=bench||o.mode=="comparar";
+    bool cmp=trio||bench||o.mode=="comparar";
     require(!(o.stripes||o.subpel||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
     require(!o.resident||o.frac,"--vram requiere --frac N");
     require(!o.filterAudit||o.stripes||o.subpel||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
@@ -121,7 +126,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","4.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","5.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
@@ -129,13 +134,19 @@ int wmain(int argc,wchar_t** argv)try{
         last=tune(o,temp.root,report);
         report["threads"]=last.report.at("threads");
         report["runs"].push_back(last.report);
-    }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(bench?4:cmp?2:1);k++){
-        int route=bench?(r%2?3-k:k):0;
-        bool gpu=bench?route>=2:cmp?((r+k)%2==1):o.mode=="vulkan";
+    }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(trio?3:bench?4:cmp?2:1);k++){
+        int route=trio?(r+k)%3:bench?(r%2?3-k:k):0;
+        bool gpu=trio?route==2:bench?route>=2:cmp?((r+k)%2==1):o.mode=="vulkan";
         auto pass=o;
         const char* labels[]={"CPU integral","CPU + NVDEC","Vulkan clasico + NVDEC","Vulkan adaptativo + NVDEC"};
         if(bench){pass.nvdec=route!=0;pass.classic=route==2;}
-        string name=bench?labels[route]:gpu?"Vulkan":"CPU";
+        const char* three[]={"CPU original","CPU SIMD","Vulkan 5.0"};
+        if(trio){
+            pass.pipeline=pass.fastRaster=route!=0;
+            pass.stripes=gpu?(o.stripes?o.stripes:32):0;
+            pass.dynamicMode=gpu;
+        }
+        string name=trio?three[route]:bench?labels[route]:gpu?"Vulkan":"CPU";
         cout<<name<<" ronda "<<r+1<<endl;
         last=convert(pass,gpu,temp.root/"video.266");
         last.report["variant"]=name;

@@ -1,4 +1,4 @@
-# VulkanVVC Studio 4.0.0 · Windows x64
+# VulkanVVC Studio 5.0.0 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
 
@@ -8,7 +8,17 @@ Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del
 4. Pulsa **Convertir**. Al terminar puedes abrir la carpeta o el informe HTML. También se escriben JSON y CSV. Usa otro destino para cada prueba.
 5. Para convertir todo el archivo selecciona **Hasta el final** con inicio 0. **Cancelar** solicita el cierre seguro. El cierre puede demorarse mientras termina el trabajo en curso.
 
-## Modos nuevos de la versión 4.0
+## Comparar tres rutas en Studio 5.0
+
+En **Codificación**, elige **Original / SIMD / GPU** y selecciona el decodificador. Para reproducir las pruebas del informe usa **CPU** en Decodificación, ocho hilos, QP 30 y faster. El programa ejecuta nueve pasadas sobre la misma muestra de cuatro segundos. Rota el orden para que cada ruta aparezca una vez en cada posición. Al terminar muestra las medianas en el informe HTML y publica un único MKV si los vídeos coinciden byte por byte.
+
+- **CPU original** usa la lectura secuencial y el barrido de búsqueda original del motor actual. Conserva las instrucciones SIMD nativas de VVenC.
+- **CPU SIMD** añade nuestra preparación paralela de imágenes y el barrido SIMD optimizado.
+- **Vulkan 5.0** usa esa base CPU, delega en Vulkan la búsqueda gruesa del filtro temporal y prueba franjas de hasta 32 bloques para las tres etapas de búsqueda fraccionaria. El planificador espacia los sondeos si suben las esperas o la CPU es más rápida.
+
+Para convertir directamente con el motor nuevo elige **Vulkan 5.0**. El ajuste RTX sigue comparando los siete perfiles anteriores. La nueva comparación de tres rutas se ejecuta por separado. En consola usa `--modo trio` o bien `--modo vulkan --flujo --raster-simd --franjas 32 --dinamico`. El modo de 16 bits se selecciona con `--i16` junto a `--franjas N` y requiere shaderInt16. La acumulación de errores mantiene 32 bits.
+
+## Modos de la versión 4.0
 
 - **Comparar CTU + MCTF** procesa la misma muestra con CPU SIMD y con el planificador híbrido. Publica el MKV si coinciden los flujos H.266. Abre el informe HTML para consultar los tiempos, las CTU seleccionadas y el pico de imágenes activas.
 - **Vulkan CTU + MCTF** ejecuta directamente la ruta híbrida. El planificador reserva trabajo al comenzar cada unidad de árbol de codificación (CTU). La búsqueda de movimiento fraccionario con Vulkan se aplica a la luminancia del filtro temporal MCTF. El programa puede mantener la operación en CPU si el sondeo indica que resulta más rápida.
@@ -43,4 +53,4 @@ El código fuente se conserva en el repositorio Git local y en el archivo bundle
 
 Elige **Banco CPU y GPU** en Codificación y pulsa **Convertir**. Reserva tiempo para ocho pasadas de cuatro segundos de vídeo. El banco fija la duración, los dos decodificadores y un solo segmento. Hace falta una fuente compatible con NVDEC y Vulkan disponible. Si falla la decodificación por hardware, usa **Comparar CPU y GPU** y elige CPU en Decodificación.
 
-Abre el informe HTML y compara las medianas. La primera fila es la referencia. Las dos filas híbridas usan el mismo motor con diferentes frecuencias de sondeo. El informe también indica si los flujos H.266 fueron idénticos. Consulta RENDIMIENTO-400.md para reproducir las mediciones de dos segundos.
+Abre el informe HTML y compara las medianas. La primera fila es la referencia. Las dos filas híbridas usan el mismo motor con diferentes frecuencias de sondeo. El informe también indica si los flujos H.266 fueron idénticos. Consulta RENDIMIENTO-500.md para reproducir las mediciones de dos segundos.
