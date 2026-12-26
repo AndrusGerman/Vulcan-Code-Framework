@@ -4,9 +4,10 @@
 #include <atomic>
 #include <vector>
 namespace field {
-struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;};
+struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;const int16_t* cb=nullptr;const int16_t* cr=nullptr;ptrdiff_t chromaStride=0;};
 struct MV {
     int x,y,sad,still,texture,price;
+    int action=-1;
     unsigned category() const {
         if(still<=768&&texture<=16)return 0; // quiet
         if(sad<=1152&&sad*4<still*3&&texture<=40)return 1; // motion
@@ -15,6 +16,7 @@ struct MV {
     }
 };
 struct Stats {
+    uint64_t actions[7]{},modes[4]{},shapes[6]{},filters[3]{},paired=0,validated=0;
     uint64_t guarded=0,nodes=0,branches=0,ahead=0,maxLead=0;
     uint64_t classes[4]{};
     uint64_t scenes[3]{};
@@ -27,7 +29,9 @@ struct Stats {
     std::vector<MV> preview;
 };
 inline std::atomic<unsigned> budget{4};
-inline bool adaptive=false;
+inline bool adaptive=false,planner=false;
+inline unsigned planQP=30;
+inline std::atomic<uint64_t> decisions{0};
 inline bool enabled=false,turbo=false;
 inline std::atomic<uint64_t> rd{0},leaves{0},directional{0};
 inline std::atomic<uint64_t> seeds{0},tightened{0},reduced{0},splits{0},fallback{0};

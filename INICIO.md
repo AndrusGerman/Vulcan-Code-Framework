@@ -1,4 +1,15 @@
-# VulkanVVC Studio 5.29.0 · Windows x64
+# VulkanVVC Studio 7.0.0-rc1 · Windows x64
+
+**Plan7 (experimental)** genera recomendaciones por región con un shader Vulkan. Puede cambiar el vídeo entre ejecuciones. CPU optimizada sigue seleccionada inicialmente. El modo Escenas conserva la política previa. Plan7 usa QP fijo, procesamiento en flujo, hasta dos referencias y un segmento.
+
+```powershell
+.\vulkanvvc.exe .\entrada.mkv .\salida.mkv --modo vulkan --plan7 --qp 30 --hilos 8 --inicio 120 --segundos 60 --energia --sin-perfil
+.\banco-sostenido.ps1 -Video .\entrada.mkv -Desde 120 -Destino .\comparacion -Plan7
+```
+
+La segunda orden ejecuta ambas rutas y comprueba calidad frente a la fuente. Para depurar el coste del desplazamiento usa --auditar-campo en una conversión breve con Plan7. La auditoría añade trabajo y conserva la semilla de la búsqueda original. Consulta RENDIMIENTO-700.md y Plan7.html en el paquete.
+
+## Herramientas de la serie 5.29
 
 **Banco de 60 segundos.** Desde PowerShell en la carpeta de Studio, usa un destino nuevo con las películas en el orden deseado.
 

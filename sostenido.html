@@ -16,6 +16,7 @@
 <input type="range" min="0" id="frame" aria-label="Ventana de fotogramas"><div id="detail"></div>
 <p>La línea naranja marca el límite por ventana. Los valores positivos indican una reducción de calidad. La evaluación sobre señal HDR es orientativa.</p><b id="result"></b></section>
 <section><h2>Actividad del motor híbrido</h2><div id="activity"></div></section>
+<section id="plan" hidden><h2>Decisiones del planificador</h2><p id="bidir"></p><table><thead><tr><th>Recomendación</th><th>Regiones</th><th>Porcentaje</th></tr></thead><tbody id="actions"></tbody></table><p id="prior"></p></section>
 <footer>El tiempo de CPU acumula todos los hilos. La selección de calidad compara dos salidas y conserva ambas. El tiempo de conversión excluye la evaluación de calidad y el empaquetado final.</footer>
 <script>
 const rows=__ROWS__,el=id=>document.getElementById(id),fmt=(n,p=2)=>typeof n==='number'?n.toLocaleString('es-ES',{minimumFractionDigits:p,maximumFractionDigits:p}):n;
@@ -33,6 +34,17 @@ function render(i){
  }
  el('quality').textContent='Media '+fmt(q.PerdidaMedia,3)+' de '+fmt(q.Limite)+' permitidos. Peor ventana '+fmt(q.PeorVentana,3)+' de '+fmt(q.LimiteVentana)+' permitidos.';
  el('result').textContent='Selección por calidad · '+(q.Aceptado?'Escenas':'SIMD')+' · '+q.Elegido;
+ el('plan').hidden=!b.Plan;
+ if(b.Plan){
+  const plan=b.Plan,tot=plan.actions.reduce((a,b)=>a+b,0);
+  el('bidir').textContent=fmt(plan.paired,0)+' imágenes con referencia bilateral. VVenC consultó el plan '+fmt(plan.queries,0)+' veces. Las recomendaciones pasan por controles de validez antes de usarse.';
+  el('actions').replaceChildren();
+  ['Conservar búsqueda','Probar hoja','Binaria vertical','Binaria horizontal','Ternaria vertical','Ternaria horizontal','Usar política local'].forEach((label,j)=>{
+    const tr=el('actions').insertRow();
+    for(const v of [label,fmt(plan.actions[j],0),fmt(100*plan.actions[j]/tot)+' %'])tr.insertCell().textContent=v;
+  });
+  el('prior').textContent=r.Previa?'Control 5.29 · '+fmt(r.Previa.Tiempo)+' s y '+fmt(r.Previa.VMAF,3)+' VMAF en el ensayo original. Repetición de tiempo · '+fmt(r.Repeticion)+' s.':'';
+ }
  const series=q.Ventanas,lo=Math.min(0,...series)-.1,hi=Math.max(q.LimiteVentana,...series)+.1;
  const x=j=>900*j/Math.max(1,series.length-1),y=n=>150-140*(n-lo)/(hi-lo);
  el('plot').setAttribute('d',series.map((n,j)=>(j?'L':'M')+x(j)+' '+y(n)).join(' '));

@@ -43,7 +43,7 @@
         auto pos=cu.lumaPos();
         const auto* mv=::field::lookup(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
           pos.x+int(org.width)/2,pos.y+int(org.height)/2);
-        if(!mv)++::field::fallback;
+        if(!mv||mv->action==0)++::field::fallback;
         else{
           ++::field::seeds;
           const int ix=std::clamp((mv->x-range.left)/spacing,0,int(cols)-2);

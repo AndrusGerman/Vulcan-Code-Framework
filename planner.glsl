@@ -178,3 +178,27 @@ void filterStats7(uint id,uint tileIndex){
     }
     barrier();
 }
+void plan7(uint id,uint org,uint ref,ivec2 base,uint idx){
+    int qp=int((p.slots>>25u)&31u)*2;
+    int lambda=1<<clamp((qp-12)/6,0,7);
+    gridSearch7(id,ref,base);
+    rings7(id,ref,base);
+    refine7(id,ref,base);
+    bilateral7(id,ref,(p.slots>>8)&15u,base,(p.slots&0x40000000u)!=0u);
+    intraSearch7(id,org,base);
+    int i=int(id);
+    residual7[i]=samples[i]-readPel(ref,base+2+4*ivec2(i&7,i>>3)+anchor7);
+    barrier();
+    splitSearch7(id,lambda);
+    choose7(id,lambda);
+    transform7(id,max(4,lambda*8));
+    filterStats7(id,idx);
+    if(id==0u){
+        bool unstable=filter7!=0||dm7<1000000&&dm7>1536;
+        bool protect=unstable||mode7==3||tx7>40||grid7>1280;
+        bool prune=!protect&&split7==0&&tx7<=20&&grid7<=768;
+        int action=protect?0:prune?1:split7>=2?split7:6;
+        int flags=action|(mode7<<4)|(filter7<<8)|(tx7<<12)|(split7<<20);
+        outMV[50000u+idx]=ivec4(anchor7,grid7,flags);
+    }
+}

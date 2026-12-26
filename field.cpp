@@ -17,6 +17,7 @@ struct Map {
 };
 struct Job {
     std::shared_ptr<Map> map;
+    std::vector<uint32_t> chroma;
     unsigned id[5]{};
     bool direct[5]{};
     std::unique_ptr<int16_t[]> data[5];
@@ -178,6 +179,12 @@ void work(){
             }
             std::memcpy(static_cast<uint32_t*>(engine.input.ptr)+33030144,hints.data(),hints.size()*4);
             s.stats.bytes+=hints.size()*4;
+            if(planner){
+                packed|=0x80000000u|((planQP/2u)<<25);
+                if(m.n>1&&m.ref[0]-m.poc==m.poc-m.ref[1]){packed|=0x40000000u;++s.stats.paired;}
+                std::memcpy(static_cast<uint32_t*>(engine.input.ptr)+33100000,j.chroma.data(),j.chroma.size()*4);
+                s.stats.bytes+=j.chroma.size()*4;
+            }
             v.upload+=trace::elapsed(start);
             engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
             {
@@ -191,6 +198,26 @@ void work(){
                 const auto a=packedData[i];
                 m.data[i]={int(int16_t(a.x&65535)),a.y,a.sad,int(a.meta&65535u),int(a.meta>>16),int(unsigned(a.x)>>16)};
                 ++s.stats.classes[m.data[i].category()];
+            }
+            if(planner)for(unsigned i=0;i<cols*rows;i++){
+                auto q=packedData[50000+i];
+                unsigned act=q.meta&15,mode=(q.meta>>4)&3,shape=(q.meta>>20)&7;
+                if(act>=7||shape>=6||((q.meta>>12)&127)>64||std::abs(q.x)>96||std::abs(q.y)>96||unsigned(q.sad)>65472)
+                    throw std::runtime_error("Plan Vulkan invalido");
+                ++s.stats.actions[act];++s.stats.modes[mode];++s.stats.shapes[shape];
+                for(int k=0;k<3;k++)s.stats.filters[k]+=(q.meta>>(8+k))&1;
+                auto& mv=m.data[i];mv.action=int(act);
+                if(s.audit){
+                    int sum=0;
+                    for(int l=0;l<64;l+=2){
+                        int t=l+((l>>3)&1),x=(i%cols)*32+2+4*(t&7),y=(i/cols)*32+2+4*(t>>3);
+                        auto at=[&](unsigned slot,int dx,int dy){return int(shadow[slot][std::clamp(y+dy,0,int(m.h)-1)*m.w+std::clamp(x+dx,0,int(m.w)-1)]);};
+                        sum+=std::abs(at(j.id[0],0,0)-at(j.id[1],q.x,q.y));
+                    }
+                    ++s.stats.validated;
+                    if(q.sad!=sum*2)++s.stats.wrong;
+                }
+                if(!s.audit&&act&&q.sad+64<mv.sad){mv.x=q.x;mv.y=q.y;}
             }
             // Classify each image from the primary map. A majority of poor
             // matches also covers cuts without trusting temporal predictions.
@@ -230,7 +257,7 @@ void work(){
 }
 }
 Session::Session(bool on,bool fast,bool audit){
-    current.reset();rd=0;leaves=0;directional=0;seeds=0;tightened=0;reduced=0;splits=0;fallback=0;
+    current.reset();decisions=0;rd=0;leaves=0;directional=0;seeds=0;tightened=0;reduced=0;splits=0;fallback=0;
     enabled=on;turbo=on&&fast;
     if(!enabled)return;
     state=std::make_unique<State>();state->audit=audit;
@@ -241,7 +268,7 @@ void Session::finish(){
     {std::lock_guard<std::mutex> lock(state->mu);state->stop=true;}
     state->ready.notify_one();state->worker.join();
 }
-Session::~Session(){finish();enabled=turbo=adaptive=false;state.reset();current.reset();}
+Session::~Session(){finish();enabled=turbo=adaptive=planner=false;state.reset();current.reset();}
 Stats result(){
     if(!state)return {};
     auto t=state->stats;t.dropped=state->dropped.load();t.failed=state->failed.load();return t;
@@ -258,6 +285,16 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
         Job j;
         j.map=std::make_shared<Map>();
         auto& m=*j.map;m.w=w;m.h=h;m.n=n;m.poc=original.poc;
+        if(planner){
+            unsigned cols=(w+31)/32,rows=(h+31)/32;
+            j.chroma.resize(cols*rows*16);
+            for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<cols;x++)for(unsigned k=0;k<16;k++){
+                unsigned u=std::min(w/2-1,16*x+1+4*(k%4)),v=std::min(h/2-1,16*y+1+4*(k/4));
+                auto a=v*original.chromaStride+u,b=v*refs[0].chromaStride+u;
+                int cb=original.cb[a]-refs[0].cb[b],cr=original.cr[a]-refs[0].cr[b];
+                j.chroma[16*(y*cols+x)+k]=uint16_t(cb)|(uint32_t(uint16_t(cr))<<16);
+            }
+        }
         // Slots follow FIFO execution order. A hit can reference a queued upload.
         // Pin through fence completion. Queue a private snapshot on conflict.
         for(unsigned i=0;i<=n;i++){
@@ -321,6 +358,14 @@ int structure(int poc,int x,int y,unsigned w,unsigned h){
     auto c=lookup(poc,INT_MIN,x,y+int(h)-1);
     auto d=lookup(poc,INT_MIN,x+int(w)-1,y+int(h)-1);
     if(!a||!b||!c||!d)return 0;
+    if(planner){
+        ++decisions;
+        if(!a->action||!b->action||!c->action||!d->action)return 0;
+        if(a==d&&w>=16&&h>=16){
+            if(a->action==1)return 1;
+            if(a->action>=2&&a->action<=5)return a->action;
+        }
+    }
     auto delta=[](const MV* u,const MV* v){
         return std::abs(u->x-v->x)+std::abs(u->y-v->y)+std::abs(u->texture-v->texture)/4;
     };
@@ -335,6 +380,6 @@ int structure(int poc,int x,int y,unsigned w,unsigned h){
 bool quiet(int poc,int x,int y,unsigned w,unsigned h){
     if((adaptive&&policy(poc)==2)||w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
     auto p=lookup(poc,INT_MIN,x,y);
-    return p&&p->category()==0&&p->sad<=640;
+    return p&&p->action!=0&&p->category()==0&&p->sad<=640;
 }
 }

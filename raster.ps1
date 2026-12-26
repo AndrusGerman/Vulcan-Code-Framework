@@ -49,8 +49,8 @@ $data=$data.Insert($splitPos,@'
     const auto pos=partitioner.currArea().lumaPos();
     int region=::field::structure(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height);
     bool leaf=region==1 && (!bestCU->rootCbf || (width<=32 && bestCU->mergeFlag));
-    bool axis=(region==2 && (split==CU_HORZ_SPLIT||split==CU_TRIH_SPLIT)) ||
-              (region==3 && (split==CU_VERT_SPLIT||split==CU_TRIV_SPLIT));
+    bool axis=((region==2||region==4) && (split==CU_HORZ_SPLIT||split==CU_TRIH_SPLIT)) ||
+              ((region==3||region==5) && (split==CU_VERT_SPLIT||split==CU_TRIV_SPLIT));
     if(leaf||axis){
       if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
       if(split==CU_HORZ_SPLIT)cuECtx.didHorzSplit=false;

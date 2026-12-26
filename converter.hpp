@@ -79,12 +79,13 @@ inline json profileReport(){
 }
 inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     checkCancel();
-    energy::Monitor monitor(opt.energy,gpu&&opt.scenes&&opt.energy,opt.threads);
+    energy::Monitor monitor(opt.energy,gpu&&opt.scenes&&!opt.planner&&opt.energy,opt.threads);
     auto begin=Clock::now();
     trace::start(opt.profile);ctumeter::reset();
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
     field::adaptive=gpu&&opt.scenes;
+    field::planner=gpu&&opt.planner;field::planQP=opt.qp;
     field::Session analysis(gpu&&opt.fieldME,opt.fieldFast,opt.fieldAudit);
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&opt.frameCache;
@@ -207,6 +208,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    if(field::planner){
+        auto& z=fsME;
+        require(z.accepted&&(!opt.fieldAudit||z.validated),"Faltan mapas Plan7");
+        e.report["plan7"]={{"actions",z.actions},{"modes",z.modes},{"filters",z.filters},{"shapes",z.shapes},
+            {"paired",z.paired},{"checked",z.validated},{"queries",field::decisions.load()}};
+    }
     if(opt.energy)e.report["energy"]={{"cpu_seconds",monitor.cpu},{"samples",monitor.samples},
         {"gpu_joules",monitor.joules},{"gpu_sampled_s",monitor.seconds},{"gpu_watts",monitor.seconds?monitor.joules/monitor.seconds:0},
         {"adaptive",monitor.govern},{"changes",monitor.changes}};

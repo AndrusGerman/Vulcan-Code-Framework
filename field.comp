@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #ifdef BW
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #endif
@@ -26,6 +27,7 @@ int low(uint slot,ivec2 xy,int side){
     if(side==4)return int(src[start+32u+i]);
     return int((src[start+i/2u]>>((i&1u)*16u))&65535u);
 }
+#include "planner.glsl"
 void main(){
     uint lane=gl_LocalInvocationIndex;
     uvec2 tile=gl_WorkGroupID.xy;
@@ -120,5 +122,6 @@ void main(){
         }
         barrier();
     }
+    if((p.slots&0x80000000u)!=0u&&gl_WorkGroupID.z==0u)plan7(lane,org,ref,base,idx);
     if(lane==0u)outMV[idx]=ivec4((center.x&65535)|int(min(prices[0],65535u)<<16),center.y,int(scores[0]>>7),still|((textureSum/112)<<16));
 }

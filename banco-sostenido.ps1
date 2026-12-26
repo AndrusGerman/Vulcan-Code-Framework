@@ -6,6 +6,7 @@ param(
     [ValidateRange(1,64)][int]$Hilos=8,
     [ValidateRange(0,100)][double]$Limite=0.5,
     [ValidateRange(0,100)][double]$LimiteVentana=1.5,
+    [switch]$Plan7,
     [switch]$SoloMedir
 )
 $ErrorActionPreference='Stop'
@@ -17,6 +18,8 @@ $exe=Join-Path $PSScriptRoot 'vulkanvvc.exe'
 if(!(Test-Path $ff)){$ff=Join-Path $PSScriptRoot 'ffmpeg/bin/ffmpeg.exe'}
 if(!(Test-Path $exe)){$exe=Join-Path $PSScriptRoot 'bin/vulkanvvc.exe'}
 if($Video.Count -ne $Desde.Count){throw 'Indica un inicio por archivo'}
+$route=if($Plan7){'Plan7'}else{'Escenas'}
+$option=if($Plan7){'--plan7'}else{'--escenas'}
 $paths=@(foreach($v in $Video){(Resolve-Path -LiteralPath $v).Path})
 if(!$SoloMedir){
     if(Test-Path -LiteralPath $Destino){throw 'Elige un destino nuevo'}
@@ -29,7 +32,7 @@ try{
         foreach($i in 0..($paths.Count-1)){
             # Alternate the order between sources.
             foreach($j in @(($i%2),(1-($i%2)))){
-                $flags=if($j){'--modo','vulkan','--escenas'}else{'--modo','cpu','--raster-simd'}
+                $flags=if($j){'--modo','vulkan',$option}else{'--modo','cpu','--raster-simd'}
                 & $exe $paths[$i] "clip$i-pass$j.mkv" --inicio $Desde[$i] --segundos $Segundos --qp 30 --hilos $Hilos --flujo --sin-perfil --energia @flags
                 if($LASTEXITCODE){throw "Error de conversion en $i/$j"}
             }
@@ -45,7 +48,7 @@ try{
             $run=$report.runs[0]
             if($report.start_seconds -ne $Inicio -or $report.rate -ne 'QP 30' -or $report.preset -ne 'faster' -or
                $report.profile -or $run.threads -ne $Hilos -or !$run.raster_simd -or !$run.pipeline -or
-               ($j -and ($report.backend -ne 'Escenas' -or !$run.field.preplanned -or !$run.field.rd_candidates)) -or
+               ($j -and ($report.backend -ne $route -or !$run.field.preplanned -or !$run.field.rd_candidates)) -or
                (!$j -and $run.mode -ne 'cpu')){throw "Ajustes incompatibles en $id"}
             if(!$j){$frames=$run.frames;$decoder=$run.decoder;$width=$run.width;$height=$run.height}
             if($frames -ne $run.frames -or $decoder -ne $run.decoder -or $width -ne $run.width -or $height -ne $run.height){throw 'Fuentes incompatibles'}
@@ -53,7 +56,7 @@ try{
             Write-Host "Calidad $id ($frames)"
             $quality=Get-QualityMetrics $id "$dir/$id.mkv" $frames $model
             $pair+=[pscustomobject]@{
-                Version=$report.version;Motor=$run.mode;Tiempo=$run.wall_ms/1000;FPS=$run.fps;Bytes=$run.video_bytes
+                Plan=$run.plan7;Version=$report.version;Motor=$run.mode;Tiempo=$run.wall_ms/1000;FPS=$run.fps;Bytes=$run.video_bytes
                 VMAF=$quality.VMAF;PSNR=$quality.PSNR;SSIM=$quality.SSIM;CPU_s=$run.energy.cpu_seconds
                 SHA256=$run.sha256;Mapas=$run.field.maps;Anticipadas=$run.field.preplanned;Adelanto=$run.field.max_lead
                 Nodos=$run.field.tree_nodes;Costes=$run.field.rd_candidates;Protegidas=$run.field.guarded
@@ -71,6 +74,6 @@ try{
         }|Export-Csv sostenido.csv -NoTypeInformation -Encoding UTF8
         $json=ConvertTo-Json -InputObject $rows -Depth 6 -Compress
         $json|Set-Content sostenido.json -Encoding UTF8
-        (Get-Content "$PSScriptRoot/sostenido.html" -Raw -Encoding UTF8).Replace('__ROWS__',$json.Replace('<','\u003c'))|Set-Content sostenido.html -Encoding UTF8
+        (Get-Content "$PSScriptRoot/sostenido.html" -Raw -Encoding UTF8).Replace('Escenas',$route).Replace('__ROWS__',$json.Replace('<','\u003c'))|Set-Content sostenido.html -Encoding UTF8
     }
 }finally{Pop-Location}

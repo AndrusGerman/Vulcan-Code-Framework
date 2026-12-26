@@ -167,5 +167,12 @@ if(!$scene.field.preplanned -or !$scene.field.tree_nodes -or $scene.field.rd_can
 & "$root/banco-sostenido.ps1" -Video $src -Desde 0 -Destino "$dir/sostenido" -Segundos 1 -Hilos 4
 $pair529=Get-Content "$dir/sostenido/sostenido.json" -Raw|ConvertFrom-Json
 if($pair529.Frames -ne 24 -or !$pair529.Calidad.Elegido -or !$pair529.Vulkan.VMAF){throw 'Banco sostenido'}
+& $exe $src "$dir/plan.mkv" --modo vulkan --plan7 --auditar-campo --sin-perfil --qp 30 --segundos 2 --hilos 4
+if($LASTEXITCODE){throw 'Plan7'}
+$z=(Get-Content -Raw "$dir/plan.json"|ConvertFrom-Json).runs[0]
+$tiles=$z.field.pictures*20*12
+if(!$z.plan7.queries -or $z.plan7.checked -ne $tiles -or $z.field.wrong -or
+   ($z.plan7.actions|Measure-Object -Sum).Sum -ne $tiles -or ($z.plan7.shapes|Measure-Object -Sum).Sum -ne $tiles -or
+   ($z.plan7.modes|Measure-Object -Sum).Sum -ne $tiles){throw 'Contadores Plan7'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
