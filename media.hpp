@@ -33,6 +33,8 @@ struct Options{
     int threads=16,kbps=4700,repeat=1,qp=30;
     double start=0,seconds=4;
     bool nvdec=false,profile=true,bitrate=false;
+    bool tz=false,audit=false;
+    int tzMin=512,tzLimit=4096;
 };
 struct Input{
     AVFormatContext* f=nullptr;

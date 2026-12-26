@@ -3,8 +3,10 @@
 /__pycache__/
 /src/
 /build/
+/build-*/
 /ffmpeg/
 /motion.inc
+/tz.inc
 /labels.inc
 /stages.inc
 *.mkv

@@ -1,0 +1,42 @@
+  // Only fixed rectangular scans may be parallelized. The diamond and star
+  // refinements still depend on the best candidate of the previous round.
+  auto tryRaster = [&](const SearchRange& range, int spacing) {
+    if(!::raster::active || !m_cDistParam.sadFourPositions || m_tzQueued ||
+       range.right<range.left || range.bottom<range.top || spacing<=0) return false;
+    const auto& org=m_cDistParam.org;
+    unsigned cols=unsigned((range.right-range.left)/spacing+1);
+    unsigned rows=unsigned((range.bottom-range.top)/spacing+1);
+    ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
+      org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
+      unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth))};
+    std::vector<uint32_t> costs;
+    {
+      VV_TRACE(P_GPU_HOST);
+      if(!::raster::evaluate(job,costs))return false;
+    }
+    if(::raster::audit){
+      unsigned bad=0;
+      // SIMD normally exits once all four candidates have lost. During audit
+      // compute complete costs in an isolated copy, leaving live bounds intact.
+      auto full=m_cDistParam;
+      full.maximumDistortionForEarlyExit=MAX_DISTORTION;
+      for(unsigned i=0;i<costs.size();i+=4){
+        const Pel* refs[4];Distortion sad[4];
+        for(unsigned k=0;k<4;k++){
+          size_t ix=std::min<size_t>(i+k,costs.size()-1);
+          refs[k]=job.ref+(ix/cols)*spacing*job.refPitch+(ix%cols)*spacing;
+        }
+        full.sadFourPositions(full,refs,sad);
+        for(unsigned k=0;k<4&&i+k<costs.size();++k)bad+=sad[k]!=costs[i+k];
+      }
+      ::raster::checked(unsigned(costs.size()),bad);
+      if(bad)return false;
+    }
+    for(unsigned k=0;k<costs.size();++k){
+      int x=range.left+int(k%cols)*spacing,y=range.top+int(k/cols)*spacing;
+      auto mv=m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
+      if(mv<cStruct.uiBestSad)
+        xTZAcceptIfBetter(cStruct,TZCandidate{x,y,mv,uint32_t(spacing),0},costs[k]);
+    }
+    return true;
+  };

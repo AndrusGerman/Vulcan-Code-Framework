@@ -31,6 +31,13 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         f<<"<details "<<(i==0?"open":"")<<"><summary>Pasada "<<(i+1)<<" · "<<r["mode"].get<string>()<<" · "<<r["wall_ms"].get<double>()/1000<<" s</summary>";
         ++i;
         auto& v=r["gpu"];
+        auto& tz=r["tz_gpu"];
+        if(tz["enabled"].get<bool>()){
+            f<<"<p><b>Vulkan · búsqueda TZ</b> · "<<tz["grids"]<<" barridos · "<<tz["candidates"]
+             <<" candidatos · máximo de "<<tz["peak_grids"]<<" barridos por envío.</p><p>"
+             <<tz["checked"]<<" comprobaciones en CPU · "<<tz["errors"]<<" diferencias · "
+             <<tz["input_bytes"].get<double>()/1e6<<" MB de entrada · "<<tz["output_bytes"].get<double>()/1e6<<" MB de salida.</p>";
+        }
         if(v["batches"].get<int>())f<<"<p>Vulkan · "<<v["blocks"]<<" bloques en "<<v["batches"]<<" lotes. Inicio "<<v["init_ms"].get<double>()
            <<" ms · copia de entrada "<<v["upload_ms"].get<double>()<<" ms · envío y espera "<<v["submit_wait_ms"].get<double>()<<" ms · lectura "<<v["read_ms"].get<double>()<<" ms.</p>";
         if(!report["profile"].get<bool>()){f<<"<p>Perfil por etapas desactivado.</p></details>";continue;}

@@ -6,6 +6,8 @@ tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
 glslc -O -mfmt=c motion.comp -o motion.inc
 if($LASTEXITCODE){throw 'GLSL'}
+glslc -O -mfmt=c tz.comp -o tz.inc
+if($LASTEXITCODE){throw 'GLSL TZ'}
 $cpp='src/source/Lib/CommonLib/MCTF.cpp'
 $code=Get-Content $cpp -Raw
 $point=$code.IndexOf('void MotionSearch::motionEstimationLumaJobs(')
@@ -15,6 +17,7 @@ $code=$code.Insert($point,(Get-Content hook.inc -Raw)+"`n")
 Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./instrument.ps1
 . ./candidates.ps1
+. ./raster.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")
@@ -28,7 +31,9 @@ Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-ar
 $env:VSLANG='1033'
 cmake -G Ninja -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
 if($LASTEXITCODE){throw 'CMake'}
-cmake --build build --target vulkanvvc -j 12
+# Rebuild every translation unit. Localized MSVC include diagnostics can leave
+# Ninja's dependency graph incomplete when shared profiler structures change.
+cmake --build build --clean-first --target vulkanvvc -j 12
 if($LASTEXITCODE){throw 'Build'}
 } finally {
     Pop-Location

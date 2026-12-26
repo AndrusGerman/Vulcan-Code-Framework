@@ -15,7 +15,8 @@ struct Buffer {
     vk::UniqueDeviceMemory mem;
     vk::UniqueBuffer buf;
     void *ptr=nullptr;
-    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n){
+    bool cached=false;
+    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n, bool readback=false){
         buf=dev.createBufferUnique({{},n,vk::BufferUsageFlagBits::eStorageBuffer});
         auto req=dev.getBufferMemoryRequirements(*buf);
         auto props=phys.getMemoryProperties();
@@ -25,10 +26,12 @@ struct Buffer {
             auto f=props.memoryTypes[i].propertyFlags;
             if((req.memoryTypeBits&(1u<<i)) && (f&mask)==mask){
                 best=int(i);
-                if(f&vk::MemoryPropertyFlagBits::eDeviceLocal) break;
+                if(f & (readback ? vk::MemoryPropertyFlagBits::eHostCached :
+                                    vk::MemoryPropertyFlagBits::eDeviceLocal)) break;
             }
         }
         if(best<0)throw std::runtime_error("memory type");
+        cached=bool(props.memoryTypes[best].propertyFlags&vk::MemoryPropertyFlagBits::eHostCached);
         mem=dev.allocateMemoryUnique({req.size,uint32_t(best)});
         dev.bindBufferMemory(*buf,*mem,0);
         ptr=dev.mapMemory(*mem,0,n);
@@ -54,7 +57,7 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=2u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    Engine(){
+    explicit Engine(bool raster=false){
         auto start=trace::Clock::now();
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo{});
         int rank=-1;
@@ -76,7 +79,7 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
-        input.create(*dev,phys,IN);output.create(*dev,phys,OUT);
+        input.create(*dev,phys,IN);output.create(*dev,phys,OUT,raster);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -92,7 +95,10 @@ struct Engine {
         static const uint32_t code[]=
 #include "motion.inc"
         ;
-        auto shader=dev->createShaderModuleUnique({{},sizeof(code),code});
+        static const uint32_t tzCode[]=
+#include "tz.inc"
+        ;
+        auto shader=dev->createShaderModuleUnique({{},raster?sizeof(tzCode):sizeof(code),raster?tzCode:code});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
         pipeline=dev->createComputePipelineUnique({},ci).value;
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
@@ -116,6 +122,17 @@ struct Engine {
             dst+=p.w;
         }
         v.upload+=trace::elapsed(start);
+        dispatch(nx,ny,uint32_t(planes.size()-1),p);
+        auto read=trace::Clock::now();
+        result.resize(count);
+        std::memcpy(result.data(),output.ptr,count*sizeof(Match));
+        v.download+=trace::elapsed(read);
+        v.blocks+=count;++v.calls;
+        ++calls;blocks+=count;
+        ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    }
+    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={}){
+        auto& v=trace::vkdata;
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
@@ -125,7 +142,7 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
-        cb.dispatch(nx,ny,uint32_t(planes.size()-1));
+        cb.dispatch(nx,ny,nz);
         if(timestamps)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
         vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
@@ -141,13 +158,6 @@ struct Engine {
                 ++v.queries;
             }
         }
-        auto read=trace::Clock::now();
-        result.resize(count);
-        std::memcpy(result.data(),output.ptr,count*sizeof(Match));
-        v.download+=trace::elapsed(read);
-        v.blocks+=count;++v.calls;
-        ++calls;blocks+=count;
-        ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
 };
 inline bool search(const std::vector<Plane>& planes,Params p,uint32_t nx,uint32_t ny,std::vector<Match>& result){

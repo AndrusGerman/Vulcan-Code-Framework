@@ -1,4 +1,6 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
+target_sources(vvenc PRIVATE "${LAB}/tz.cpp")
+set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/gpu.hpp")
 add_executable(vulkanvvc "${LAB}/main.cpp")
 target_include_directories(vulkanvvc PRIVATE "${LAB}" "${LAB}/ffmpeg/include" "${CMAKE_SOURCE_DIR}/thirdparty/nlohmann_json/single_include")
 target_link_directories(vulkanvvc PRIVATE "${LAB}/ffmpeg/lib")

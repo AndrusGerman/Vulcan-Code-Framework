@@ -24,5 +24,13 @@ $PSNativeCommandUseErrorActionPreference=$false
 $rejection=& $exe $src $dest --modo cpu 2>&1
 if($LASTEXITCODE -ne 1 -or "$rejection" -notmatch 'ya existe|nombre MKV nuevo' -or (Get-FileHash $dest).Hash -ne $before){throw 'Proteccion de salida'}
 Write-Output 'Sobrescritura rechazada correctamente'
+$tzFile=Join-Path $dir 'tz-test.mkv'
+& $exe $src $tzFile --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --auditar-tz --tz-min 16 --tz-limite 320
+if($LASTEXITCODE){throw 'Prueba TZ'}
+$tz=Get-Content -Raw "$dir/tz-test.json" | ConvertFrom-Json
+$v=$tz.runs[1].tz_gpu
+if(!$tz.identical -or $v.checked -lt 1 -or $v.checked -ne $v.candidates -or $v.errors -ne 0 -or $v.grids -gt 320 -or $tz.runs[1].sha256 -ne $r.runs[0].sha256){
+    throw 'Resultados incorrectos en Vulkan TZ'
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

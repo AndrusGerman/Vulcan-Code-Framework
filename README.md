@@ -2,6 +2,24 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
+## Versión 0.3.0 · búsqueda TZ experimental
+
+Usa --tz con --modo comparar o --modo vulkan para activar la búsqueda en cuadrícula en GPU. Así se mide TZ por separado, con MCTF en CPU. Sin --tz se mantiene el comportamiento de la versión 0.2.0.
+
+```powershell
+$video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'
+.\convertir.cmd $video auditoria.mkv --inicio 1920 --segundos 1 --modo comparar --nvdec --auditar-tz --tz-limite 1024
+.\convertir.cmd $video tiempo.mkv --inicio 1920 --segundos 4 --modo comparar --nvdec --tz --tz-min 1024 --tz-limite 0
+```
+
+El umbral --tz-min indica el número mínimo de posiciones de una cuadrícula, con 512 por defecto. --tz-limite permite ensayar hasta 4096 cuadrículas por pasada de forma predeterminada. Con 0 se ensayan todas las elegibles. El resto se procesa en CPU. Si ninguna cumple el umbral, la prueba se interrumpe.
+
+--auditar-tz recalcula los costes completos con SIMD sin el descarte anticipado y detiene la publicación si hay diferencias. El modo comparar contrasta el flujo final byte por byte. La auditoría añade carga y debe desactivarse para medir rendimiento.
+
+En el JSON, tz_gpu separa el trabajo del shader de los contadores de la CPU. El histograma cuenta barridos de 1–127, 128–255, 256–511, 512–1023, 1024–2047 y 2048 o más posiciones antes de aplicar límites. Las posiciones de la GPU incluyen candidatos que la CPU podría descartar sin evaluarlos. worker_ms suma esperas y trabajo desde cada hilo. Este valor puede superar el tiempo real. El número de cuadrículas se registra también en gpu.blocks para este modo.
+
+Los archivos raster.inc y raster.ps1 integran el código en InterSearch.cpp. El shader tz.comp calcula SAD de luminancia con signo y submuestreo vertical. La cola en tz.cpp agrupa hasta 16 trabajos sin exigir que se llene el lote. Conserva el dispositivo, la tubería y las asignaciones de memoria. Copia la ventana de referencia de cada barrido. Aún no mantiene fotogramas completos residentes entre búsquedas.
+
 ## Uso en PowerShell
 
 Abre PowerShell en la carpeta VulkanVVC. La prueba predeterminada toma cuatro segundos. Cada ejecución requiere nombres nuevos de MKV, JSON, CSV y HTML.

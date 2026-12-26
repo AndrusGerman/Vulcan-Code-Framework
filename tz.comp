@@ -1,0 +1,29 @@
+#version 450
+// X selects a raster candidate, Y an independent coding unit. One workgroup
+// computes the exact 10-bit SAD for one displacement, including row subsampling.
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Source { uint src[]; };
+layout(std430,binding=1) writeonly buffer Costs { uint result[]; };
+shared uint partial[64];
+// Bidirectional predictions can produce negative signed Pel values.
+int pixel(uint i) { return bitfieldExtract(int(src[i>>1]),int((i&1u)*16u),16); }
+void main(){
+    uint hdr=gl_WorkGroupID.y*12u;
+    uint k=gl_WorkGroupID.x;
+    if(k>=src[hdr])return;
+    uint columns=src[hdr+1], stepSize=src[hdr+2];
+    uint w=src[hdr+3], rows=src[hdr+4], stride=src[hdr+5];
+    uint origin=src[hdr+6], shift=src[hdr+8];
+    uint ref=src[hdr+7]+(k%columns)*stepSize+(k/columns)*stepSize*stride;
+    uint lane=gl_LocalInvocationIndex;
+    uint sum=0u;
+    for(uint i=lane;i<w*rows;i+=64u){
+        sum+=uint(abs(pixel(origin+i)-pixel(ref+((i/w)<<shift)*stride+(i%w))));
+    }
+    partial[lane]=sum;
+    for(uint n=32u;n>0u;n>>=1){
+        barrier();
+        if(lane<n)partial[lane]+=partial[lane+n];
+    }
+    if(lane==0u)result[src[hdr+9]+k]=(partial[0]<<shift)>>src[hdr+10];
+}

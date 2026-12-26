@@ -1,6 +1,7 @@
 #pragma once
 #include "media.hpp"
 #include "candidates.hpp"
+#include "tz.hpp"
 #include <sstream>
 struct Encoder{
     vvencEncoder* handle=vvenc_encoder_create();
@@ -68,7 +69,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto begin=Clock::now();
     trace::start(opt.profile);
     trace::batches.clear();
-    trace::vkdata={};trace::vkdata.enabled=gpu;
+    trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
+    raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
+    raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -109,7 +112,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         seen[u.pts]=true;
     }
     auto& v=trace::vkdata;
-    if(gpu)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
+    auto tz=raster::snapshot();
+    if(raster::active){
+        cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<v.calls<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";
+        for(auto x:tz.histogram)cout<<" "<<x;
+        cout<<endl;
+        require(!tz.failed&&!tz.mismatch&&(!opt.audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
+        require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
+    }else if(gpu)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
     uint8_t digest[32];av_sha_final(hash.get(),digest);
     ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
     e.hash=hexstr.str();e.first=d.first;
@@ -122,6 +132,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
     auto counts=trace::counts();
+    e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
+        {"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
+        {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
+        {"errors",tz.mismatch},{"histogram",tz.histogram}};
     e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};
     trace::active=false;
     cout<<e.report["mode"]<<" "<<d.n<<" frames, "<<wall/1000<<" s, "<<d.n*1000/wall<<" fps"<<endl;
