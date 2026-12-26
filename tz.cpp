@@ -2,6 +2,7 @@
 #include "gpu.hpp"
 #include <condition_variable>
 #include <deque>
+#include <thread>
 #include <unordered_set>
 #include <unordered_map>
 #include <algorithm>
@@ -138,7 +139,7 @@ bool eligible(unsigned count,int poc){
     ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
     if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
     // Keep other VVenC workers productive while the GPU consumes a batch.
-    if(!audit && inflight.load(std::memory_order_relaxed)>=slots+1){
+    if(!audit && inflight.load(std::memory_order_relaxed)>=slots*std::min(8u,batchLimit)){
         ++bypass;return false;
     }
     if(perPicture){
@@ -173,6 +174,12 @@ bool evaluate(const Grid& g,Answer& out){
         unsigned slot=busy[0]?1:0;
         busy[slot]=true;
         if(busy[1-slot])++stats.parallel;
+        // Bound the collection window even for a single encoder worker.
+        const auto until=start+std::chrono::microseconds(60);
+        while(queue.size()<std::min(4u,batchLimit)&&trace::Clock::now()<until){
+            lk.unlock();std::this_thread::yield();lk.lock();
+            if(me.done||stats.failed){busy[slot]=false;ready.notify_all();return false;}
+        }
         Job* group[capacity]{};
         unsigned n=0;
         // Never wait for a complete picture: refinements consume the winner
