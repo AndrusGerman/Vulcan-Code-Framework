@@ -44,16 +44,17 @@ bool submit(Job** batch,unsigned n){
                 uploaded+=uint64_t(r.w)*r.h*r.count*2;
                 generation=r.generation;
             }else ++reused;
+            reused+=n-1;
         }
         unsigned groups=row?first.groups:n;
-        size_t pos=row?0:4*n,out=0;
+        size_t pos=4*n,out=0;
         auto* ptr=static_cast<uint32_t*>(engine.input.ptr);
         for(unsigned i=0;i<n;++i){
             auto& j=*batch[i];
             size_t bytes=j.input.size()*2,words=(bytes+3)/4;
             if((pos+words)*4>(1u<<20)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
                 throw std::runtime_error("filter bounds");
-            if(!row){
+            {
                 uint32_t header[4]={j.x,j.y,uint32_t(pos*2),uint32_t(out)};
                 std::memcpy(ptr+4*i,header,sizeof(header));
             }
@@ -62,7 +63,7 @@ bool submit(Job** batch,unsigned n){
             pos+=words;out+=j.output.size();
         }
         trace::Vulkan metrics;
-        engine.dispatch(groups,1,1,{first.x,first.y,unsigned(k),0},metrics);
+        engine.dispatch(groups,row?n:1,1,{first.x,first.y,unsigned(k),0},metrics);
         auto* result=static_cast<const int*>(engine.output.ptr);
         for(unsigned i=0;i<n;++i){
             auto& dst=batch[i]->output;
@@ -90,7 +91,18 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     Job* batch[capacity]={&me};
     unsigned n=1;
     pending.pop_front();
-    if(k!=Fraction){
+    if(k==Fraction && refs){
+        // Group only rows of the same immutable frame with identical geometry.
+        unsigned maxRows=unsigned(std::min<size_t>(capacity,std::min<size_t>(
+            (motionvk::Engine::OUT/4)/dst.size(),(1u<<20)/(16+4*((src.size()+1)/2)))));
+        for(auto it=pending.begin();it!=pending.end()&&n<maxRows;){
+            auto* j=*it;
+            if(j->k==k&&j->refs&&j->refs->generation==refs->generation&&
+               j->groups==groups&&j->x==x&&j->y==y&&j->input.size()==src.size()){
+                batch[n++]=j;it=pending.erase(it);
+            }else ++it;
+        }
+    }else if(k!=Fraction){
         for(auto it=pending.begin();it!=pending.end()&&n<(k==Sao||k==Offset?15u:capacity);){
             if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
             else ++it;

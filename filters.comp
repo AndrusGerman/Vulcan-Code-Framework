@@ -10,7 +10,10 @@ void main(){
     int lane=int(gl_LocalInvocationIndex),g=int(gl_WorkGroupID.x);
     int w=pc.w,h=pc.h;
     int outBase=0;
-    if(pc.kind!=1){
+    if(pc.kind==1){
+        int row=int(gl_WorkGroupID.y)*4;
+        origin=int(src[row+2]);outBase=int(src[row+3]);
+    }else{
         w=int(src[g*4]);h=int(src[g*4+1]);
         origin=int(src[g*4+2]);outBase=int(src[g*4+3]);
     }
@@ -23,7 +26,7 @@ void main(){
             if(resident){
                 int desc=p+2*taps,fw=pel(1),fh=pel(2);
                 int x=pel(desc+1)+i%w,y=clamp(pel(desc+2)+i/w,0,fh-1);
-                off=524288+(pel(desc)*fh+y)*fw;
+                off=524288-origin+(pel(desc)*fh+y)*fw;
                 for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+clamp(x+k,0,fw-1));
             }else for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
             tmp[i]=sum>>6;
@@ -33,7 +36,7 @@ void main(){
             ivec2 sum=ivec2(32);
             for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*ivec2(tmp[i+k*w],tmp[i+1+k*w]);
             ivec2 pix=clamp(sum>>6,0,1023);
-            dst[(g*w*h+i)/2]=pix.x|(pix.y<<16);
+            dst[outBase+(g*w*h+i)/2]=pix.x|(pix.y<<16);
         }
     }
     if(pc.kind==2 && lane<25){
