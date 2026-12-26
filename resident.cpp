@@ -90,4 +90,95 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,const Job& job){
     }
     return map;
 }
+struct Entry {
+    std::atomic<int> owner{-1};
+    std::shared_ptr<Map> map;
+};
+Entry entries[64];
+std::mutex mu;
+std::condition_variable ready;
+std::deque<Job> jobs;
+std::thread worker;
+bool stopping=false;
+std::shared_ptr<const Frame> recent[2];
+void loop(){
+    try{
+        static const uint32_t shader[]=
+#include "resident.inc"
+        ;
+        static motionvk::Engine engine(false,shader,sizeof(shader));
+        static bool warm=false;
+        trace::vkdata.gpu=engine.name;trace::vkdata.setup=warm?0:engine.setupMs;
+        warm=true;stats.local=engine.input.local;
+        Cache cache{};
+        for(;;){
+            std::unique_lock<std::mutex> lock(mu);
+            ready.wait(lock,[]{return stopping||!jobs.empty();});
+            if(jobs.empty())break;
+            auto job=std::move(jobs.front());jobs.pop_front();
+            lock.unlock();
+            auto m=run(engine,cache,job);
+            if(stats.errors)break;
+            auto& slot=entries[unsigned(m->poc)%64];
+            std::atomic_store(&slot.map,std::move(m));
+        }
+    }catch(const std::exception& e){
+        stats.failed=true;
+        std::fprintf(stderr,"[resident] %s\n",e.what());
+    }
+}
+}
+Session::Session(bool on,bool verify){
+    active=on;audit=on&&verify;
+    stats={};hits=pending=other=drops=lookup=0;
+    if(!on)return;
+    for(auto& e:entries)e.owner=-1;
+    stopping=false;
+    worker=std::thread(loop);
+}
+void Session::finish(){
+    if(!worker.joinable())return;
+    auto t=trace::Clock::now();
+    {std::lock_guard<std::mutex> lock(mu);stopping=true;}
+    ready.notify_one();worker.join();
+    jobs.clear();recent[0].reset();recent[1].reset();
+    for(auto& e:entries)e.map.reset();
+    stats.drain=trace::elapsed(t);
+}
+bool predict(int poc,int ref,int x,int y,Plane org,Plane reco,int& dx,int& dy){
+    if(poc<0||org.w!=reco.w||org.h!=reco.h||org.w<16||org.h<16||
+       org.w>4096||org.h>2304||org.pitch<org.w||reco.pitch<org.w||!org.buf||!reco.buf)return false;
+    ++lookup;
+    auto& slot=entries[unsigned(poc)%64];
+    int old=slot.owner.load();
+    if(old<poc&&slot.owner.compare_exchange_strong(old,poc)){
+        // Copy before returning to VVenC. Neither picture lifetime nor raw
+        // encoder pointers cross the asynchronous queue boundary.
+        try{
+            std::shared_ptr<const Frame> image;
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                if(jobs.size()>=3){++drops;return false;}
+                for(auto& p:recent)if(p&&p->poc==ref&&p->w==org.w&&p->h==org.h)image=p;
+            }
+            if(!image)image=std::make_shared<Frame>(ref,reco);
+            Job j{Frame(poc,org),image};
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                if(jobs.size()>=3){++drops;return false;}
+                if(recent[0]!=image){recent[1]=recent[0];recent[0]=image;}
+                jobs.push_back(std::move(j));
+            }
+            ready.notify_one();
+        }catch(const std::bad_alloc&){++drops;}
+    }
+    auto m=std::atomic_load(&slot.map);
+    if(!m||m->poc!=poc){++pending;return false;}
+    if(m->ref!=ref||x<0||y<0||x>=m->w/16*16||y>=m->h/16*16){++other;return false;}
+    auto j=m->values[(y/16)*(m->w/16)+x/16].index;
+    dx=(int(j%8)-4)*5;dy=(int(j/8)-4)*5;
+    ++hits;
+    return true;
+}
+}
 
