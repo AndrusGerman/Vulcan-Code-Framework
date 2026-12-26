@@ -34,3 +34,17 @@ void gridSearch7(uint id,uint ref,ivec2 base){
     }
     barrier();
 }
+void rings7(uint id,uint ref,ivec2 base){
+    // Four axial points at r=1 and two eight-point stars at r=2 and 4.
+    int i=int(id)-1;
+    const ivec2 ring[8]=ivec2[8](ivec2(1,0),ivec2(0,1),ivec2(-1,0),ivec2(0,-1),ivec2(1,1),ivec2(-1,1),ivec2(-1,-1),ivec2(1,-1));
+    int score=grid7;
+    if(i>=0&&i<20)score=sad7(ref,base,anchor7+ring[i<4?i:(i-4)%8]*(i<4?1:i<12?2:4));
+    uint win=best7(id,score);
+    if(id==0u){
+        int k=int(win&63u)-1;
+        if(k>=0)anchor7+=ring[k<4?k:(k-4)%8]*(k<4?1:k<12?2:4);
+        grid7=int(win>>6);
+    }
+    barrier();
+}
