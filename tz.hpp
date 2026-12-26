@@ -16,11 +16,13 @@ struct Grid {
     ptrdiff_t srcPitch,refPitch;
     unsigned w,h,columns,lines,step,shift,precision;
     int poc;
+    unsigned ctu=0;
     uint32_t seed=UINT32_MAX;
     uint32_t xb[769]{},yb[769]{},price[129]{};
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t distinctBatches=0,paddedSaved=0;
     uint64_t planned=0,parallelPictures=0,regional=0;
     uint64_t guesses=0,multi=0,regions=0,bypass=0,frames=0;
     uint64_t pruned=0,parallel=0;
@@ -36,6 +38,7 @@ inline bool hierarchical=false;
 inline bool active=false,audit=false;
 inline unsigned slots=1,batchLimit=16;
 inline unsigned threshold=512,limit=4096;
+unsigned currentCTU();
 void reset();
 struct Session { Session();~Session();void finish();Session(const Session&)=delete; };
 Stats snapshot();

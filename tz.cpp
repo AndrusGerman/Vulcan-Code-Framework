@@ -21,14 +21,14 @@ struct Budget {unsigned used=0,seen=0,large=0,open=0;};
 std::unordered_map<int,Budget> pictureBudget;
 uint64_t passId=0;
 unsigned activePictures=0;
-thread_local unsigned regionLimit=0,regionTaken=0;
+thread_local unsigned currentAddress=0,regionLimit=0,regionTaken=0;
 
 std::atomic<unsigned> inflight{0},bypass{0};
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t saved=0,pruned=0,input=0,output=0,hits=0,misses=0;bool timeline=false,wave=false,local=false,cached=false;trace::Vulkan gpu;};
+struct Result{size_t padded=0,saved=0,pruned=0,input=0,output=0,hits=0,misses=0;bool timeline=false,wave=false,local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
@@ -116,6 +116,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     }
     gpu.upload+=trace::elapsed(t);
     const bool pack=inter && engine.wave && !hierarchical && base<=65535;
+    if(pack)r.padded=largest*n-base;
     engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,pack?base:0u);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
@@ -159,7 +160,7 @@ void runLane(unsigned slot){
         work.wait(lk,[]{return stopping||stats.failed||!queue.empty();});
         if(stopping||stats.failed)return;
         // Busy collect briefly, never wait for another CTU indefinitely.
-        const auto deadline=trace::Clock::now()+std::chrono::microseconds(52);
+        const auto deadline=trace::Clock::now()+std::chrono::microseconds(inter?12:52);
         while(queue.size()<std::min(4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
             lk.unlock();std::this_thread::yield();lk.lock();
         }
@@ -174,6 +175,11 @@ void runLane(unsigned slot){
             frames.insert((*it)->g.poc);
             group[n++]=*it;
             it=queue.erase(it);
+        }
+        for(unsigned i=1;i<n;i++){
+            if(group[i]->g.poc!=group[0]->g.poc || group[i]->g.ctu!=group[0]->g.ctu){
+                ++stats.distinctBatches;break;
+            }
         }
         if(n>1){++stats.multi;stats.regions+=n;}
         stats.frames=frames.size();
@@ -191,6 +197,7 @@ void runLane(unsigned slot){
         auto& d=amount.gpu;
         v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
         v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.paddedSaved+=amount.padded;
         stats.saved+=amount.saved;
         stats.pruned+=amount.pruned;
         stats.timeline=amount.timeline;stats.wave=amount.wave;
@@ -221,9 +228,11 @@ void Session::finish(){
     workers.clear();
 }
 Session::~Session(){finish();}
+unsigned currentCTU(){return currentAddress;}
 Region::Region(int poc,unsigned address):picture(poc){
     if(!active)return;
     std::lock_guard<std::mutex> lock(budgetMutex);
+    currentAddress=address;
     auto& b=pictureBudget[poc];
     if(!b.open++)++activePictures;
     ++stats.planned;
