@@ -52,6 +52,7 @@ struct Engine {
     vk::UniqueCommandPool cmdPool;
     vk::UniqueQueryPool timestamps;
     vk::UniqueFence fence;
+    bool wave=false;
     double setupMs=0;
     uint32_t validBits=0;
     double period=0;
@@ -62,7 +63,9 @@ struct Engine {
     double ms=0;
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0){
         auto start=trace::Clock::now();
-        instance=vk::createInstanceUnique(vk::InstanceCreateInfo{});
+        vk::ApplicationInfo app;
+        if(raster && vk::enumerateInstanceVersion()>=VK_API_VERSION_1_1)app.apiVersion=VK_API_VERSION_1_1;
+        instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
         int rank=-1;
         uint32_t family=0;
         for(auto p:instance->enumeratePhysicalDevices()){
@@ -101,6 +104,18 @@ struct Engine {
         static const uint32_t tzCode[]=
 #include "tz.inc"
         ;
+        static const uint32_t waveCode[]=
+#include "wave.inc"
+        ;
+        if(raster && app.apiVersion>=VK_API_VERSION_1_1 && phys.getProperties().apiVersion>=VK_API_VERSION_1_1){
+            vk::PhysicalDeviceSubgroupProperties sub;
+            vk::PhysicalDeviceProperties2 props;
+            props.pNext=&sub;phys.getProperties2(&props);
+            wave=sub.subgroupSize==32 && bool(sub.supportedStages&vk::ShaderStageFlagBits::eCompute)
+                 && bool(sub.supportedOperations&vk::SubgroupFeatureFlagBits::eArithmetic)
+                 && !std::getenv("VV_TZ_PORTABLE");
+            if(wave){custom=waveCode;bytes=sizeof(waveCode);}
+        }
         auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
         pipeline=dev->createComputePipelineUnique({},ci).value;

@@ -23,7 +23,7 @@ std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t pruned=0,input=0,output=0,hits=0,misses=0;bool local=false,cached=false;trace::Vulkan gpu;};
+struct Result{size_t pruned=0,input=0,output=0,hits=0,misses=0;bool wave=false,local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
@@ -60,6 +60,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     auto& cache=pool[slot]->rows;
     ++cache.epoch;
     gpu.gpu=engine.name;
+    r.wave=engine.wave;
     r.cached=engine.output.cached;r.local=engine.input.local;
     const auto t=trace::Clock::now();
     auto* meta=static_cast<uint32_t*>(engine.input.ptr);
@@ -186,6 +187,7 @@ bool evaluate(const Grid& g,Answer& out){
         v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
         v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
         stats.pruned+=amount.pruned;
+        stats.wave=amount.wave;
         stats.cached=amount.cached;
         stats.local=amount.local;stats.hits+=amount.hits;stats.misses+=amount.misses;
         stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;

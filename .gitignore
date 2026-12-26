@@ -7,6 +7,7 @@
 /ffmpeg/
 /motion.inc
 /tz.inc
+/wave.inc
 /filters.inc
 /labels.inc
 /stages.inc

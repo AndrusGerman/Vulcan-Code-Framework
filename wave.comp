@@ -1,0 +1,67 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// One independent 32-lane subgroup per displacement. Use only on devices
+// with a native 32-wide compute subgroup and integer arithmetic operations.
+layout(local_size_x=32) in;
+layout(std430,binding=0) buffer Source { uint src[]; };
+layout(std430,binding=1) writeonly buffer Costs { uint result[]; };
+layout(push_constant) uniform Config { uint audit; uint mode; uint phase; uint unused; } pc;
+int pixel(uint i){return bitfieldExtract(int(src[i>>1]),int((i&1u)*16u),16);}
+void main(){
+    uint row=gl_WorkGroupID.y, hdr=row*12u, lane=gl_SubgroupInvocationID;
+    uint count=src[hdr], cols=src[hdr+1], stepSize=src[hdr+2];
+    uint base=1048576u+src[hdr+9], table=src[hdr+11], bound=524288u+row;
+    uint prices=table+cols+count/cols;
+    if(pc.phase==1u){
+        uint best=0xffffffffu, win=0xffffffffu, skips=0;
+        for(uint i=lane;i<count;i+=32u){
+            uint sad=src[base+i];
+            if(sad==0xffffffffu){++skips;continue;}
+            uint cost=sad+src[prices+src[table+i%cols]+src[table+cols+i/cols]];
+            if(cost<best){best=cost;win=i;}
+        }
+        uint lowest=subgroupMin(best);
+        uint first=subgroupMin(best==lowest?win:0xffffffffu);
+        uint pruned=subgroupAdd(skips);
+        if(lane==0u){
+            if(pc.mode!=0u)result[32u+row]=pruned;
+            result[2u*row]=first;
+            result[2u*row+1u]=src[base+first];
+        }
+        return;
+    }
+    uint k=gl_WorkGroupID.x;
+    if(pc.mode!=0u && pc.phase==0u){
+        uint coarse=(cols+3u)/4u;
+        k=4u*((k/coarse)*cols+k%coarse);
+    }
+    if(k>=count)return;
+    uint x=k%cols,y=k/cols;
+    if(pc.phase==2u && ((x|y)&3u)==0u)return;
+    uint mv=src[prices+src[table+x]+src[table+cols+y]];
+    uint w=src[hdr+3], n=w*src[hdr+4], origin=src[hdr+6];
+    uint refs=src[hdr+7]+y*stepSize, shift=src[hdr+8], precisionShift=src[hdr+10];
+    uint sum=0;
+    for(uint i=lane;i<n;i+=32u){
+        uint ref=src[refs+((i/w)<<shift)]+x*stepSize+i%w;
+        sum+=uint(abs(pixel(origin+i)-pixel(ref)));
+        // A strict bound preserves ties. This branch is uniform for all
+        // lanes when n>64, including the second iteration.
+        if(pc.phase==2u && n>64u && i<64u && i>=32u){
+            uint lower=((subgroupAdd(sum)<<shift)>>precisionShift)+mv;
+            if(lower>src[bound]){
+                if(lane==0u){
+                    src[base+k]=0xffffffffu;
+                    if(pc.audit!=0u)result[48u+src[hdr+9]+k]=0xffffffffu;
+                }
+                return;
+            }
+        }
+    }
+    uint sad=(subgroupAdd(sum)<<shift)>>precisionShift;
+    if(lane==0u){
+        src[base+k]=sad;
+        if(pc.mode!=0u && pc.phase==0u)atomicMin(src[bound],sad+mv);
+        if(pc.audit!=0u)result[48u+src[hdr+9]+k]=sad;
+    }
+}

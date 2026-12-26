@@ -8,6 +8,8 @@ glslc -O -mfmt=c motion.comp -o motion.inc
 if($LASTEXITCODE){throw 'GLSL'}
 glslc -O -mfmt=c filters.comp -o filters.inc
 if($LASTEXITCODE){throw 'GLSL filters'}
+glslc --target-env=vulkan1.1 -O -mfmt=c wave.comp -o wave.inc
+if($LASTEXITCODE){throw 'GLSL subgroup'}
 glslc -O -mfmt=c tz.comp -o tz.inc
 if($LASTEXITCODE){throw 'GLSL TZ'}
 $cpp='src/source/Lib/CommonLib/MCTF.cpp'
