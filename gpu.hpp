@@ -146,7 +146,8 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
-        cb.dispatch(nx,ny,nz);
+        // Hierarchical pass zero evaluates a sparse grid only.
+        cb.dispatch(!p.block && p.h && p.step ? p.step : nx,ny,nz);
         if(p.block==0){
             vk::MemoryBarrier compute(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&compute,0,nullptr,0,nullptr);

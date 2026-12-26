@@ -61,7 +61,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     const auto t=trace::Clock::now();
     auto* meta=static_cast<uint32_t*>(engine.input.ptr);
     auto* data=static_cast<int16_t*>(engine.input.ptr);
-    unsigned pos=2*headerWords,base=0,largest=0;
+    unsigned pos=2*headerWords,base=0,largest=0,coarse=0;
     for(unsigned j=0;j<n;++j){
         if(hierarchical)meta[524288+j]=UINT32_MAX;
         const auto& g=jobs[j]->g;
@@ -83,10 +83,11 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         pos=2*(table+g.columns+g.lines+129);
         uint32_t head[12]={count,g.columns,g.step,g.w,rows,width,origin,refs,g.shift,base,g.precision,table};
         std::memcpy(meta+j*12,head,sizeof(head));
+        coarse=std::max(coarse,((g.columns+3)/4)*((g.lines+3)/4));
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
-    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,0},gpu);
+    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,coarse},gpu);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
     for(unsigned j=0;j<n;++j){

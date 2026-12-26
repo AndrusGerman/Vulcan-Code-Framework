@@ -76,7 +76,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::start(opt.profile);
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
-    raster::fastRaster=opt.fastRaster&&(gpu||!opt.serialControl);
+    raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;

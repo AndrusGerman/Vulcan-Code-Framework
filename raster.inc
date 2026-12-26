@@ -7,7 +7,8 @@
     unsigned cols=unsigned((range.right-range.left)/spacing+1);
     unsigned rows=unsigned((range.bottom-range.top)/spacing+1);
     if(cols>768 || rows>768)return false;
-    if(!::raster::active){
+    // Dispatch large grids only. Preserve the SIMD path for every skipped grid.
+    if(!::raster::active || !::raster::eligible(cols*rows)){
       // The bit price is separable before applying lambda. Keep the original
       // row-major order, including candidates tied across row boundaries.
       if(cols<8 || rows<4)return false;
@@ -49,7 +50,6 @@
       xTZSearchFlush(cStruct);
       return true;
     }
-    if(!::raster::eligible(cols*rows))return false;
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
       org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
       unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth))};
