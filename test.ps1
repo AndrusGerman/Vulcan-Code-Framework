@@ -300,5 +300,13 @@ $b=$pair.runs[1].bounds
 if(!$pair.identical -or $pair.runs[1].sha256 -ne $hashDirect -or !$b.checked -or $b.checked -ne $b.gpu_candidates -or
    !$b.sad.pairs -or $b.sad.pairs -gt $b.baseline.pairs -or $b.sad.calls+$b.skipped_groups -ne $b.baseline.calls -or
    $b.failed -or $b.errors){throw 'Verificacion SAD'}
+& $exe $src "$dir/persistent.mkv" --modo comparar --verificar-persistente --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+if($LASTEXITCODE){throw 'Persistente'}
+$r=Get-Content "$dir/persistent.json" -Raw|ConvertFrom-Json
+$v=$r.runs[1]
+$p=$v.persistent
+if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$p.checked -or !$p.used -or $p.errors -or
+   $p.used -ne $v.regional.samples -or $p.submissions -ne $v.gpu.batches -or
+   $p.built+$p.reused -ne $p.submissions -or $p.grids -ne $p.peak*$p.submissions){throw 'Mapas persistentes'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

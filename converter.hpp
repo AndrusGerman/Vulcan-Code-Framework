@@ -92,10 +92,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     regional::retain=regional::device&&opt.retainVk;
     regional::pixels=regional::active&&(opt.meter||opt.checkLimits);
     bounds::reset(regional::active&&opt.limits,regional::device&&opt.limits,regional::active&&opt.checkLimits);
+    resident12::Session persistent(gpu&&opt.persistent12,opt.verify12);
+    if(resident12::active)regional::audit=opt.verify12;
     regional::Schedule schedule;
-    field::Session analysis(gpu&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
+    field::Session analysis(gpu&&!opt.persistent12&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
-    raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous);
+    raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous||opt.persistent12);
     raster::reset();raster::active=gpu&&opt.tz&&coop::stage(1);raster::audit=opt.audit;
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
     raster::batchLimit=opt.batch;
@@ -156,7 +158,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pipe)input=pipe->get();
             else if((!goal||fed<goal)&&d.next(enc.buf))input=enc.buf;
             drain=input==nullptr;
-            if(input&&regional::device){
+            if(input&&regional::device&&!opt.persistent12){
                 const auto& p=input->planes[0];
                 schedule.feed(fed,p,[&](const int16_t* prev){
                     field::Plane ref{prev,p.width,fed-1};
@@ -194,6 +196,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         require(u.pts>=0&&u.pts<d.n&&!seen[u.pts]&&u.dts<=u.pts,"Orden VVC inesperado");
         seen[u.pts]=true;
     }
+    persistent.finish();
     auto& v=trace::vkdata;
     flowSession.finish();
     scheduler.finish();
@@ -272,6 +275,17 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
     if(regional::active){
+        if(resident12::active){
+            const auto& z=resident12::stats;
+            require(!z.failed&&!z.errors,"Error de busqueda persistente");
+            if(opt.verify12)require(z.checked&&resident12::hits&&regional::hits==regional::samples.load(),"Sin predicciones verificables");
+            e.report["persistent"]={{"submissions",z.submissions},{"grids",z.grids},{"peak",z.peak},{"slots",z.grids*64},
+                {"pruned",z.pruned},{"built",z.builds},{"reused",z.reuse},{"bytes",z.bytes},{"checked",z.checked},
+                {"errors",z.errors},{"local",z.local},{"drain_ms",z.drain},{"used",resident12::hits.load()},
+                {"late",resident12::pending.load()},{"different",resident12::other.load()},{"dropped",resident12::drops.load()},
+                {"queries",resident12::lookup.load()}};
+            cout<<"Persistente "<<z.submissions<<" envios, "<<z.grids<<" cuadriculas, "<<resident12::hits.load()<<" predicciones."<<endl;
+        }
         require(!bounds::errors,"Discrepancia en cotas Vulkan");
         if(bounds::verify)require(bounds::checked&&!bounds::fail,"Falta validar cotas");
         if(bounds::enabled||regional::pixels){

@@ -426,6 +426,7 @@ void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride)
     state->latest=poc;
 }
 void bind(int poc){
+    if(!enabled){current.reset();return;}
     if(!regional::device){current=std::atomic_load(&state->maps[unsigned(poc)%32]);return;}
     current.reset();
     // Only adjacent input pairs are submitted, with second POC = 1 mod 4.

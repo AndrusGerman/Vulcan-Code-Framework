@@ -1,4 +1,6 @@
-# VulkanVVC Studio 11.0.0 · Windows x64
+# VulkanVVC Studio 12.0.0 · Windows x64
+
+**Comparar persistente** y **Vulkan persistente** activan el preanálisis asíncrono por imagen. Consulta PERSISTENTE-1200.md y usa persistente.ps1 para reproducir las comparaciones.
 
 **Comparar cotas** y **Vulkan cotas** activan el descarte experimental por sumas de cuadrantes. Consulta COTAS-1100.md para repetir las pruebas con cotas.ps1. CPU regional sigue siendo la opción más rápida en las películas medidas.
 

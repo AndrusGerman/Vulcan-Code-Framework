@@ -69,8 +69,10 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,const Job& job){
     const auto w=unsigned(job.org.w),h=unsigned(job.org.h);
     const unsigned nx=w/16,ny=h/16,n=nx*ny;
     bool reuse=false;
+    auto start=trace::Clock::now();
     unsigned slot=cache.prepare(engine,job,reuse);
     auto& v=trace::vkdata;
+    v.upload+=trace::elapsed(start);
     engine.dispatch(nx,ny,1,{w,h,65532,4*slot+(reuse?2u:0u)},v);
     ++engine.calls;engine.blocks+=n;
     ++v.calls;v.blocks+=n;
@@ -78,7 +80,10 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,const Job& job){
     auto map=std::make_shared<Map>();
     map->poc=job.org.poc;map->ref=job.ref->poc;map->w=w;map->h=h;
     map->values.resize(n);
+    auto read=trace::Clock::now();
     std::memcpy(map->values.data(),engine.output.ptr,n*sizeof(Result));
+    v.download+=trace::elapsed(read);
+    engine.ms+=trace::elapsed(start);
     for(unsigned i=0;i<n;i++){
         const auto& r=map->values[i];
         stats.pruned+=r.pruned;
@@ -99,7 +104,7 @@ std::mutex mu;
 std::condition_variable ready;
 std::deque<Job> jobs;
 std::thread worker;
-bool stopping=false;
+bool stopping=false,initialized=false;
 std::shared_ptr<const Frame> recent[2];
 void loop(){
     try{
@@ -111,6 +116,8 @@ void loop(){
         trace::vkdata.gpu=engine.name;trace::vkdata.setup=warm?0:engine.setupMs;
         warm=true;stats.local=engine.input.local;
         Cache cache{};
+        {std::lock_guard<std::mutex> lock(mu);initialized=true;}
+        ready.notify_all();
         for(;;){
             std::unique_lock<std::mutex> lock(mu);
             ready.wait(lock,[]{return stopping||!jobs.empty();});
@@ -124,6 +131,8 @@ void loop(){
         }
     }catch(const std::exception& e){
         stats.failed=true;
+        {std::lock_guard<std::mutex> lock(mu);initialized=true;}
+        ready.notify_all();
         std::fprintf(stderr,"[resident] %s\n",e.what());
     }
 }
@@ -133,8 +142,13 @@ Session::Session(bool on,bool verify){
     stats={};hits=pending=other=drops=lookup=0;
     if(!on)return;
     for(auto& e:entries)e.owner=-1;
-    stopping=false;
+    stopping=initialized=false;
     worker=std::thread(loop);
+    // Only verification runs may delay encoding for a cold driver.
+    if(audit){
+        std::unique_lock<std::mutex> lock(mu);
+        ready.wait(lock,[]{return initialized;});
+    }
 }
 void Session::finish(){
     if(!worker.joinable())return;
