@@ -32,7 +32,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
             o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
             o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
-            o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
+            o.pyramid,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();
         unique_ptr<AVSHA,decltype(&av_free)> h(av_sha_alloc(),av_free);
         if(!h)throw bad_alloc();

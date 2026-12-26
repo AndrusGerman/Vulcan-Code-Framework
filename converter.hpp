@@ -77,6 +77,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     for(auto& n:filters::dispatches)n=0;
     filters::dynamicMode=gpu&&opt.dynamicMode;
     filters::meters[filters::Fraction].period=128;
+    filters::pyramidLimit=gpu?opt.pyramid:0;
+    filters::pyramidJobs=0;filters::pyramidFailures=0;filters::pyramidValues=0;filters::pyramidChecks=0;
     filters::resident=gpu&&opt.resident;
     filters::uploaded=filters::reused=0;
     filters::audit=opt.filterAudit;
@@ -174,6 +176,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"eligible",m.eligible.load()},{"samples",m.samples.load()},
             {"decision",!opt.dynamicMode?"fixed":m.samples<8?"sampling":m.preferGpu?"gpu":"cpu"},
             {"cpu_us",m.cpuNs/1000},{"gpu_us",m.gpuNs/1000},{"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
+    }
+    if(filters::pyramidLimit){
+        require(filters::pyramidValues>0&&!filters::pyramidFailures,"Piramide Vulkan sin actividad o con diferencias");
+        e.report["pyramid"]={{"frames",min(opt.pyramid,filters::pyramidJobs.load())},{"samples",filters::pyramidValues.load()},{"checked",filters::pyramidChecks.load()}};
     }
     e.report["references"]={{"bytes",filters::uploaded},{"rows_reused",filters::reused}};
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");

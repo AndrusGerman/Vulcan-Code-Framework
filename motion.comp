@@ -3,14 +3,47 @@
 // Packed pixels are two little-endian uint16 values per uint.
 layout(local_size_x=128) in;
 layout(binding=0,std430) readonly buffer Images { uint imageData[]; };
-layout(binding=1,std430) writeonly buffer Results { uvec2 winners[]; };
+
 layout(push_constant) uniform Params { uint width,height,blockSize,stepSize; } pc;
+layout(binding=1,std430) writeonly buffer Packed {uint packedPyramid[];};
 shared uint costs[128], indices[128];
 uint pixel(uint i){
     return (imageData[i>>1] >> ((i&1u)*16u)) & 65535u;
 }
+// Each group builds all three levels of a 16x16 tile without a device fence
+// between levels. Rounding after each level matches VVenC downsample2x2.
+shared uint reduced[84];
+void pyramid(uint lane){
+    uvec2 xy=gl_WorkGroupID.xy*16u;
+    uint srcBase=0u,dstBase=0u,srcSize=16u,tempBase=0u;
+    for(uint l=1u;l<=3u;l++){
+        uint n=srcSize/2u;
+        if(lane<n*n){
+            uint p=2u*((lane/n)*srcSize+lane%n);
+            uint a;
+            if(l==1u){
+                uint q=(xy.y+2u*(lane/n))*pc.width+xy.x+2u*(lane%n);
+                a=pixel(q)+pixel(q+1)+pixel(q+pc.width)+pixel(q+pc.width+1);
+            }else{
+                p+=srcBase;
+                a=reduced[p]+reduced[p+1]+reduced[p+srcSize]+reduced[p+srcSize+1];
+            }
+            reduced[tempBase+lane]=(a+2u)>>2;
+        }
+        barrier();
+        if(lane<n*n && (lane&1u)==0u){
+            uint stride=pc.width>>l;
+            uint index=dstBase+((xy.y>>l)+lane/n)*stride+(xy.x>>l)+lane%n;
+            uint r=tempBase+lane;
+            packedPyramid[index/2u]=reduced[r]|(reduced[r+1]<<16);
+        }
+        dstBase+=(pc.width>>l)*(pc.height>>l);
+        srcBase=tempBase;tempBase+=n*n;srcSize=n;
+    }
+}
 void main(){
     uint lane=gl_LocalInvocationIndex;
+    if(pc.blockSize==1u){pyramid(lane);return;}
     uvec2 xy=gl_WorkGroupID.xy*pc.blockSize;
     uvec2 size=min(uvec2(pc.blockSize),uvec2(pc.width,pc.height)-xy)&~7u;
     uint refBase=(gl_WorkGroupID.z+1u)*pc.width*pc.height;
@@ -42,6 +75,6 @@ void main(){
     }
     if(lane==0u){
         uint i=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
-        winners[i]=uvec2(indices[0],costs[0]);
+        packedPyramid[2*i]=indices[0];packedPyramid[2*i+1]=costs[0];
     }
 }

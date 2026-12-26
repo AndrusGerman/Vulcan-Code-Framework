@@ -4,6 +4,13 @@ if(!$z.Contains('  TemporalFilterSourcePicInfo()')){throw 'reference layout'}
 Set-Content $h ($z.Replace('  TemporalFilterSourcePicInfo()', "  uint64_t vkGeneration=0;`n  TemporalFilterSourcePicInfo()"))
 $m='src/source/Lib/CommonLib/MCTF.cpp'
 $t=Get-Content $m -Raw
+$i=$t.IndexOf('void MCTF::subsampleReference(')
+$t=$t.Insert($i,(Get-Content pyramid.inc -Raw)+"`n")
+$t=$t.Replace('  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );', "  if(makePyramid(ref.srcPic->picBuffer,ref.bufferSub2,ref.bufferSub4,ref.bufferSub8,addLevel,m_padding))return;`n  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );")
+$i=$t.IndexOf('    subsampleLuma( origBuf,')
+$j=$t.IndexOf('    // determine motion vectors',$i)
+$t=$t.Insert($j,"    }`n")
+$t=$t.Insert($i,"    if(!makePyramid(origBuf,origSubsampled2,origSubsampled4,origSubsampled8,condAddLevel,m_padding)){`n")
 $start=$t.IndexOf('void MCTF::bilateralFilter(')
 $t=$t.Insert($t.IndexOf('{',$start)+1,"`n  if(!srcFrameInfo.empty())srcFrameInfo.front().vkGeneration=++::filters::serial;`n")
 $i=$t.IndexOf('void MCTF::xFinalizeBlkLine(')
