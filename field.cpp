@@ -7,7 +7,7 @@
 #include <climits>
 namespace field {
 namespace {
-constexpr unsigned slots=8,capacity=1u<<23;
+constexpr unsigned slots=7,capacity=1u<<23,pitch=9u<<20;
 struct Map {
     unsigned w,h,n;
     int poc,ref[2];
@@ -45,15 +45,31 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
     auto at=[&](const int16_t* p,int x,int y){
         return int(p[std::clamp(y,0,int(m.h)-1)*m.w+std::clamp(x,0,int(m.w)-1)]);
     };
+    auto quarter=[&](const int16_t* p,int x,int y){
+        int sum=0;
+        for(int j=0;j<4;j++)for(int i=0;i<4;i++)sum+=at(p,x+i,y+j);
+        return (sum+8)/16;
+    };
+    auto low=[&](const int16_t* p,int x,int y,int step){
+        x=std::clamp(x,0,cols*32-step);
+        y=std::clamp(y,0,int((m.h+31)/32)*32-step);
+        int q=quarter(p,x,y);
+        return step==4?q:(q+quarter(p,x+4,y)+quarter(p,x,y+4)+quarter(p,x+4,y+4)+2)/4;
+    };
     MV best{};
-    for(int radius=3,step=4;radius>0;--radius,step/=2){
+    for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
+        best.still+=std::abs(at(a,ox+i,oy+j)-at(b,ox+i,oy+j));
+    for(int step=8;step>0;step/=2){
+        int radius=step==8?3:step==1?1:2;
         int cx=best.x,cy=best.y;
         best.sad=INT_MAX;
         for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
             int x=cx+dx*step,y=cy+dy*step,cost=0;
-            for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
+            if(step>=4){
+                for(int j=0;j<32;j+=step)for(int i=0;i<32;i+=step)
+                    cost+=std::abs(low(a,ox-2+i,oy-2+j,step)-low(b,ox-2+i+x,oy-2+j+y,step));
+            }else for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
                 cost+=std::abs(at(a,ox+i,oy+j)-at(b,ox+i+x,oy+j+y));
-            if(!x&&!y)best.still=cost;
             if(cost<best.sad||(cost==best.sad&&!dx&&!dy)){
                 best.x=x;best.y=y;best.sad=cost;
             }
@@ -93,9 +109,10 @@ void work(){
             for(unsigned i=0;i<=m.n;i++){
                 unsigned id=j.id[i];packed|=id<<(4*i);
                 if(!j.direct[i]&&!j.data[i]){++s.stats.hits;continue;}
+                packed|=4096u<<i;
                 auto bytes=size_t(m.w)*m.h*2;
                 if(j.direct[i])++s.stats.direct;
-                else std::memcpy(static_cast<int16_t*>(engine.input.ptr)+capacity*id,j.data[i].get(),bytes);
+                else std::memcpy(static_cast<int16_t*>(engine.input.ptr)+pitch*id,j.data[i].get(),bytes);
                 s.stats.bytes+=bytes;++s.stats.uploads;
                 if(s.audit)shadow[id]=std::move(j.data[i]);
             }
@@ -147,7 +164,7 @@ Stats result(){
 }
 bool wanted(int poc){return !state->failed&&state->pending[unsigned(poc)%64]!=poc;}
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
-    if(!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>2)return;
+    if(uint64_t((w+31)/32)*((h+31)/32)>10922||!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>2)return;
     auto& s=*state;
     auto start=trace::Clock::now();
     std::unique_lock<std::mutex> lock(s.mu,std::try_to_lock);
@@ -173,7 +190,7 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
             if(key.poc!=plane.poc||key.w!=w||key.h!=h){
                 j.direct[i]=s.mapped&&!s.pins[id];
                 if(!j.direct[i])j.data[i].reset(new int16_t[w*h]);
-                auto* dst=j.direct[i]?s.mapped+capacity*id:j.data[i].get();
+                auto* dst=j.direct[i]?s.mapped+pitch*id:j.data[i].get();
                 for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,plane.p+y*plane.pitch,w*2);
             }
             ++s.pins[id];

@@ -222,6 +222,15 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
+        if(p.block==65534){
+            auto levels=p;levels.block=65533;
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(levels),&levels);
+            cb.dispatch(nx,ny,nz+1);
+            vk::MemoryBarrier ready(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+            const auto stage=vk::PipelineStageFlagBits::eComputeShader;
+            cb.pipelineBarrier(stage,stage,{},1,&ready,0,nullptr,0,nullptr);
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+        }
         // Pack heterogeneous TZ grids in one dimension, then reduce by CTU.
         if(flat){
             p.step=ny;

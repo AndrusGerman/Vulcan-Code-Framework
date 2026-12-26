@@ -1,50 +1,85 @@
 #version 450
 layout(local_size_x=64) in;
-layout(std430,binding=0) readonly buffer Planes { uint src[]; };
+layout(std430,binding=0) buffer Planes { uint src[]; };
 layout(std430,binding=1) writeonly buffer Maps { ivec4 outMV[]; };
 layout(push_constant) uniform Params { uint w,h,tag,slots; } p;
 shared int samples[64];
 shared uint scores[64];
 shared ivec2 center;
 shared int still;
+const uint stride=4718592u;
 int readPel(uint slot,ivec2 xy){
     xy=clamp(xy,ivec2(0),ivec2(p.w,p.h)-1);
     uint i=uint(xy.y)*p.w+uint(xy.x);
-    return bitfieldExtract(int(src[slot*4194304u+(i>>1)]),int(i&1u)*16,16);
+    return bitfieldExtract(int(src[slot*stride+(i>>1)]),int(i&1u)*16,16);
+}
+uint levelBase(uint slot,uvec2 tile){
+    return slot*stride+4194304u+48u*(tile.y*gl_NumWorkGroups.x+tile.x);
+}
+int low(uint slot,ivec2 xy,int side){
+    xy=clamp(xy,ivec2(0),ivec2(gl_NumWorkGroups.xy)*side-1);
+    uint start=levelBase(slot,uvec2(xy/side));
+    uint i=uint(xy.y%side*side+xy.x%side);
+    if(side==4)return int(src[start+32u+i]);
+    return int((src[start+i/2u]>>((i&1u)*16u))&65535u);
 }
 void main(){
     uint lane=gl_LocalInvocationIndex;
-    ivec2 base=ivec2(gl_WorkGroupID.xy)*32+2;
-    uint ref=(p.slots>>(4u+4u*gl_WorkGroupID.z))&15u;
-    samples[lane]=readPel(p.slots&15u,base+4*ivec2(lane%8,lane/8));
-    if(lane==0u)center=ivec2(0);
-    barrier();
-    for(int roundId=0;roundId<3;roundId++){
-        int r=3-roundId, side=2*r+1, stepSize=4>>roundId;
-        int i=int(lane);
-        ivec2 delta=(ivec2(i%side,i/side)-r)*stepSize;
-        ivec2 mv=center+delta;
-        uint sad=0;
-        if(i<side*side){
-            for(int j=0;j<64;j++)
-                sad+=uint(abs(samples[j]-readPel(ref,base+4*ivec2(j%8,j/8)+mv)));
-            if(roundId==0 && i==24)still=int(sad);
-        }
-        // Integer SAD, then prefer the centre, then row-major order.
-        scores[lane]=i<side*side?(sad<<7u)|(i==side*side/2?0u:64u)|lane:0xffffffffu;
+    uvec2 tile=gl_WorkGroupID.xy;
+    ivec2 base=ivec2(tile)*32;
+    ivec2 cell=ivec2(lane%8,lane/8);
+    if(p.tag==65533u){
+        uint z=gl_WorkGroupID.z;
+        if((p.slots&(4096u<<z))==0u)return;
+        uint slot=(p.slots>>(4u*z))&15u;
+        uint off=levelBase(slot,tile);
+        int sum=0;
+        for(int y=0;y<4;y++)for(int x=0;x<4;x++)
+            sum+=readPel(slot,base+cell*4+ivec2(x,y));
+        samples[lane]=(sum+8)>>4;
         barrier();
-        for(uint stride=32;stride>0;stride>>=1){
-            if(lane<stride)scores[lane]=min(scores[lane],scores[lane+stride]);
+        if((lane&1u)==0u)src[off+lane/2u]=uint(samples[lane])|(uint(samples[lane+1])<<16);
+        if(lane<16u){
+            uint i=(lane/4u)*16u+(lane%4u)*2u;
+            src[off+32u+lane]=uint(samples[i]+samples[i+1]+samples[i+8]+samples[i+9]+2)>>2;
+        }
+        return;
+    }
+    uint ref=(p.slots>>(4u+4u*gl_WorkGroupID.z))&15u;
+    uint org=p.slots&15u;
+    uint idx=(gl_WorkGroupID.z*gl_NumWorkGroups.y+tile.y)*gl_NumWorkGroups.x+tile.x;
+    if(lane==0u)center=ivec2(0);
+    for(int level=0;level<4;level++){
+        int side=level==0?4:8;
+        int r=level==0?3:level==3?1:2;
+        int width=2*r+1,stepSize=8>>level;
+        int i=int(lane),n=side*side;
+        if(i<n)samples[lane]=level<2?low(org,ivec2(tile)*side+ivec2(i%side,i/side),side):readPel(org,base+2+4*cell);
+        barrier();
+        ivec2 mv=center+(ivec2(i%width,i/width)-r)*stepSize;
+        uint sad=0;
+        if(i<width*width){
+            for(int j=0;j<n;j++){
+                ivec2 t=ivec2(j%side,j/side);
+                int v=level<2?low(ref,ivec2(tile)*side+t+mv/stepSize,side):readPel(ref,base+2+4*t+mv);
+                sad+=uint(abs(samples[j]-v));
+            }
+        }
+        if(level==3&&i==63){
+            still=0;
+            for(int j=0;j<64;j++)still+=abs(samples[j]-readPel(ref,base+2+4*ivec2(j%8,j/8)));
+        }
+        scores[lane]=i<width*width?(sad<<7u)|(i==width*width/2?0u:64u)|lane:0xffffffffu;
+        barrier();
+        for(uint s=32;s>0;s>>=1){
+            if(lane<s)scores[lane]=min(scores[lane],scores[lane+s]);
             barrier();
         }
         if(lane==0u){
             int best=int(scores[0]&63u);
-            center+=(ivec2(best%side,best/side)-r)*stepSize;
+            center+=(ivec2(best%width,best/width)-r)*stepSize;
         }
         barrier();
     }
-    if(lane==0u){
-        uint idx=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
-        outMV[idx]=ivec4(center,int(scores[0]>>7),still);
-    }
+    if(lane==0u)outMV[idx]=ivec4(center,int(scores[0]>>7),still);
 }
