@@ -252,6 +252,18 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
+        if(p.block==65532){
+            const auto stage=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+            // step = 4*slot + phase. Cached SAT reads also depend on the previous submission.
+            cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+            while((p.step&3u)<2){
+                cb.dispatch((((p.step&1u)?p.w:p.h)+63)/64,1,1);
+                cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+                ++p.step;
+                cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            }
+        }
         if(p.block==65533){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);

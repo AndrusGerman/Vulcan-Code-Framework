@@ -1,0 +1,88 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) buffer Scratch { uint a[]; };
+layout(std430,binding=1) writeonly buffer Results { uvec4 result[]; };
+layout(push_constant) uniform Control { uint w,h,tag,flags; } p;
+// One original and two independently reusable reconstructed Y + SAT slots.
+const uint capacity=4096u*2304u;
+uint refBase(){return capacity/2u+(p.flags>>2u)*3u*capacity/2u;}
+uint integral(){return refBase()+capacity/2u;}
+uint pel(uint base,uint k){return bitfieldExtract(a[base+k/2u],int(16u*(k&1u)),16);}
+uint at(int x,int y){
+    return x<0||y<0?0u:a[integral()+uint(y)*p.w+uint(x)];
+}
+// Prefixes wrap modulo 2^32. Each 8x8 difference fits in 16 bits.
+uint rect(int x,int y){
+    return at(x+7,y+7)-at(x-1,y+7)-at(x+7,y-1)+at(x-1,y-1);
+}
+shared uint original[256],sums[4],scores[64],lost[64],zeroCost;
+void main(){
+    uint id=gl_GlobalInvocationID.x,phase=p.flags&3u;
+    if(phase==0u){
+        if(id>=p.h)return;
+        uint total=0u;
+        for(uint k=id*p.w;k<(id+1u)*p.w;k++){
+            total+=pel(refBase(),k);
+            a[integral()+k]=total;
+        }
+        return;
+    }
+    if(phase==1u){
+        if(id>=p.w)return;
+        uint total=0u;
+        for(uint k=id;k<p.w*p.h;k+=p.w){
+            total+=a[integral()+k];
+            a[integral()+k]=total;
+        }
+        return;
+    }
+    uint lane=gl_LocalInvocationID.x;
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
+    uint base=uint(origin.y)*p.w+uint(origin.x);
+    uint s=0u;
+    for(uint j=lane;j<256u;j+=64u){
+        uint k=base+j%16u+(j/16u)*p.w;
+        original[j]=pel(0u,k);
+        s+=uint(abs(int(original[j])-int(pel(refBase(),k))));
+    }
+    scores[lane]=s;
+    barrier();
+    if(lane<4u){
+        uint sum=0u;
+        for(uint j=0u;j<64u;j++)
+            sum+=original[(lane/2u)*128u+(lane%2u)*8u+j%8u+(j/8u)*16u];
+        sums[lane]=sum;
+    }
+    if(lane==0u){
+        uint total=0u;
+        for(uint j=0u;j<64u;j++)total+=scores[j];
+        zeroCost=total;
+    }
+    barrier();
+    ivec2 pos=origin+(ivec2(lane%8u,lane/8u)-4)*5;
+    uint score=0xffffffffu;
+    lost[lane]=0u;
+    if(lane==36u)score=zeroCost;
+    else if(all(greaterThanEqual(pos,ivec2(0)))&&all(lessThanEqual(pos+16,ivec2(p.w,p.h)))){
+        uint bound=0u;
+        for(int q=0;q<4;q++)
+            bound+=uint(abs(int(sums[q])-int(rect(pos.x+(q%2)*8,pos.y+(q/2)*8))));
+        if(bound>zeroCost)lost[lane]=1u;
+        else{
+            score=0u;
+            uint start=uint(pos.y)*p.w+uint(pos.x);
+            for(uint j=0u;j<256u;j++)
+                score+=uint(abs(int(original[j])-int(pel(refBase(),start+j%16u+(j/16u)*p.w))));
+        }
+    }
+    scores[lane]=score;
+    barrier();
+    if(lane==0u){
+        uint best=0u,pruned=0u;
+        for(uint j=0u;j<64u;j++){
+            if(scores[j]<scores[best])best=j;
+            pruned+=lost[j];
+        }
+        result[gl_WorkGroupID.y*(p.w/16u)+gl_WorkGroupID.x]=uvec4(best,scores[best],pruned,zeroCost);
+    }
+}

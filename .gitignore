@@ -12,6 +12,7 @@ field_bw.inc
 /wave.inc
 /filters.inc
 /bounds.inc
+/resident.inc
 /lattice.inc
 /lattice16.inc
 /labels.inc
