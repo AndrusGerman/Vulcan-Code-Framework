@@ -1,6 +1,10 @@
-# VulkanVVC Studio 5.0.0 · Windows x64
+# VulkanVVC Studio 5.7.1 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
+
+**Comparar inter SIMD / GPU** ejecuta CPU, híbrido, híbrido y CPU. Para repetir la medición elige decodificación CPU, 15 segundos, inicio 1920, preset faster, QP 30 y ocho hilos. La duración indicada corresponde a cada pasada. El modo **Original / SIMD / GPU** conserva el comparador anterior de MCTF.
+
+**Inter VRAM experimental** almacena hasta cuatro planos completos de luminancia por cola y crea un segundo nivel de resolución en GPU. Puede aumentar mucho las transferencias cuando las referencias cambian a menudo. Usa el modo CPU optimizada para conversiones habituales.
 
 1. Arrastra un vídeo a la ventana o pulsa **Elegir vídeo**. Studio propone un MKV nuevo en la misma carpeta.
 2. Prueba primero **Muestra de 4 s**. Para saltar al minuto 32 escribe 1920 como inicio. No se modifica el archivo de entrada.

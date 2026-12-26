@@ -55,7 +55,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--ajustar-rtx"){o.tuneRTX=true;continue;}
         if(key=="--i16"){o.narrow=true;continue;}
         if(key=="--fusion"){o.fuse=true;continue;}
-        if(key=="--inter-vram"){o.hierarchy=o.resident=o.inter=o.tz=true;continue;}
+        if(key=="--inter-vram"){o.hierarchy=o.frameCache=o.inter=o.tz=true;continue;}
         if(key=="--inter"){o.inter=o.tz=true;continue;}
         if(key=="--tz"){o.tz=true;continue;}
         if(key=="--auditar-tz"){o.tz=o.audit=true;continue;}
@@ -128,7 +128,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","5.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","5.7.1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);

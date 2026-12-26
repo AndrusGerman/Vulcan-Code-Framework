@@ -8,9 +8,9 @@ $file='src/source/Lib/EncoderLib/InterSearch.cpp'
 $hdr='src/source/Lib/EncoderLib/InterSearch.h'
 $decl=Get-Content $hdr -Raw
 if(!$decl.Contains('const Pel*      piRefY;')){throw 'TZ reference'}
-Set-Content $hdr $decl.Replace('const Pel*      piRefY;', 'const Pel*      piRefY; const Picture* stableFrame=nullptr;')
+Set-Content $hdr $decl.Replace('const Pel*      piRefY;', 'const Pel*      piRefY; const Picture* stableFrame;')
 $text=Get-Content -Raw $file
-$text=$text.Replace('cStruct.piRefY        = buf.buf;', 'cStruct.piRefY = buf.buf; if(::raster::resident && refPic->isReconstructed.load())cStruct.stableFrame=refPic;')
+$text=$text.Replace('TZSearchStruct cStruct;', 'TZSearchStruct cStruct; cStruct.stableFrame=nullptr;').Replace('cStruct.piRefY        = buf.buf;', 'cStruct.piRefY = buf.buf; if(::raster::resident && refPic->isReconstructed.load())cStruct.stableFrame=refPic;')
 $at=$text.IndexOf('  // raster search if distance is too big')
 if($at -lt 0){throw 'Raster not found'}
 $text=$text.Insert($at,(Get-Content raster.inc -Raw)+"`n")

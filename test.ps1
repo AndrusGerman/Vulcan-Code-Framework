@@ -124,5 +124,14 @@ if(!$st.identical -or !$t.local -or $t.peak -lt 192 -or $t.checked -ne $t.candid
 if($LASTEXITCODE){throw 'Comparacion de tres rutas'}
 $tr=Get-Content -Raw "$dir/trio.json"|ConvertFrom-Json
 if(!$tr.identical -or $tr.comparison.Count -ne 3 -or $tr.runs[0].pipeline -or $tr.runs[0].raster_simd -or !$tr.runs[1].raster_simd -or !$tr.runs[1].pipeline -or $tr.runs[1].gpu.batches -or !$tr.runs[2].stripes.batches){throw 'Rutas incorrectas'}
+foreach($variant in 'inter','inter-vram'){
+    & $exe $src "$dir/$variant.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --flujo "--$variant" --tz-min 16 --tz-lotes 2 --tz-limite 320 --auditar-tz
+    if($LASTEXITCODE){throw "Prueba $variant"}
+    $pair=Get-Content -Raw "$dir/$variant.json"|ConvertFrom-Json
+    $grid=$pair.runs[1].tz_gpu
+    if(!$pair.identical -or !$grid.inter -or $grid.checked -lt 1 -or $grid.checked -ne $grid.candidates -or $grid.errors -or $pair.runs[0].sha256 -ne $r.runs[0].sha256){throw "Paridad $variant"}
+    if($variant -eq 'inter-vram' -and !$grid.hierarchy){throw 'Jerarquia de referencias'}
+    if(!($pair.runs[0].stages.stage -contains 'F_InterSearch_xPatternRefinement')){throw 'Perfil de refinamiento'}
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
