@@ -69,8 +69,25 @@ struct Cache {
         head[0]=uint32_t(pixels*3/4);
         head[1]=m.offsets[5];
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
-        std::memcpy(dest+64,j.org->data.data(),planeBytes);
-        stats.bytes+=planeBytes+sizeof(head);
+        size_t written=planeBytes;
+        stats.original+=planeBytes;
+        if(autonomous){
+            const auto& src=j.org->data;
+            uint32_t bits=0;
+            size_t i=0;
+            for(;i+2<src.size();i+=3){
+                uint32_t x=uint16_t(src[i]),y=uint16_t(src[i+1]),z=uint16_t(src[i+2]);
+                bits|=x|y|z;dest[64+i/3]=x|(y<<10)|(z<<20);
+            }
+            if(i<src.size()){
+                uint32_t x=uint16_t(src[i]),y=i+1<src.size()?uint16_t(src[i+1]):0;
+                bits|=x|y;dest[64+i/3]=x|(y<<10);
+            }
+            if(bits<1024){head[2]=1;written=4*((src.size()+2)/3);}
+        }
+        if(!head[2])std::memcpy(dest+64,j.org->data.data(),planeBytes);
+        stats.packed+=written;
+        stats.bytes+=written+sizeof(head);
         bool pinned[32]{};
         unsigned ids[8]{};
         for(int i=0;i<m.n;i++){

@@ -5,7 +5,10 @@ layout(std430,binding=1) buffer Maps {uvec2 maps[];};
 layout(push_constant) uniform Params {uint w,h,tag,phase;} p;
 const ivec2 shapes[]=ivec2[](ivec2(16),ivec2(32),ivec2(64),ivec2(32,16),ivec2(16,32));
 uint base(uint id){return 64u+a[0]*id;}
-uint pel(uint b,uint i){return bitfieldExtract(a[b+i/2u],int(i%2u)*16,16);}
+uint pel(uint b,uint i){
+    if(b==64u&&a[2]!=0u)return bitfieldExtract(a[b+i/3u],int(i%3u)*10,10);
+    return bitfieldExtract(a[b+i/2u],int(i%2u)*16,16);
+}
 uint pos(ivec2 v){return uint(v.y)*p.w+uint(v.x);}
 shared uint costs[64];
 shared ivec2 vector;
@@ -19,7 +22,11 @@ void main(){
         if(x>=p.w/2u)return;
         uint b=base(r==0u?0u:a[3u+r]);
         uint k=b+y*p.w+x;
-        uvec2 t=uvec2(a[k],a[k+p.w/2u]);
+        uvec2 t;
+        if(r==0u&&a[2]!=0u){
+            uint l=2u*(y*p.w+x);
+            t=uvec2(pel(b,l)|(pel(b,l+1u)<<16),pel(b,l+p.w)|(pel(b,l+p.w+1u)<<16));
+        }else t=uvec2(a[k],a[k+p.w/2u]);
         uint left=(t.x&65535u)+(t.y&65535u),right=(t.x>>16u)+(t.y>>16u);
         // Two unnormalized Haar coefficients: LL and horizontal detail.
         uint coeff=left+right;
