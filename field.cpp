@@ -9,7 +9,7 @@ namespace field {
 namespace {
 constexpr unsigned slots=7,capacity=1u<<23,pitch=9u<<20;
 struct Map {
-    unsigned w,h,n;
+    unsigned w,h,n,mode=1;
     int poc,ref[4];
     std::vector<MV> data;
 };
@@ -167,6 +167,18 @@ void work(){
                 m.data[i]={a.x,a.y,a.sad,int(a.meta&65535u),int(a.meta>>16)};
                 ++s.stats.classes[m.data[i].category()];
             }
+            // Classify each image from the primary map. A majority of poor
+            // matches also covers cuts without trusting temporal predictions.
+            if(adaptive){
+                unsigned calm=0,poor=0;
+                for(unsigned i=0;i<cols*rows;i++){
+                    auto& a=m.data[i];
+                    calm+=a.category()==0;
+                    poor+=a.sad>1536||a.texture>48;
+                }
+                m.mode=poor*5>cols*rows*2?2:calm*2>=cols*rows?0:1;
+                ++s.stats.scenes[m.mode];
+            }
             v.download+=trace::elapsed(start);
             ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;++s.stats.fanout[m.n-1];
             engine.calls++;engine.blocks+=m.data.size();engine.ms=v.submitWait;
@@ -200,7 +212,7 @@ void Session::finish(){
     {std::lock_guard<std::mutex> lock(state->mu);state->stop=true;}
     state->ready.notify_one();state->worker.join();
 }
-Session::~Session(){finish();enabled=turbo=false;state.reset();current.reset();}
+Session::~Session(){finish();enabled=turbo=adaptive=false;state.reset();current.reset();}
 Stats result(){
     if(!state)return {};
     auto t=state->stats;t.dropped=state->dropped.load();t.failed=state->failed.load();return t;
@@ -265,8 +277,9 @@ const MV* lookup(int poc,int ref,int x,int y){
         return &m->data[(i*((m->h+31)/32)+y/32)*((m->w+31)/32)+x/32];
     return nullptr;
 }
+int policy(int poc){return current&&current->poc==poc?int(current->mode):2;}
 int structure(int poc,int x,int y,unsigned w,unsigned h){
-    if(!adaptive||w<8||h<8||w>64||h>64)return 0;
+    if(!adaptive||policy(poc)==2||w<8||h<8||w>64||h>64)return 0;
     auto a=lookup(poc,INT_MIN,x,y);
     auto b=lookup(poc,INT_MIN,x+int(w)-1,y);
     auto c=lookup(poc,INT_MIN,x,y+int(h)-1);
@@ -284,7 +297,7 @@ int structure(int poc,int x,int y,unsigned w,unsigned h){
     return 0;
 }
 bool quiet(int poc,int x,int y,unsigned w,unsigned h){
-    if(w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
+    if((adaptive&&policy(poc)==2)||w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
     auto p=lookup(poc,INT_MIN,x,y);
     return p&&p->category()==0&&p->sad<=640;
 }

@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--ajustar-rtx] [--campo | --campo-turbo] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
+              "  [--ajustar-rtx] [--campo | --campo-turbo | --escenas] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -56,6 +56,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--i16"){o.narrow=true;continue;}
         if(key=="--fusion"){o.fuse=true;continue;}
         if(key=="--inter-vram"){o.hierarchy=o.frameCache=o.inter=o.tz=true;continue;}
+        if(key=="--escenas"){o.scenes=o.fieldME=o.fieldFast=o.fastRaster=true;continue;}
         if(key=="--campo"||key=="--campo-turbo"||key=="--auditar-campo"){
             o.fieldME=o.fastRaster=true;o.fieldFast|=key=="--campo-turbo";o.fieldAudit|=key=="--auditar-campo";continue;
         }
@@ -184,7 +185,7 @@ int wmain(int argc,wchar_t** argv)try{
         }
     }
     if(o.segments==1)report["identical"]=equal;
-    report["backend"]=o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
+    report["backend"]=o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
     checkCancel();
     auto tmp=temp.root/"output.mkv";
     if(equal){

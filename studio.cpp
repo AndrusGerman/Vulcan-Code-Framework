@@ -107,7 +107,7 @@ void launch(){
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
     auto exe=root/L"vulkanvvc.exe";
-    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan"};
+    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan"};
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
@@ -118,6 +118,7 @@ void launch(){
     if(m!=8)args+=L" --sin-perfil";
     if(m>=8&&m<12)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
     else if(m==17)args+=L" --campo --repetir 2";
+    else if(m==19)args+=L" --escenas";
     else if(m==18)args+=L" --campo-turbo";
     else if(m==16)args+=L" --inter-denso --tz-min 1024 --tz-imagen 20 --tz-limite 0 --repetir 2";
     else if(m>=14)args+=(m==14?L" --inter --tz-min 1024 --tz-imagen 32 --tz-limite 0 --repetir 2":L" --inter-vram --tz-min 1024 --tz-imagen 32 --tz-limite 0");
@@ -173,7 +174,7 @@ void init(){
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
     dest=edit(30,191,560);button(L"Guardar en…",606,188,130,Save);
-    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)"},0,Mode);
+    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)"},0,Mode);
     decoder=choice(L"Decodificación",265,245,187,{L"NVIDIA NVDEC",L"CPU",L"Vulkan Video"});
     preset=choice(L"Preset",466,245,130,{L"faster",L"fast",L"medium",L"slow"});
     quality=choice(L"Calidad · QP",610,245,126,{L"22",L"26",L"28",L"30",L"32",L"35",L"38"},3);

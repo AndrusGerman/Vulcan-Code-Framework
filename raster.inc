@@ -39,7 +39,7 @@
       // A coarse field is only a hint. Re-price four legal grid points on
       // the actual VVenC buffers (including weighting and subsampling).
       Distortion ceiling=cStruct.uiBestSad;
-      if(::field::enabled){
+      if(::field::enabled && (!::field::adaptive||::field::policy(cu.slice->poc)!=2)){
         auto pos=cu.lumaPos();
         const auto* mv=::field::lookup(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
           pos.x+int(org.width)/2,pos.y+int(org.height)/2);
@@ -59,6 +59,10 @@
           Distortion sad[4];full.sadFourPositions(full,four,sad);
           for(int k=0;k<4;k++)ceiling=std::min(ceiling,sad[k]+nearMV[k].mvCost);
           const auto kind=mv->category();
+          if(::field::adaptive && ::field::policy(cu.slice->poc)==0 && kind<=1){
+            for(int k=0;k<4;k++)xTZAcceptIfBetter(cStruct,nearMV[k],sad[k]);
+            ++::field::reduced;return true;
+          }
           if(::field::turbo && (kind==0 || kind==1 ||
              (kind==2 && mv->sad<=384 && mv->sad*2<mv->still) ||
              (kind==3 && mv->sad<=768)) && org.width<=32 && org.height<=32){

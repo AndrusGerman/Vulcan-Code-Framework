@@ -16,6 +16,7 @@ struct MV {
 };
 struct Stats {
     uint64_t classes[4]{};
+    uint64_t scenes[3]{};
     uint64_t fanout[4]{};
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool local=false,failed=false;
@@ -39,6 +40,7 @@ bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
 void bind(int poc);
 const MV* lookup(int poc,int ref,int x,int y);
+int policy(int poc);
 int structure(int poc,int x,int y,unsigned w,unsigned h);
 bool quiet(int poc,int x,int y,unsigned w,unsigned h);
 }
