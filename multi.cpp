@@ -192,22 +192,24 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     }
     return m;
 }
+std::shared_ptr<motionvk::Engine> owner;
 void loop(){
     try{
         static const uint32_t code[]=
 #include "multi.inc"
         ;
-        static std::unique_ptr<motionvk::Engine> owner;
+        static bool previousShare=false;
         static size_t previous=0;
         static unsigned lastProfile=0;
         static bool lastAuto=false;
-        bool cold=!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
+        bool cold=previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
-            owner=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile);
+            owner=std::make_shared<motionvk::Engine>(false,code,sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15);
+            previousShare=shared15;
             previous=pixels;lastProfile=profile;lastAuto=autonomous;
         }
-        auto& e=*owner;
+        auto& e=*owner;queueCount=e.queues;warm=!cold;
         stats.slots=e.cacheSlots;stats.heap=e.heapBytes;stats.budget=e.budgetBytes;
         stats.usage=e.usageBytes;stats.allocated=e.storageBytes;stats.local=e.input.local;
         stats.initial=stats.high=e.cacheSlots;stats.minBudget=e.availableNow();
@@ -234,6 +236,11 @@ void loop(){
         std::fprintf(stderr,"[multi] %s\n",ex.what());
     }
 }
+}
+std::shared_ptr<motionvk::Engine> acquire(){
+    std::unique_lock<std::mutex> lock(mu);
+    ready.wait(lock,[]{return initialized;});
+    return owner;
 }
 Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     active=on;audit=on&&verifyMode;profile=policy;

@@ -75,7 +75,10 @@ struct Rows {
 };
 struct Slot {
     bool expanded=resident;
-    motionvk::Engine engine{true,nullptr,0,false,expanded,nullptr,0,field::sharedDevice()};
+    // Strong ownership keeps the device alive across session teardown.
+    std::shared_ptr<motionvk::Engine> parent=multi13::shared15?multi13::acquire():nullptr;
+    motionvk::Engine engine{true,nullptr,0,false,expanded&&!parent,nullptr,0,
+        parent?parent.get():field::sharedDevice(),0,0,bool(parent)};
     Rows rows;
     // 32 MiB row cache followed by four 24 MiB slots. Each contains a
     // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
@@ -94,7 +97,7 @@ struct Slot {
         return f.pass==passId&&f.poc==poc?f.uses:0;
     }
     unsigned locate(const Grid& g,unsigned width,unsigned height,int16_t* data,Result& r){
-        if(!resident||!engine.wave||!engine.input.local||!g.frame||g.fw>4096||g.fh>2304||g.refPitch<=0)return 0;
+        if(engine.linked||!resident||!engine.wave||!engine.input.local||!g.frame||g.fw>4096||g.fh>2304||g.refPitch<=0)return 0;
         ptrdiff_t off=g.ref-g.frame;
         if(off<0)return 0;
         size_t y=off/g.refPitch,x=off%g.refPitch;
@@ -190,7 +193,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         }
         unsigned refs=pos/2;
         unsigned first=0,stride=4096;
-        if(engine.borrowed&&engine.wave&&g.frame&&g.refPitch>0){
+        if(engine.borrowed&&!engine.linked&&engine.wave&&g.frame&&g.refPitch>0){
             auto offset=g.ref-g.frame;
             if(offset>=0){
                 size_t y=offset/g.refPitch,x=offset%g.refPitch;
@@ -251,11 +254,17 @@ void failQueue(){
 void runLane(unsigned slot){
     // Each lane owns its Vulkan objects for the duration of the pass.
     try{
+        if(multi13::shared15){
+            auto device=multi13::acquire();
+            if(!device)throw std::runtime_error("Shared device not initialized");
+            if(pool[slot]&&pool[slot]->parent!=device)pool[slot].reset();
+        }
         if(!pool[slot]){
             pool[slot]=std::make_unique<Slot>();
             std::lock_guard<std::mutex> guard(mu);
             trace::vkdata.setup+=pool[slot]->engine.setupMs;
         }
+        if(multi13::shared15)multi13::laneReady=true;
     }catch(const std::exception& ex){
         std::lock_guard<std::mutex> guard(mu);
         std::fprintf(stderr,"TZ init: %s\n",ex.what());failQueue();return;
@@ -322,7 +331,7 @@ void runLane(unsigned slot){
 }
 Session::Session(){
     if(!active)return;
-    for(auto& lane:pool)if(lane&&(lane->expanded!=resident||coop::adaptive))lane.reset();
+    for(auto& lane:pool)if(lane&&(bool(lane->parent)!=multi13::shared15||lane->expanded!=resident||coop::adaptive))lane.reset();
     stopping=false;
     try{for(unsigned i=0;i<slots;++i)workers.emplace_back(runLane,i);}
     catch(...){finish();throw;}
@@ -333,7 +342,7 @@ void Session::finish(){
     work.notify_all();
     for(auto& w:workers)w.join();
     workers.clear();
-    for(auto& lane:pool)if(lane&&lane->engine.borrowed)lane.reset();
+    for(auto& lane:pool)if(lane&&lane->engine.borrowed&&!lane->engine.linked)lane.reset();
 }
 Session::~Session(){finish();}
 unsigned currentCTU(){return currentAddress;}

@@ -1,5 +1,7 @@
 #pragma once
 #include "resident.hpp"
+#include <memory>
+namespace motionvk {struct Engine;}
 #include <algorithm>
 #include <array>
 namespace multi13 {
@@ -13,6 +15,11 @@ struct Stats {
  bool local=false,failed=false;
 };
 inline bool active=false,audit=false,autonomous=false;
+inline bool shared15=false;
+inline unsigned queueCount=0;
+inline bool warm=false;
+inline std::atomic<bool> laneReady{false};
+std::shared_ptr<motionvk::Engine> acquire();
 inline unsigned profile=0;
 inline std::atomic<unsigned> quota{2},adjustments{0};
 inline Stats stats;

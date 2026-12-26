@@ -48,7 +48,8 @@ struct Engine {
     vk::Device* dev=&handle;
     std::mutex submitLock;
     std::mutex* queueLock=&submitLock;
-    bool borrowed=false;
+    bool borrowed=false,linked=false;
+    unsigned queues=1;
     uint32_t family=0;
     vk::Queue queue;
     Buffer input,output;
@@ -74,7 +75,7 @@ struct Engine {
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
     unsigned cacheSlots=0,budgetHeap=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false){
         auto start=trace::Clock::now();
         auto prev=start;
         auto stamp=[&](unsigned phase){
@@ -87,6 +88,7 @@ struct Engine {
         if(parent){
             borrowed=true;phys=parent->phys;family=parent->family;
             handle=parent->handle;queueLock=parent->queueLock;
+            if(shared15){linked=true;queues=parent->queues;if(queues>1)queueLock=&submitLock;}
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
         if(!parent){
@@ -103,8 +105,9 @@ struct Engine {
             }
         }
         if(rank<0)throw std::runtime_error("no compute device");
-        float priority=0.5f;
-        vk::DeviceQueueCreateInfo qi({},family,1,&priority);
+        float priorities[]={0.5f,0.7f,0.5f};
+        if(shared15)queues=std::min(3u,phys.getQueueFamilyProperties()[family].queueCount);
+        vk::DeviceQueueCreateInfo qi({},family,queues,priorities);
         vk::DeviceCreateInfo info({},1,&qi);
         vk::PhysicalDeviceFeatures enabled;
         if(narrow){
@@ -141,7 +144,7 @@ struct Engine {
             timeline=dev->createSemaphoreUnique(sem);
         }
         }
-        queue=dev->getQueue(family,0);
+        queue=dev->getQueue(family,linked&&queues>1?1:0);
         name=phys.getProperties().deviceName.data();
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
@@ -182,7 +185,7 @@ struct Engine {
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
         vk::DescriptorBufferInfo bi[]={{*input.buf,0,storageBytes},{*output.buf,0,OUT},
-            {parent?*parent->input.buf:*input.buf,0,parent?(128u<<20):std::min<uint64_t>(IN,storageBytes)}};
+            {parent&&!linked?*parent->input.buf:*input.buf,0,parent&&!linked?(128u<<20):std::min<uint64_t>(IN,storageBytes)}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]},{ds,2,0,1,type,nullptr,&bi[2]}};
         dev->updateDescriptorSets(3,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));
