@@ -20,6 +20,40 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     auto fast=sample;
     fast.pipeline=true;fast.fastRaster=!sample.tz;
     Choice c[]={{"cpu",baseline,false},{"cpu-simd",fast,false},{"vulkan",fast,true}};
+    // Store the winning preset only. Never load paths or commands from a profile.
+    fs::path cache;
+    if(!request.noCache)try{
+        const auto& o=request;
+        auto stamp=[](const fs::path& p){
+            error_code ec;auto t=fs::last_write_time(p,ec);return ec?int64_t(0):int64_t(t.time_since_epoch().count());
+        };
+        auto env=[](const char* key){const char* v=getenv(key);return string(v?v:"");};
+        json key={o.src.u8string(),fs::file_size(o.src),stamp(o.src),stamp(o.app),
+            env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
+            o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
+            o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
+            o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
+        string bytes=key.dump();
+        unique_ptr<AVSHA,decltype(&av_free)> h(av_sha_alloc(),av_free);
+        if(!h)throw bad_alloc();
+        av_sha_init(h.get(),256);av_sha_update(h.get(),reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size());
+        uint8_t digest[32];av_sha_final(h.get(),digest);
+        ostringstream id;for(auto b:digest)id<<hex<<setw(2)<<setfill('0')<<int(b);
+        cache=o.app.parent_path()/"profiles"/(id.str()+".json");
+        if(!o.refresh&&fs::exists(cache)&&fs::file_size(cache)<65536){
+            ifstream in(cache);json saved;in>>saved;
+            for(auto& a:c)if(saved.at("selected")==a.name && saved.at("candidates").is_array() &&
+                saved.at("reference_sha256").is_string()){
+                auto chosen=a.opt;chosen.seconds=request.seconds;
+                auto hit=convert(chosen,a.gpu,folder/"cached.266");
+                if(request.seconds==sample.seconds&&hit.hash!=saved["reference_sha256"])break;
+                saved["cache_hit"]=true;saved["calibration_ms"]=0.;
+                report["tuning"]=saved;
+                cout<<"Perfil reutilizado "<<a.name<<endl;
+                return hit;
+            }
+        }
+    }catch(const exception& ex){cerr<<"Perfil descartado: "<<ex.what()<<endl;}
     string expected;
     json rows=json::array();
     for(int r=0;r<request.repeat;r++){
@@ -60,6 +94,15 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     auto& winner=c[best];
     report["tuning"]={{"selected",winner.name},{"sample_seconds",sample.seconds},
         {"candidates",rows},{"calibration_ms",elapsed(start)},{"reference_sha256",expected}};
+    report["tuning"]["cache_hit"]=false;
+    if(!cache.empty())try{
+        fs::create_directories(cache.parent_path());
+        auto staging=cache;
+        // Use a sibling for the atomic rename even when output is on another disk.
+        staging+=to_string(Clock::now().time_since_epoch().count())+".tmp";
+        ofstream file(staging);file<<report["tuning"].dump(2);file.close();
+        if(file)fs::rename(staging,cache);
+    }catch(const exception& e){cerr<<"Perfil sin guardar: "<<e.what()<<endl;}
     cout<<"Seleccionado "<<winner.name<<" "<<lowest<<" ms"<<endl;
     if(request.seconds==sample.seconds)return std::move(winner.result);
     winner.opt.seconds=request.seconds;

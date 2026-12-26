@@ -16,6 +16,7 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
      <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<first["decoder"].get<string>()<<"</p>";
     if(report.contains("tuning")){
         auto& a=report["tuning"];
+        if(a.value("cache_hit",false))f<<"<p>Perfil reutilizado. Las medianas son de la calibración anterior.</p>";
         f<<"<p>Selección automática · <b>"<<a["selected"].get<string>()<<"</b> · calibración "
          <<a["calibration_ms"].get<double>()/1000<<" s</p>";
         for(auto& c:a["candidates"]){

@@ -29,12 +29,12 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
-    Options o;o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
+    Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
     bool qp=false,repeatExplicit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
@@ -44,6 +44,8 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--raster-simd"){o.fastRaster=true;continue;}
         if(key=="--flujo"){o.pipeline=true;continue;}
         if(key=="--control-serie"){o.serialControl=true;continue;}
+        if(key=="--recalibrar"){o.refresh=true;continue;}
+        if(key=="--sin-cache"){o.noCache=true;continue;}
         if(key=="--vk-decode"){o.vkdecode=true;continue;}
         if(key=="--nvdec"){o.nvdec=true;continue;}
         if(key=="--tz-jerarquia"){o.tz=o.hierarchy=true;continue;}
@@ -74,6 +76,7 @@ int wmain(int argc,wchar_t** argv)try{
     }
     require(!(o.nvdec&&o.vkdecode),"Selecciona un solo decodificador");
     bool automatic=o.mode=="auto";
+    require(!(o.refresh||o.noCache)||(automatic&&!(o.refresh&&o.noCache)),"Cache solo para auto");
     if(automatic&&!repeatExplicit)o.repeat=3;
     bool cmp=o.mode=="comparar";
     require(!(o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
