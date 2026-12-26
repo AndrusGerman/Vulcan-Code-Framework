@@ -201,14 +201,14 @@ bool evaluate(const Grid& g,Answer& out){
         }
         Job* group[capacity]{};
         unsigned n=0;
-        // Never wait for a complete picture: refinements consume the winner
-        // immediately. Drain every ready scan of the oldest picture first.
+        // Each Y workgroup owns a distinct reference table, bound and result.
+        // Adjacent jobs may belong to different pictures or CTUs.
         for(auto it=queue.begin();it!=queue.end() && n<std::min(capacity,batchLimit);){
-            if((*it)->g.poc!=me.g.poc){++it;continue;}
+            frames.insert((*it)->g.poc);
             group[n++]=*it;
             it=queue.erase(it);
         }
-        frames.insert(me.g.poc);
+        if(n>1){++stats.multi;stats.regions+=n;}
         stats.frames=frames.size();
         lk.unlock();
         bool success=true;
