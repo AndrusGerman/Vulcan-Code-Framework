@@ -28,23 +28,42 @@ std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t pruned=0,input=0,output=0,hits=0,misses=0;bool wave=false,local=false,cached=false;trace::Vulkan gpu;};
+struct Result{size_t saved=0,pruned=0,input=0,output=0,hits=0,misses=0;bool wave=false,local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
     struct Entry {uint64_t epoch=0;unsigned width=0;int16_t pixels[768];};
+    // Index overlapping windows by source address. Never dereference a
+    // retained address. Validate all requested pixels against the CPU shadow.
+    struct Window {uintptr_t base=0;unsigned slot=0;uint64_t serial=0;};
+    std::vector<Window> windows=std::vector<Window>(65536);
+    std::vector<uint64_t> serial=std::vector<uint64_t>(16384);
+    static size_t bucket(uintptr_t address){return ((address>>8)*0x9e3779b97f4a7c15ULL)>>48;}
     std::vector<Entry> entries=std::vector<Entry>(16384);
     uint64_t epoch=0;
     unsigned put(const int16_t* p,unsigned w,int16_t* data,Result& r){
+        const auto addr=uintptr_t(p);
+        const Window& win=windows[bucket(addr)];
+        if(win.serial && serial[win.slot]==win.serial && addr>=win.base){
+            auto& e=entries[win.slot];
+            size_t delta=(addr-win.base)/2;
+            if(delta+w<=e.width && !std::memcmp(e.pixels+delta,p,w*2)){
+                ++r.hits;r.saved+=w*2;e.epoch=epoch;
+                return (8u<<19)+win.slot*768+unsigned(delta);
+            }
+        }
         uint64_t h=uintptr_t(p)*0x9e3779b97f4a7c15ULL;
         unsigned slot=unsigned(h>>50);
         for(;;slot=(slot+1)&16383){
             auto& e=entries[slot];
             unsigned offset=(8u<<19)+slot*768;
             if(e.width==w && !std::memcmp(e.pixels,p,w*2)){
-                ++r.hits;e.epoch=epoch;return offset;
+                ++r.hits;r.saved+=w*2;e.epoch=epoch;return offset;
             }
             if(e.epoch==epoch)continue;
+            ++serial[slot];
+            for(uintptr_t page=addr&~uintptr_t(255);page<addr+w*2;page+=256)
+                windows[bucket(page)]={addr,slot,serial[slot]};
             std::memcpy(e.pixels,p,w*2);
             std::memcpy(data+offset,p,w*2);
             e.epoch=epoch;e.width=w;r.input+=w*2;++r.misses;return offset;
@@ -208,6 +227,7 @@ bool evaluate(const Grid& g,Answer& out){
         auto& d=amount.gpu;
         v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
         v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.saved+=amount.saved;
         stats.pruned+=amount.pruned;
         stats.wave=amount.wave;
         stats.cached=amount.cached;
