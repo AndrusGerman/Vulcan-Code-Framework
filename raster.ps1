@@ -17,4 +17,12 @@ foreach($r in 'localsr','sr'){
     $text=$text.Insert($end+'xTZSearchFlush( cStruct );'.Length,"`n    }")
     $text=$text.Insert($begin,"if(!tryRaster($r,$d)){`n    ")
 }
-Set-Content $file ('#include "tz.hpp"'+"`n"+$text)
+$dist='uiDist = distNoMv + m_pcRdCost->getCostOfVectorWithPredictor( cMvTest.hor, cMvTest.ver, 0 );'
+if(!$text.Contains($dist)){throw 'Refinement cost changed'}
+$text=$text.Replace($dist,'uiDist = distNoMv + vectorPrice;').Replace('Distortion distNoMv;',@'
+const auto vectorPrice=m_pcRdCost->getCostOfVectorWithPredictor(cMvTest.hor,cMvTest.ver,0);
+    // Only Q-pel. H-pel also uses the losing costs to select the next pattern.
+    if(::raster::inter && iFrac==1 && vectorPrice>=uiDistBest)continue;
+    Distortion distNoMv;
+'@)
+Set-Content $file ('#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)

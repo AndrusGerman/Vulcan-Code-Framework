@@ -81,6 +81,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
+    raster::inter=gpu&&opt.inter;
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::perPicture=opt.perPicture;
     raster::batchLimit=opt.batch;

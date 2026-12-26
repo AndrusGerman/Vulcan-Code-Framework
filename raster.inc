@@ -24,6 +24,29 @@
         const auto yb=m_pcRdCost->getBitsOfVectorVer(y,cStruct.imvShift);
         const Pel* row=cStruct.piRefY+ptrdiff_t(y)*cStruct.iRefStride;
         for(unsigned i=0;i<cols;++i){
+          // Contiguous quartet. Feed the native AVX2 SAD kernel directly
+          // and add the MV prices in two 64-bit lanes without truncation.
+          if(::raster::inter && !len && i+4<=cols){
+            const int x=range.left+int(i)*spacing;
+            Distortion price[4],sad[4],total[4];
+            for(unsigned j=0;j<4;++j){
+              refs[j]=row+x+int(j)*spacing;
+              price[j]=m_pcRdCost->getCost(xb[i+j]+yb);
+            }
+            ::trace::sad(true);
+            m_cDistParam.sadFourPositions(m_cDistParam,refs,sad);
+            for(int j=0;j<4;j+=2){
+              auto a=_mm_loadu_si128(reinterpret_cast<const __m128i*>(price+j));
+              auto b=_mm_loadu_si128(reinterpret_cast<const __m128i*>(sad+j));
+              _mm_storeu_si128(reinterpret_cast<__m128i*>(total+j),_mm_add_epi64(a,b));
+            }
+            for(int j=0;j<4;++j)if(total[j]<best){
+              best=total[j];bestSad=sad[j];
+              winner={x+j*spacing,y,price[j],unsigned(spacing),0};
+              m_cDistParam.maximumDistortionForEarlyExit=best;
+            }
+            i+=3;continue;
+          }
           const auto price=m_pcRdCost->getCost(xb[i]+yb);
           if(price>=best)continue;
           int x=range.left+int(i)*spacing;
