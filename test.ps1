@@ -51,5 +51,9 @@ foreach($case in 'compact','hierarchy'){
 if($LASTEXITCODE){throw 'Prueba de flujo'}
 $flow=Get-Content -Raw "$dir/flow.json" | ConvertFrom-Json
 if(!$flow.identical -or $flow.runs[0].pipeline -or !$flow.runs[1].pipeline -or !$flow.runs[1].raster_simd -or $flow.runs[0].raster_simd -or $flow.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Paridad de flujo'}
+& $exe $src "$dir/filters.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --auditar-filtros
+if($LASTEXITCODE){throw 'Filtros GPU'}
+$filter=Get-Content -Raw "$dir/filters.json" | ConvertFrom-Json
+if(!$filter.identical -or $filter.runs[1].filters.dmvr.checked -ne (24*128)){throw 'DMVR'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

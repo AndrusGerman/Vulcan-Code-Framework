@@ -6,6 +6,8 @@ tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
 glslc -O -mfmt=c motion.comp -o motion.inc
 if($LASTEXITCODE){throw 'GLSL'}
+glslc -O -mfmt=c filters.comp -o filters.inc
+if($LASTEXITCODE){throw 'GLSL filters'}
 glslc -O -mfmt=c tz.comp -o tz.inc
 if($LASTEXITCODE){throw 'GLSL TZ'}
 $cpp='src/source/Lib/CommonLib/MCTF.cpp'
@@ -18,6 +20,7 @@ Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./instrument.ps1
 . ./candidates.ps1
 . ./raster.ps1
+. ./filters.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")

@@ -60,7 +60,7 @@ struct Engine {
     static constexpr size_t IN=112u<<20,OUT=3u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    explicit Engine(bool raster=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0){
         auto start=trace::Clock::now();
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo{});
         int rank=-1;
@@ -82,7 +82,7 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
-        input.create(*dev,phys,raster?IN:32u<<20);output.create(*dev,phys,OUT,raster);
+        input.create(*dev,phys,raster?IN:32u<<20);output.create(*dev,phys,OUT,raster||custom);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -101,14 +101,14 @@ struct Engine {
         static const uint32_t tzCode[]=
 #include "tz.inc"
         ;
-        auto shader=dev->createShaderModuleUnique({{},raster?sizeof(tzCode):sizeof(code),raster?tzCode:code});
+        auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
         pipeline=dev->createComputePipelineUnique({},ci).value;
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev->createFenceUnique({});
         setupMs=trace::elapsed(start);
-        if(!raster)trace::vkdata.setup=setupMs;
+        if(!raster&&!custom)trace::vkdata.setup=setupMs;
     }
     ~Engine(){
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);

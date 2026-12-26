@@ -1,5 +1,6 @@
 #pragma once
 #include "pipeline.hpp"
+#include "filters.hpp"
 #include "candidates.hpp"
 #include "tz.hpp"
 #include <sstream>
@@ -73,6 +74,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::fastRaster=opt.fastRaster&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
+    filters::audit=opt.filterAudit;
+    filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
+    filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -148,6 +152,15 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    const char* labels[]={"","fraction","dmvr"};
+    for(int i=1;i<filters::Size;i++){
+        auto& m=filters::meters[i];
+        if(!m.limit)continue;
+        cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
+        require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
+        e.report["filters"][labels[i]]={{"batches",min(m.limit,m.issued.load())},{"values",m.values.load()},
+            {"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
+    }
     auto counts=trace::counts();
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
         {"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},

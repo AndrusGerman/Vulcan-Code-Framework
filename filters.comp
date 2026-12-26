@@ -1,0 +1,35 @@
+#version 450
+layout(local_size_x=128) in;
+layout(binding=0,std430) readonly buffer InputData { uint src[]; };
+layout(binding=1,std430) writeonly buffer OutputData { int dst[]; };
+layout(push_constant) uniform Params { int w,h,kind,reserved; } pc;
+int pel(int i){return bitfieldExtract(int(src[i>>1]),(i&1)*16,16);}
+shared int tmp[32*37];
+void main(){
+    int lane=int(gl_LocalInvocationIndex),g=int(gl_WorkGroupID.x);
+    int w=pc.w,h=pc.h;
+    if(pc.kind==1){
+        int taps=pel(0),stride=w+taps-1;
+        int p=1+g*(2*taps+stride*(h+taps-1));
+        for(int i=lane;i<w*(h+taps-1);i+=128){
+            int sum=32,off=p+2*taps+(i/w)*stride+i%w;
+            for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
+            tmp[i]=sum>>6;
+        }
+        barrier();
+        for(int i=lane;i<w*h;i+=128){
+            int sum=32;
+            for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*tmp[i+k*w];
+            dst[g*w*h+i]=clamp(sum>>6,0,1023);
+        }
+    }
+    if(pc.kind==2 && lane<25){
+        int dx=lane%5-2,dy=lane/5-2,stride=w+4,delta=dy*stride+dx;
+        int sum=0;
+        for(int y=0;y<h;y+=2)for(int x=0;x<w;x++){
+            int pos=(y+2)*stride+x+2;
+            sum+=abs(pel(pos+delta)-pel((h+4)*stride+pos-delta));
+        }
+        dst[lane]=sum;
+    }
+}

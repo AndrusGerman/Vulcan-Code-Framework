@@ -2,6 +2,10 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
+## Versión 0.7.0 · interpolación y DMVR
+
+--frac N envía hasta N filas de bloques de luminancia del filtrado temporal a Vulkan, con filtros separables de cuatro o seis coeficientes. --dmvr N procesa hasta N búsquedas de 5×5 posiciones sobre predicciones bilineales de diez bits. Se conserva el coste central ajustado por VVenC y se usan los otros 24 costes. --auditar-filtros comprueba los resultados con la CPU. Se exige actividad de cada operación solicitada, que depende de la escena y de la longitud del clip. Si faltan datos, no se publica la salida. El tramo 4K de 96 fotogramas activa ambos filtros.
+
 ## Versión 0.6.2 · preparación paralela y búsqueda SIMD
 
 --flujo habilita una cola de tres imágenes entre el decodificador y VVenC. Para entradas YUV 4:2:0 de diez bits decodificadas a P010 o P016 se separan y desplazan las muestras mediante SSE2. La cola reserva aproximadamente 71 MiB adicionales en 4K. El contador input_wait_ms mide el tiempo que bloquea la entrada y simd_frames indica las imágenes que usaron esta conversión.
