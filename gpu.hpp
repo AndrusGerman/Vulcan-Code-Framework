@@ -70,7 +70,7 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
-    unsigned cacheSlots=0;
+    unsigned cacheSlots=0,budgetHeap=0;
     double ms=0;
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0){
         auto start=trace::Clock::now();
@@ -158,7 +158,7 @@ struct Engine {
                     vk::PhysicalDeviceMemoryBudgetPropertiesEXT b;
                     vk::PhysicalDeviceMemoryProperties2 p2;
                     p2.pNext=&b;phys.getMemoryProperties2(&p2);
-                    budgetBytes=b.heapBudget[heap];usageBytes=b.heapUsage[heap];break;
+                    budgetHeap=heap;budgetBytes=b.heapBudget[heap];usageBytes=b.heapUsage[heap];break;
                 }
             }
             const auto available=budgetBytes?budgetBytes-std::min(budgetBytes,usageBytes):heapBytes/2;
@@ -242,6 +242,33 @@ struct Engine {
         stamp(7);
         setupMs=trace::elapsed(start);
         if(!raster&&!custom)trace::vkdata.setup=setupMs;
+    }
+    // Called only by the owner after dispatch has completed. Never replace
+    // a descriptor while command buffers are pending.
+    uint64_t availableNow(){
+        if(!budgetBytes)return heapBytes/2;
+        vk::PhysicalDeviceMemoryBudgetPropertiesEXT b;
+        vk::PhysicalDeviceMemoryProperties2 p;
+        p.pNext=&b;phys.getMemoryProperties2(&p);
+        return b.heapBudget[budgetHeap]-std::min(b.heapBudget[budgetHeap],b.heapUsage[budgetHeap]);
+    }
+    bool resizeCache(unsigned slots,size_t stride){
+        const size_t bytes=256+stride*(slots+1);
+        if(bytes>phys.getProperties().limits.maxStorageBufferRange)return false;
+        Buffer next;
+        try{next.create(*dev,phys,bytes);}catch(const std::exception&){return false;}
+        if(!next.local&&input.local){dev->unmapMemory(*next.mem);return false;}
+        // Slot offsets stay identical. Only migrate the common resident range.
+        std::memcpy(next.ptr,input.ptr,std::min<uint64_t>(bytes,storageBytes));
+        vk::DescriptorBufferInfo bi[]={{*next.buf,0,bytes},{*next.buf,0,std::min<uint64_t>(IN,bytes)}};
+        vk::WriteDescriptorSet w[]={{ds,0,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[0]},
+            {ds,2,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[1]}};
+        dev->updateDescriptorSets(2,w,0,nullptr);
+        dev->unmapMemory(*input.mem);
+        auto old=std::move(input);
+        input=std::move(next);
+        storageBytes=bytes;cacheSlots=slots;
+        return true;
     }
     ~Engine(){
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);

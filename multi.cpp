@@ -39,6 +39,29 @@ struct Cache {
     Slot slots[32];
     unsigned live=0;
     std::unordered_set<int> seen;
+    uint64_t reloadMark=0;
+    void adapt(motionvk::Engine& e){
+        if(!autonomous||!stats.batches||stats.batches%16)return;
+        uint64_t free=e.availableNow();
+        stats.minBudget=std::min(stats.minBudget,free);++stats.checks;
+        unsigned n=e.cacheSlots,next=n;
+        const auto reloads=stats.reloads-reloadMark;reloadMark=stats.reloads;
+        if(free<(512ull<<20)&&n>4)next=n>16?16:n>8?8:4;
+        else if(live==n&&reloads>=2&&n<(profile?profile:32u)){
+            next=std::min(profile?profile:32u,n>=16?32u:n>=8?16u:8u);
+            if(free<2ull*(256+pixels*3*(next+1))+(512ull<<20)){++stats.denied;return;}
+        }
+        if(next==n)return;
+        if(!e.resizeCache(next,pixels*3)){++stats.denied;return;}
+        if(next<n){
+            ++stats.shrinks;
+            for(unsigned s=next;s<n;s++)if(slots[s].poc>=0){slots[s]=Slot{};--live;++stats.evicted;}
+        }else ++stats.grows;
+        limit=stats.slots=next;
+        stats.high=std::max(next,stats.high);
+        stats.allocated=e.storageBytes;
+        stats.peakBytes=std::max(stats.peakBytes,e.storageBytes);
+    }
     void prepare(motionvk::Engine& e,const Job& j,Map& m){
         uint32_t head[64]{};
         auto dest=static_cast<uint32_t*>(e.input.ptr);
@@ -125,6 +148,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     m->data.resize(total);
     auto& v=trace::vkdata;
     auto start=trace::Clock::now();
+    cache.adapt(engine);
     cache.prepare(engine,j,*m);
     v.upload+=trace::elapsed(start);
     engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),65531,0},v);
@@ -149,15 +173,18 @@ void loop(){
         static std::unique_ptr<motionvk::Engine> owner;
         static size_t previous=0;
         static unsigned lastProfile=0;
-        bool cold=!owner||previous!=pixels||lastProfile!=profile;
+        static bool lastAuto=false;
+        bool cold=!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
             owner=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile);
-            previous=pixels;lastProfile=profile;
+            previous=pixels;lastProfile=profile;lastAuto=autonomous;
         }
         auto& e=*owner;
         stats.slots=e.cacheSlots;stats.heap=e.heapBytes;stats.budget=e.budgetBytes;
         stats.usage=e.usageBytes;stats.allocated=e.storageBytes;stats.local=e.input.local;
+        stats.initial=stats.high=e.cacheSlots;stats.minBudget=e.availableNow();
+        stats.peakBytes=e.storageBytes;
         limit=e.cacheSlots;
         trace::vkdata.gpu=e.name;trace::vkdata.setup=cold?e.setupMs:0;
         {std::lock_guard<std::mutex> lock(mu);initialized=true;}
