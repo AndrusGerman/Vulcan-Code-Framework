@@ -27,7 +27,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
     }
     require(n==expected,"MKV incompleto");
 }
-int wmain(int argc,wchar_t** argv)try{
+static int convertOne(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
@@ -260,4 +260,28 @@ int wmain(int argc,wchar_t** argv)try{
     cout<<"MKV verificado. Informes JSON y CSV guardados."<<endl;
     return 0;
 }catch(const exception& e){cerr<<"Error: "<<e.what()<<endl;return 1;}
+
+int wmain(int argc,wchar_t** argv)try{
+    if(argc<2||wstring(argv[1])!=L"--cola15")return convertOne(argc,argv);
+    require(argc==3,"Uso: vulkanvvc --cola15 lista.json");
+    auto path=fs::absolute(argv[2]);
+    ifstream input(path);
+    require(bool(input),"No se pudo abrir la cola");
+    auto jobs=json::parse(input);
+    require(jobs.is_array()&&!jobs.empty(),"Cola vacia");
+    for(const auto& job:jobs){
+        auto src=path.parent_path()/fs::u8path(job.at("entrada").get<string>());
+        auto dst=path.parent_path()/fs::u8path(job.at("salida").get<string>());
+        vector<wstring> args={argv[0],src.wstring(),dst.wstring(),L"--modo",
+            job.value("auditar",false)?L"comparar":L"vulkan",
+            job.value("auditar",false)?L"--verificar-hibrido15":L"--hibrido15",
+            L"--inicio",to_wstring(job.value("inicio",0.0)),L"--segundos",to_wstring(job.value("segundos",0)),
+            L"--hilos",to_wstring(job.value("hilos",8)),L"--qp",to_wstring(job.value("qp",30)),L"--sin-perfil"};
+        vector<wchar_t*> a;
+        for(auto& s:args)a.push_back(s.data());
+        int rc=convertOne(int(a.size()),a.data());
+        if(rc)return rc;
+    }
+    return 0;
+}catch(const exception& e){cerr<<"Cola: "<<e.what()<<endl;return 1;}
 
