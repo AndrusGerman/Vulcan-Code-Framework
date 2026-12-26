@@ -13,6 +13,7 @@ struct Grid {
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t parallel=0;
     uint64_t hits=0,misses=0;
     uint64_t audited=0,mismatch=0;
     std::array<uint64_t,6> histogram{};
@@ -21,6 +22,7 @@ struct Stats {
 };
 // Immutable while VVenC workers are alive.
 inline bool active=false,audit=false;
+inline unsigned slots=1;
 inline unsigned threshold=512,limit=4096;
 void reset();
 Stats snapshot();

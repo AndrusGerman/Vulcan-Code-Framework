@@ -14,13 +14,13 @@ struct Job{
 std::mutex mu;
 std::condition_variable ready;
 std::deque<Job*> queue;
-bool running=false;
+bool busy[2]{};
 Stats stats;
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t input=0,output=0,hits=0,misses=0;bool local=false;};
+struct Result{size_t input=0,output=0,hits=0,misses=0;bool local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
@@ -43,15 +43,21 @@ struct Rows {
         }
     }
 };
-Result submit(Job** jobs,unsigned n){
-    // The engine, pipeline and mapped allocations persist between batches.
-    static motionvk::Engine engine(true);
-    auto& gpu=trace::vkdata;
-    gpu.gpu=engine.name;
-    stats.cached=engine.output.cached;
-    static Rows cache;
+struct Slot {motionvk::Engine engine{true}; Rows rows;};
+std::unique_ptr<Slot> pool[2];
+Result submit(Job** jobs,unsigned n,unsigned slot){
+    // Each lane exclusively owns a command buffer, device queue, fence and cache.
+    Result r;
+    auto& gpu=r.gpu;
+    if(!pool[slot]){
+        pool[slot]=std::make_unique<Slot>();
+        gpu.setup=pool[slot]->engine.setupMs;
+    }
+    auto& engine=pool[slot]->engine;
+    auto& cache=pool[slot]->rows;
     ++cache.epoch;
-    Result r;r.local=engine.input.local;
+    gpu.gpu=engine.name;
+    r.cached=engine.output.cached;r.local=engine.input.local;
     const auto t=trace::Clock::now();
     auto* meta=static_cast<uint32_t*>(engine.input.ptr);
     auto* data=static_cast<int16_t*>(engine.input.ptr);
@@ -79,7 +85,7 @@ Result submit(Job** jobs,unsigned n){
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
-    engine.dispatch(largest,n,1,{unsigned(audit),0,0,0});
+    engine.dispatch(largest,n,1,{unsigned(audit),0,0,0},gpu);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
     for(unsigned j=0;j<n;++j){
@@ -121,9 +127,11 @@ bool evaluate(const Grid& g,Answer& out){
     // The first caller submits immediately. Other workers join the next batch
     // while the device is busy. Never wait for a minimum number of workers.
     while(!me.done){
-        ready.wait(lk,[&]{return me.done||(!running&&queue.front()==&me);});
+        ready.wait(lk,[&]{return me.done||((!busy[0]||(slots==2&&!busy[1]))&&queue.front()==&me);});
         if(me.done)break;
-        running=true;
+        unsigned slot=busy[0]?1:0;
+        busy[slot]=true;
+        if(busy[1-slot])++stats.parallel;
         Job* group[capacity]{};
         unsigned n=0;
         while(!queue.empty()&&n<capacity){
@@ -132,7 +140,7 @@ bool evaluate(const Grid& g,Answer& out){
         lk.unlock();
         bool success=true;
         Result amount{};
-        try{amount=submit(group,n);}
+        try{amount=submit(group,n,slot);}
         catch(const std::exception& e){
             success=false;std::fprintf(stderr,"TZ Vulkan: %s\n",e.what());
         }
@@ -142,6 +150,11 @@ bool evaluate(const Grid& g,Answer& out){
             for(auto* j:queue)j->done=true;
             queue.clear();
         }
+        auto& v=trace::vkdata;
+        auto& d=amount.gpu;
+        v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
+        v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.cached=amount.cached;
         stats.local=amount.local;stats.hits+=amount.hits;stats.misses+=amount.misses;
         stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;
         stats.peak=std::max<uint64_t>(n,stats.peak);
@@ -149,7 +162,7 @@ bool evaluate(const Grid& g,Answer& out){
             group[i]->done=true;group[i]->valid=success;
             if(success){stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
         }
-        running=false;ready.notify_all();
+        busy[slot]=false;ready.notify_all();
     }
     stats.waitedMs+=trace::elapsed(start);
     return me.valid;

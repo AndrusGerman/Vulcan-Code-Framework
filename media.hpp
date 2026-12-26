@@ -34,6 +34,7 @@ struct Options{
     double start=0,seconds=4;
     bool nvdec=false,profile=true,bitrate=false;
     bool tz=false,audit=false;
+    int slots=1;
     int tzMin=512,tzLimit=4096;
 };
 struct Input{

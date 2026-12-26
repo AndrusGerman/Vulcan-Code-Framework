@@ -51,6 +51,8 @@ struct Engine {
     vk::UniquePipeline pipeline;
     vk::UniqueCommandPool cmdPool;
     vk::UniqueQueryPool timestamps;
+    vk::UniqueFence fence;
+    double setupMs=0;
     uint32_t validBits=0;
     double period=0;
     std::string name;
@@ -104,7 +106,9 @@ struct Engine {
         pipeline=dev->createComputePipelineUnique({},ci).value;
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
-        trace::vkdata.setup=trace::elapsed(start);
+        fence=dev->createFenceUnique({});
+        setupMs=trace::elapsed(start);
+        if(!raster)trace::vkdata.setup=setupMs;
     }
     ~Engine(){
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
@@ -132,8 +136,7 @@ struct Engine {
         ++calls;blocks+=count;
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
-    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={}){
-        auto& v=trace::vkdata;
+    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata){
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
@@ -156,7 +159,10 @@ struct Engine {
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
         cb.end();
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
-        queue.submit(sub);queue.waitIdle();
+        dev->resetFences(*fence);
+        queue.submit(sub,*fence);
+        if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
+            throw std::runtime_error("Vulkan fence");
         v.submitWait+=trace::elapsed(submit);
         if(timestamps){
             uint64_t ticks[2]{};
