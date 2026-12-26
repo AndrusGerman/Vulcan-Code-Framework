@@ -10,14 +10,14 @@ namespace {
 constexpr unsigned slots=7,capacity=1u<<23,pitch=9u<<20;
 struct Map {
     unsigned w,h,n;
-    int poc,ref[2];
+    int poc,ref[4];
     std::vector<MV> data;
 };
 struct Job {
     std::shared_ptr<Map> map;
-    unsigned id[3]{};
-    bool direct[3]{};
-    std::unique_ptr<int16_t[]> data[3];
+    unsigned id[5]{};
+    bool direct[5]{};
+    std::unique_ptr<int16_t[]> data[5];
 };
 struct Key {int poc=INT_MIN; unsigned w=0,h=0; uint64_t age=0;};
 struct State {
@@ -120,7 +120,7 @@ void work(){
             for(unsigned i=0;i<=m.n;i++){
                 unsigned id=j.id[i];packed|=id<<(4*i);
                 if(!j.direct[i]&&!j.data[i]){++s.stats.hits;continue;}
-                packed|=4096u<<i;
+                packed|=1048576u<<i;
                 auto bytes=size_t(m.w)*m.h*2;
                 if(j.direct[i])++s.stats.direct;
                 else std::memcpy(static_cast<int16_t*>(engine.input.ptr)+pitch*id,j.data[i].get(),bytes);
@@ -168,7 +168,7 @@ void work(){
                 ++s.stats.classes[m.data[i].category()];
             }
             v.download+=trace::elapsed(start);
-            ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;
+            ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;++s.stats.fanout[m.n-1];
             engine.calls++;engine.blocks+=m.data.size();engine.ms=v.submitWait;
             if(s.audit)for(unsigned l=0;l<m.n;l++){
                 auto first=m.data.begin()+l*cols*rows,last=first+cols*rows;
@@ -207,7 +207,7 @@ Stats result(){
 }
 bool wanted(int poc){return !state->failed&&state->pending[unsigned(poc)%64]!=poc;}
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
-    if(uint64_t((w+31)/32)*((h+31)/32)>10922||!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>2)return;
+    if(uint64_t((w+31)/32)*((h+31)/32)>10922||!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>4)return;
     auto& s=*state;
     auto start=trace::Clock::now();
     std::unique_lock<std::mutex> lock(s.mu,std::try_to_lock);
@@ -222,11 +222,23 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
         for(unsigned i=0;i<=n;i++){
             auto plane=i?refs[i-1]:original;
             if(i)m.ref[i-1]=plane.poc;
-            unsigned first=i?2:0,last=i?slots:2,id=first;
+            unsigned first=i?2:0,last=i?slots:2,id=slots;
             for(unsigned k=first;k<last;k++){
+                bool taken=false;
+                for(unsigned prev=0;prev<i;++prev)taken|=j.id[prev]==k;
+                if(taken)continue;
                 const auto& key=s.keys[k];
                 if(key.poc==plane.poc&&key.w==w&&key.h==h){id=k;break;}
-                if(key.age<s.keys[id].age)id=k;
+                if(id==slots||key.age<s.keys[id].age)id=k;
+            }
+            // Preserve hits of other references in this same picture.
+            if(i&&s.keys[id].poc!=plane.poc){
+                for(unsigned k=2;k<slots;k++){
+                    bool reserved=false;
+                    for(unsigned q=0;q<n;q++)reserved|=refs[q].poc==s.keys[k].poc;
+                    for(unsigned q=1;q<i;q++)reserved|=j.id[q]==k;
+                    if(!reserved&&(s.keys[k].age<s.keys[id].age||std::any_of(refs+i,refs+n,[&](const Plane& p){return p.poc==s.keys[id].poc;})))id=k;
+                }
             }
             j.id[i]=id;
             auto& key=s.keys[id];

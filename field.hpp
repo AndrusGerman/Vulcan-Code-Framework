@@ -16,6 +16,7 @@ struct MV {
 };
 struct Stats {
     uint64_t classes[4]{};
+    uint64_t fanout[4]{};
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool local=false,failed=false;
     double copyMs=0;
@@ -23,6 +24,7 @@ struct Stats {
     unsigned moving=0,cols=0,rows=0;
     std::vector<MV> preview;
 };
+inline bool adaptive=false;
 inline bool enabled=false,turbo=false;
 inline std::atomic<uint64_t> seeds{0},tightened{0},reduced{0},splits{0},fallback{0};
 struct Session {

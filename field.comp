@@ -30,7 +30,7 @@ void main(){
     ivec2 cell=ivec2(lane%8,lane/8);
     if(p.tag==65533u){
         uint z=gl_WorkGroupID.z;
-        if((p.slots&(4096u<<z))==0u)return;
+        if((p.slots&(1048576u<<z))==0u)return;
         uint slot=(p.slots>>(4u*z))&15u;
         uint off=levelBase(slot,tile);
         int sum=0;
