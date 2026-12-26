@@ -54,6 +54,18 @@ struct Session { Session();~Session();void finish();Session(const Session&)=dele
 Stats snapshot();
 struct Answer {unsigned index=0,sad=0,total=0; std::vector<uint32_t> costs;};
 inline unsigned perPicture=0;
+struct History {
+    std::atomic<uint64_t> cpu{0},gpu{0},sampled{0},completed{0},routedCPU{0};
+    static void update(std::atomic<uint64_t>& value,uint64_t ns){
+        auto old=value.load(std::memory_order_relaxed);
+        value.store(old?(7*old+ns)/8:ns,std::memory_order_relaxed);
+    }
+};
+inline History latency[5];
+inline unsigned band(uint64_t pixels){
+    return pixels<262144?0:pixels<1048576?1:pixels<4194304?2:pixels<16777216?3:4;
+}
+bool chooseDevice(unsigned bucket,int poc);
 bool eligible(unsigned count,int poc);
 struct Request {
     const Grid& g;

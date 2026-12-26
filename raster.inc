@@ -140,8 +140,23 @@
     };
     const bool reuse=prepared && !ahead && spacing==predictedStep &&
       range.left==predictedRange.left && range.top==predictedRange.top && range.bottom==predictedRange.bottom && range.right==predictedRange.right;
-    if(!reuse && (!::raster::active || (::raster::overlap && (cols<8 || rows<8 || uint64_t(cols)*rows*org.width*(org.height>>m_cDistParam.subShift)<131072)) || !::raster::eligible(cols*rows,cu.slice->poc)))
-      return ahead?false:scanCPU(range.bottom);
+    const bool timed=::multi13::shared15&&cols*rows>=1024;
+    const unsigned bucket=::raster::band(uint64_t(cols)*rows*org.width*(org.height>>m_cDistParam.subShift));
+    if(!reuse && (!::raster::active || (::raster::overlap && (cols<8 || rows<8 || uint64_t(cols)*rows*org.width*(org.height>>m_cDistParam.subShift)<131072)) ||
+        (timed&&!::raster::chooseDevice(bucket,cu.slice->poc)) || !::raster::eligible(cols*rows,cu.slice->poc))){
+      if(ahead)return false;
+      thread_local unsigned sample=0;
+      if(timed&&!::raster::audit&&((++sample&63)==1)){
+        auto t=::regional::Clock::now();
+        bool ok=scanCPU(range.bottom);
+        if(ok){
+          auto& h=::raster::latency[bucket];
+          ::raster::History::update(h.cpu,::regional::ns(t));++h.sampled;
+        }
+        return ok;
+      }
+      return scanCPU(range.bottom);
+    }
     // Start the suffix first. Resolve the prefix on this worker while the
     // queue is running. Strict comparison preserves the earlier winner.
     unsigned prefix=!::coop::adaptive && (::raster::inter||::raster::overlap) && cols>=8 && rows>=8 ? (::raster::dense?rows/8:rows/2) : 0;

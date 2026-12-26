@@ -369,6 +369,7 @@ Region::~Region(){
 }
 void reset(){
     activePictures=0;
+    for(auto& h:latency){h.sampled=h.completed=h.routedCPU=0;}
     inflight=0;bypass=0;
     ++passId;pictureBudget.clear();
     frames.clear();stats={};accepted=0;for(auto& i:distribution)i=0;
@@ -389,6 +390,18 @@ void predicted(bool used){
 void checked(unsigned n,unsigned wrong){
     std::lock_guard<std::mutex> lk(mu);
     stats.audited+=n;stats.mismatch+=wrong;
+}
+bool chooseDevice(unsigned bucket,int poc){
+    auto& h=latency[bucket];
+    const auto cpu=h.cpu.load(std::memory_order_relaxed);
+    const auto gpu=h.gpu.load(std::memory_order_relaxed);
+    // Retain periodic paired bursts so changes to clock rates and load
+    // can reverse a prior CPU preference.
+    if(!audit&&cpu&&h.completed.load()>=8&&gpu>cpu&&poc%32!=0){
+        ++h.routedCPU;
+        return false;
+    }
+    return true;
 }
 bool eligible(unsigned count,int poc){
     if(!dense||trace::active||audit)++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
@@ -467,6 +480,11 @@ bool Request::consume(){
     if(coop::adaptive)coop::control[0].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-start).count());
     const double waited=trace::elapsed(start);
     stats.waitedMs+=waited;
+    if(multi13::shared15&&!audit){
+        auto& h=latency[band(uint64_t(g.columns)*g.lines*g.w*(g.h>>g.shift))];
+        History::update(h.gpu,uint64_t(waited*1000000));
+        ++h.completed;
+    }
     if(multi13::autonomous){
         // This section runs under mu. Use windows to avoid responding to
         // single scheduler outliers or the first pipeline creation.
