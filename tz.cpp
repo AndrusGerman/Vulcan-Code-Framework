@@ -28,7 +28,7 @@ std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t padded=0,saved=0,pruned=0,input=0,output=0,hits=0,misses=0;bool timeline=false,wave=false,local=false,cached=false;trace::Vulkan gpu;};
+struct Result{size_t uploads=0,residentGrids=0,padded=0,saved=0,pruned=0,input=0,output=0,hits=0,misses=0;bool timeline=false,wave=false,local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
@@ -70,7 +70,41 @@ struct Rows {
         }
     }
 };
-struct Slot {motionvk::Engine engine{true}; Rows rows;};
+struct Slot {
+    bool expanded=resident;
+    motionvk::Engine engine{true,nullptr,0,false,expanded};
+    Rows rows;
+    // 32 MiB row cache followed by four 24 MiB slots. Each contains a
+    // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
+    struct Frame {uint64_t pass=0,pinned=0,last=0;int poc=0;const int16_t* ptr=nullptr;};
+    Frame frames[4]{};
+    unsigned locate(const Grid& g,unsigned width,unsigned height,int16_t* data,Result& r){
+        if(!resident||!engine.wave||!engine.input.local||!g.frame||g.fw>4096||g.fh>2304||g.refPitch<=0)return 0;
+        ptrdiff_t off=g.ref-g.frame;
+        if(off<0)return 0;
+        size_t y=off/g.refPitch,x=off%g.refPitch;
+        if(x+width>g.fw||y+height>g.fh)return 0;
+        int id=-1;
+        for(int i=0;i<4;++i){
+            auto& f=frames[i];
+            if(f.pass==passId&&f.ptr==g.frame&&f.poc==g.refPOC){id=i;break;}
+            if(f.pinned!=rows.epoch&&(id<0||f.last<frames[id].last))id=i;
+        }
+        if(id<0)return 0;
+        Frame& f=frames[id];
+        unsigned base=(16u+12u*id)<<20;
+        if(f.pass!=passId||f.ptr!=g.frame||f.poc!=g.refPOC){
+            for(unsigned j=0;j<g.fh;j++)
+                std::memcpy(data+base+4096*j,g.frame+j*g.refPitch,g.fw*2);
+            engine.dispatch((g.fw+127)/128,(g.fh+1)/2,1,{base,g.fw,3,0},r.gpu);
+            r.input+=size_t(g.fw)*g.fh*2;++r.uploads;
+            f.pass=passId;f.ptr=g.frame;f.poc=g.refPOC;
+        }
+        f.last=f.pinned=rows.epoch;
+        ++r.residentGrids;
+        return base+unsigned(y*4096+x);
+    }
+};
 std::unique_ptr<Slot> pool[2];
 Result submit(Job** jobs,unsigned n,unsigned slot){
     // Each lane exclusively owns a command buffer, device queue, fence and cache.
@@ -102,14 +136,15 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
             std::memcpy(data+pos,g.org+y*g.srcPitch,g.w*2);pos+=g.w;
         }
         unsigned refs=pos/2;
+        unsigned first=pool[slot]->locate(g,width,height,data,r);
         for(unsigned y=0;y<height;y++)
-            meta[refs+y]=cache.put(g.ref+y*g.refPitch,width,data,r);
+            meta[refs+y]=first?first+y*4096:cache.put(g.ref+y*g.refPitch,width,data,r);
         unsigned table=refs+height;
         std::memcpy(meta+table,g.xb,g.columns*4);
         std::memcpy(meta+table+g.columns,g.yb,g.lines*4);
         std::memcpy(meta+table+g.columns+g.lines,g.price,sizeof(g.price));
         pos=2*(table+g.columns+g.lines+129);
-        uint32_t head[12]={count,g.columns,g.step,g.w,rows,width,origin,refs,g.shift,base,g.precision,table};
+        uint32_t head[12]={count,g.columns,g.step,g.w,rows,first?((first-(16u<<20))/(12u<<20)*12u+16u)<<20:width,origin,refs,g.shift,base,g.precision,table};
         std::memcpy(meta+j*12,head,sizeof(head));
         coarse=std::max(coarse,((g.columns+3)/4)*((g.lines+3)/4));
         largest=std::max(largest,count);base+=count;
@@ -197,6 +232,7 @@ void runLane(unsigned slot){
         auto& d=amount.gpu;
         v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
         v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.uploads+=amount.uploads;stats.residentGrids+=amount.residentGrids;
         stats.paddedSaved+=amount.padded;
         stats.saved+=amount.saved;
         stats.pruned+=amount.pruned;
@@ -216,6 +252,7 @@ void runLane(unsigned slot){
 }
 Session::Session(){
     if(!active)return;
+    for(auto& lane:pool)if(lane&&lane->expanded!=resident)lane.reset();
     stopping=false;
     try{for(unsigned i=0;i<slots;++i)workers.emplace_back(runLane,i);}
     catch(...){finish();throw;}

@@ -46,7 +46,7 @@ struct Options{
     bool dynamicMode=false,classic=false;
     bool resident=false;
     bool filterAudit=false,fuse=false;
-    bool inter=false,fastRaster=false,pipeline=false,serialControl=false;
+    bool resident=false,inter=false,fastRaster=false,pipeline=false,serialControl=false;
     bool vkdecode=false,nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;
     bool tuneRTX=false;

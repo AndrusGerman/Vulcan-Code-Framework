@@ -13,6 +13,15 @@ ivec2 pairAt(uint i){
     return ivec2(bitfieldExtract(int(a),0,16),int(a)>>16);
 }
 void main(){
+    if(pc.phase==3u){
+        uint col=4u*gl_GlobalInvocationID.x, y=gl_GlobalInvocationID.y;
+        if(col>=pc.mode)return;
+        uint start=pc.audit+y*8192u+col;
+        uint a=src[start>>1]&65535u;
+        uint b=col+2u<pc.mode?src[(start>>1)+1u]:0u;
+        src[((pc.audit+9437184u)>>1)+1024u*y+col/4u]=a|(b<<16);
+        return;
+    }
     uint row=gl_WorkGroupID.y, hdr=row*12u, lane=gl_SubgroupInvocationID;
     uint k=gl_WorkGroupID.x;
     if(pc.phase==0u && pc.mode==0u && pc.unused!=0u){
@@ -56,6 +65,24 @@ void main(){
     uint mv=src[prices+src[table+x]+src[table+cols+y]];
     uint w=src[hdr+3], n=w*src[hdr+4], origin=src[hdr+6];
     uint refs=src[hdr+7]+y*stepSize, shift=src[hdr+8], precisionShift=src[hdr+10];
+    uint plane=src[hdr+5];
+    if(pc.phase==2u && plane>=16777216u && w>=8u && n>=128u && (w&7u)==0u){
+        uint offset=src[refs]+x*stepSize-plane;
+        if((offset&4097u)==0u){
+            // A subset of exact residuals is a lower bound even for signed originals.
+            uint dx=lane%(w/2u), dy=lane/(w/2u);
+            uint small=plane+9437184u+(offset>>13)*2048u+(offset%4096u)/2u;
+            uint orgRow=dy<<(1u-shift);
+            uint v=uint(abs(pixel(origin+orgRow*w+2u*dx)-pixel(small+2048u*dy+dx)));
+            if(((subgroupAdd(v)<<shift)>>precisionShift)+mv>src[bound]){
+                if(lane==0u){
+                    src[base+k]=0xffffffffu;
+                    if(pc.audit!=0u)result[48u+src[hdr+9]+k]=0xffffffffu;
+                }
+                return;
+            }
+        }
+    }
     uint sum=0;
     for(uint i=2u*lane;i<n;i+=64u){
         uint ref=src[refs+((i/w)<<shift)]+x*stepSize+i%w;

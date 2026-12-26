@@ -63,7 +63,7 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false){
         auto start=trace::Clock::now();
         vk::ApplicationInfo app;
         if(raster)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
@@ -106,7 +106,7 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
-        input.create(*dev,phys,raster?IN:(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
+        input.create(*dev,phys,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -114,7 +114,7 @@ struct Engine {
         vk::DescriptorPoolSize ps(type,2);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?IN:(custom?128u:32u)<<20},{*output.buf,0,OUT}};
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20},{*output.buf,0,OUT}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]}};
         dev->updateDescriptorSets(2,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));
@@ -189,6 +189,10 @@ struct Engine {
             cb.dispatch(flat,1,1);
         }else
         cb.dispatch(!p.block && p.h && p.step ? p.step : nx,ny,nz);
+        if(p.block==3 && wave){
+            vk::MemoryBarrier visible(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+            cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&visible,0,nullptr,0,nullptr);
+        }
         if(p.block==65535){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dependency(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);

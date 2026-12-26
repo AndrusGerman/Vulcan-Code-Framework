@@ -76,6 +76,11 @@
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
       org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
       unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth)),cu.slice->poc};
+    if(cStruct.stableFrame){
+      const auto plane=cStruct.stableFrame->getRecoBuf(COMP_Y);
+      job.frame=plane.buf;job.fw=plane.width;job.fh=plane.height;
+      job.refPOC=cStruct.stableFrame->getPOC();
+    }
     job.ctu=::raster::currentCTU();
     for(unsigned x=0;x<cols;x++)job.xb[x]=m_pcRdCost->getBitsOfVectorHor(range.left+int(x)*spacing,cStruct.imvShift);
     for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(range.top+int(y)*spacing,cStruct.imvShift);

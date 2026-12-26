@@ -17,11 +17,15 @@ struct Grid {
     unsigned w,h,columns,lines,step,shift,precision;
     int poc;
     unsigned ctu=0;
+    const int16_t* frame=nullptr;
+    unsigned fw=0,fh=0;
+    int refPOC=0;
     uint32_t seed=UINT32_MAX;
     uint32_t xb[769]{},yb[769]{},price[129]{};
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t uploads=0,residentGrids=0;
     uint64_t distinctBatches=0,paddedSaved=0;
     uint64_t planned=0,parallelPictures=0,regional=0;
     uint64_t guesses=0,multi=0,regions=0,bypass=0,frames=0;
@@ -33,7 +37,7 @@ struct Stats {
     bool timeline=false,wave=false,local=false,failed=false,cached=false;
 };
 // Immutable while VVenC workers are alive.
-inline bool fastRaster=false,inter=false;
+inline bool fastRaster=false,inter=false,resident=false;
 inline bool hierarchical=false;
 inline bool active=false,audit=false;
 inline unsigned slots=1,batchLimit=16;
