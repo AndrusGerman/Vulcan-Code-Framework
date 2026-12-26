@@ -189,7 +189,7 @@ void work(){
 }
 }
 Session::Session(bool on,bool fast,bool audit){
-    current.reset();seeds=0;tightened=0;reduced=0;splits=0;fallback=0;
+    current.reset();rd=0;leaves=0;directional=0;seeds=0;tightened=0;reduced=0;splits=0;fallback=0;
     enabled=on;turbo=on&&fast;
     if(!enabled)return;
     state=std::make_unique<State>();state->audit=audit;
@@ -264,6 +264,11 @@ const MV* lookup(int poc,int ref,int x,int y){
     for(unsigned i=0;i<m->n;i++)if(m->ref[i]==ref||ref==INT_MIN)
         return &m->data[(i*((m->h+31)/32)+y/32)*((m->w+31)/32)+x/32];
     return nullptr;
+}
+int structure(int poc,int x,int y,unsigned w,unsigned h){
+    if(!adaptive||w<8||h<8||w>64||h>64)return 0;
+    auto p=lookup(poc,INT_MIN,x+int(w)/2,y+int(h)/2);
+    return p&&p->category()==0 ? 1:0;
 }
 bool quiet(int poc,int x,int y,unsigned w,unsigned h){
     if(w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;

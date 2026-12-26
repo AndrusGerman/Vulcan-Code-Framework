@@ -21,6 +21,23 @@ $at=$data.IndexOf('void EncCu::xCompressCtu(')
 if($at -lt 0){throw 'CTU layout'}
 $data=$data.Insert($data.IndexOf('{',$at)+1,"`n  ::raster::Region regionPlan(cs.slice->poc,ctuRsAddr);`n")
 $data=$data.Insert($data.IndexOf('{',$at)+1,(Get-Content field-ctu.inc -Raw)+"`n")
+$me='if( xTryInterMeMode( cs, partitioner ) )'
+$idx=$data.IndexOf($me,$data.IndexOf('void EncCu::xCompressCU('))
+if($idx -lt 0){throw 'Inter RD layout'}
+$data=$data.Remove($idx,$me.Length).Insert($idx,@'
+const auto fieldArea=partitioner.currArea().lumaSize();
+          const auto fieldPos=partitioner.currArea().lumaPos();
+          bool reuseMerge=::field::adaptive && cu && cu->mergeFlag && bestCS->cost!=MAX_DOUBLE &&
+            bestCS->cus.size()==1 && !isBoundary && partitioner.chType==CH_L &&
+            (cu->skip || !cu->rootCbf) &&
+            ::field::structure(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height)==1;
+          if(reuseMerge)++::field::rd;
+          if( !reuseMerge && xTryInterMeMode( cs, partitioner ) )
+'@)
+$imv='if( xTryInterImvMode( cs, partitioner ) )'
+$imvPos=$data.IndexOf($imv,$idx)
+if($imvPos -lt 0){throw 'IMV layout'}
+$data=$data.Remove($imvPos,$imv.Length).Insert($imvPos,'if( !reuseMerge && xTryInterImvMode( cs, partitioner ) )')
 $endSplit='  return m_pcEncCfg->m_qtbttSpeedUp <= 1 || !!cuECtx.doMoreSplits;'
 $splitPos=$data.IndexOf($endSplit,$data.IndexOf('bool EncCu::xTrySplit('))
 if($splitPos -lt 0){throw 'Split layout'}

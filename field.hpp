@@ -26,6 +26,7 @@ struct Stats {
 };
 inline bool adaptive=false;
 inline bool enabled=false,turbo=false;
+inline std::atomic<uint64_t> rd{0},leaves{0},directional{0};
 inline std::atomic<uint64_t> seeds{0},tightened{0},reduced{0},splits{0},fallback{0};
 struct Session {
     Session(bool on,bool fast,bool audit);
@@ -38,5 +39,6 @@ bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
 void bind(int poc);
 const MV* lookup(int poc,int ref,int x,int y);
+int structure(int poc,int x,int y,unsigned w,unsigned h);
 bool quiet(int poc,int x,int y,unsigned w,unsigned h);
 }
