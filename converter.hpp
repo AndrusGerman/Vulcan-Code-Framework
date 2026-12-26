@@ -84,6 +84,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
     filters::beginPass();filters::classic=opt.classic;
+    filters::fuse=gpu&&opt.fuse;
+    filters::quantUsed=0;filters::quantLevels=0;filters::quantErrors=0;
     filters::dynamicMode=gpu&&opt.dynamicMode;
     filters::meters[filters::Fraction].period=128;
     filters::pyramidLimit=gpu?opt.pyramid:0;
@@ -180,6 +182,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
+    require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel"};
     for(int i=1;i<filters::Size;i++){
         auto& m=filters::meters[i];

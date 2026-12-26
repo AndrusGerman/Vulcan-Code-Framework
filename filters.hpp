@@ -12,6 +12,20 @@ namespace filters {
 enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, Size };
 inline bool dynamicMode=false;
 inline bool classic=false;
+inline bool fuse=false;
+inline std::atomic<uint64_t> quantLevels{0},quantUsed{0},quantErrors{0};
+struct QuantBlock {
+    int scale=0,shift=0,bias=0;
+    bool nonzero=false;
+    std::vector<int> coeff;
+};
+inline thread_local QuantBlock* quant=nullptr;
+struct QuantScope {
+    QuantBlock block;
+    QuantBlock* previous=quant;
+    QuantScope(){quant=nullptr;}
+    ~QuantScope(){quant=previous;}
+};
 // Worker-private counters are reduced only after all encoder threads join.
 struct alignas(64) Counts { std::array<uint64_t,((Size+7)/8)*8> total{}; };
 inline std::mutex countsMutex;

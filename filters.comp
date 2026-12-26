@@ -84,7 +84,14 @@ void main(){
         for(int q=lane;q<size;q+=128){
             int sum=1<<(h-1);
             for(int k=0;k<n;k++)sum+=tmp[k*n+q%n]*pel(2*size+(q/n)*n+k);
-            dst[outBase+q]=sum>>h;
+            int coeff=sum>>h;
+            dst[outBase+q]=coeff;
+            int shift=pel(3*size+1);
+            if(shift>0){
+                uint mag=uint(abs(coeff))*uint(pel(3*size));
+                uint bias=uint(pel(3*size+2))<<(shift-9);
+                dst[outBase+size+q]=int((mag+bias)>>shift);
+            }
         }
     }
     if(pc.kind==4){

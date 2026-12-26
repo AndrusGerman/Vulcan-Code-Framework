@@ -80,6 +80,21 @@ $t=$t.Insert($k,@'
       if(probe.compare())tmeter.check(coeffVk[q],dstCoeff.buf[q]);
       dstCoeff.buf[q]=coeffVk[q];
     }
+    if(!coeffVk.empty() && ::filters::quant){
+      auto& fq=*::filters::quant;
+      int count=width*height;
+      fq.coeff.assign(coeffVk.begin(),coeffVk.begin()+count);
+      fq.nonzero=false;
+      for(int i=0;i<count;i++){
+        auto level=coeffVk[count+i];
+        if(probe.compare()){
+          int64_t scaled=int64_t(std::abs(coeffVk[i]))*fq.scale+(int64_t(fq.bias)<<(fq.shift-9));
+          if(level!=(scaled>>fq.shift))++::filters::quantErrors;
+        }
+        fq.nonzero|=level!=0;
+      }
+      ::filters::quantLevels+=count;
+    }
 
 '@)
 $t=$t.Insert($j,@'
@@ -88,7 +103,7 @@ $t=$t.Insert($j,@'
     ::filters::Probe probe;
     auto& tmeter=::filters::meters[transformKind];
     if((width==8||width==16||width==32) && height==width && !skipWidth && !skipHeight && bitDepth==10 &&
-       shift_1st>0 && shift_2nd>0 && trTypeHor>=0 && trTypeHor<=2 && trTypeVer>=0 && trTypeVer<=2 && probe.take(tmeter)){
+       shift_1st>0 && shift_2nd>0 && trTypeHor>=0 && trTypeHor<=2 && trTypeVer>=0 && trTypeVer<=2 && (!::filters::fuse||::filters::quant) && probe.take(tmeter)){
       std::vector<int16_t> data;
       ::filters::pack(data,resiBuf,resiStride,width,height);
       for(int type:{trTypeHor,trTypeVer}){
@@ -101,11 +116,57 @@ $t=$t.Insert($j,@'
         if(width==16)appendMatrix(g_trCoreDCT2P16,g_trCoreDST7P16,g_trCoreDCT8P16);
         if(width==32)appendMatrix(g_trCoreDCT2P32,g_trCoreDST7P32,g_trCoreDCT8P32);
       }
-      coeffVk.resize(width*height);
+      auto* fq=::filters::quant;
+      data.push_back(int16_t(fq?fq->scale:0));
+      data.push_back(int16_t(fq?fq->shift:0));
+      data.push_back(int16_t(fq?fq->bias:0));
+      coeffVk.resize(width*height*(fq?2:1));
       if(!::filters::run(transformKind,data,shift_1st,shift_2nd,1,coeffVk))coeffVk.clear();probe.finish();
     }
     if(coeffVk.empty()||probe.compare()){
       ::filters::CpuTime vkTimer(probe);
+
+'@)
+Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
+$t=Get-Content $m -Raw
+$i=$t.IndexOf('void TrQuant::transformNxN(')
+$j=$t.IndexOf('  CoeffBuf tempCoeff(',$i)
+if($j -lt 0){throw 'Quant transform hook'}
+$t=$t.Insert($j,@'
+  ::filters::QuantScope fusion;
+  if(::filters::fuse && !loadTr && !tu.cu->lfnstIdx && uiWidth==uiHeight && tu.mtsIdx[compID]!=MTS_SKIP){
+    const auto& sps=*tu.cs->sps;
+    const bool dq=tu.cs->slice->depQuantEnabled;
+    const int qp=cQP.Qp(false)+int(dq);
+    const int per=dq?qp/6:cQP.per(false);
+    const int rem=dq?qp-6*per:cQP.rem(false);
+    auto& q=fusion.block;
+    q.shift=QUANT_SHIFT+per+getTransformShift(sps.bitDepths[toChannelType(compID)],rect.size(),sps.getMaxLog2TrDynamicRange());
+    q.bias=compID==COMP_Y?171:256;
+    if(q.shift>=9 && q.shift<=29 && rem>=0 && rem<6){
+      q.scale=g_quantScales[0][rem];
+      ::filters::quant=&q;
+    }
+  }
+
+'@)
+Set-Content $m $t
+$m='src/source/Lib/CommonLib/Quant.cpp'
+$t=Get-Content $m -Raw
+$j=$t.IndexOf('    return xNeedRdoq( piCoef.buf, efArea, defaultQuantisationCoefficient, iAdd, iQBits );')
+if($j -lt 0){throw 'Selective quant hook'}
+$t=$t.Insert($j,@'
+  {
+    const auto* q=::filters::quant;
+    if(q && q->coeff.size()==efArea && q->scale==defaultQuantisationCoefficient &&
+       q->shift==iQBits && (int64_t(q->bias)<<(q->shift-9))==iAdd &&
+       std::equal(q->coeff.begin(),q->coeff.end(),piCoef.buf)){
+      if(::filters::audit && q->nonzero!=xNeedRdoq(piCoef.buf,efArea,defaultQuantisationCoefficient,iAdd,iQBits))++::filters::quantErrors;
+      ++::filters::quantUsed;
+      return q->nonzero;
+    }
+  }
+  if(!enableScalingLists)
 
 '@)
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)

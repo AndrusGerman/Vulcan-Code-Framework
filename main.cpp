@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -53,6 +53,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--nvdec"){o.nvdec=true;continue;}
         if(key=="--tz-jerarquia"){o.tz=o.hierarchy=true;continue;}
         if(key=="--ajustar-rtx"){o.tuneRTX=true;continue;}
+        if(key=="--fusion"){o.fuse=true;continue;}
         if(key=="--tz"){o.tz=true;continue;}
         if(key=="--auditar-tz"){o.tz=o.audit=true;continue;}
         if(key=="--sin-perfil"){o.profile=false;continue;}
@@ -78,6 +79,7 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
         else throw runtime_error("Opcion desconocida "+key);
     }
+    if(o.fuse&&!o.transform&&!o.transform16&&!o.transform32)o.transform=128;
     bool bench=o.mode=="banco";
     if(bench){
         require(!o.tz&&!o.vkdecode&&!o.serialControl&&!o.filterAudit&&!o.classic&&o.seconds>0&&o.seconds<=4,
