@@ -1,0 +1,98 @@
+#include "converter.hpp"
+#include "dashboard.hpp"
+struct Scratch{
+    fs::path root;
+    explicit Scratch(const fs::path& parent){
+        root=parent/("vvctmp-"+to_string(Clock::now().time_since_epoch().count()));
+        require(fs::create_directory(root),"Carpeta temporal");
+    }
+    ~Scratch(){error_code ec;fs::remove_all(root,ec);}
+};
+void verifyOutput(const fs::path& file,int expected,int tracks){
+    Input checkFile(file);
+    require(checkFile.f->nb_streams==unsigned(tracks)&&checkFile.v->codecpar->codec_id==AV_CODEC_ID_VVC,"Faltan pistas");
+    vector<bool> found(expected);Packet packet;int n=0;
+    while(true){
+        av_packet_unref(packet.p);
+        int rc=av_read_frame(checkFile.f,packet.p);
+        if(rc==AVERROR_EOF)break;
+        check(rc,"Verificar MKV");
+        if(packet.p->stream_index!=checkFile.v->index)continue;
+        double x=packet.p->pts*av_q2d(checkFile.v->time_base)*av_q2d(checkFile.fps);
+        int i=int(lround(x));
+        require(i>=0&&i<expected&&abs(x-i)<.1&&!found[i],"Error temporal en MKV");
+        found[i]=true;++n;
+    }
+    require(n==expected,"MKV incompleto");
+}
+int wmain(int argc,wchar_t** argv)try{
+    av_log_set_level(AV_LOG_ERROR);
+    if(argc<3){
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--nvdec]\n"
+              "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n";
+        return argc==1||wstring(argv[1])==L"--help"?0:1;
+    }
+    Options o;o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
+    bool qp=false;
+    for(int i=3;i<argc;i++){
+        string key=fs::path(argv[i]).u8string();
+        if(key=="--nvdec"){o.nvdec=true;continue;}
+        if(key=="--sin-perfil"){o.profile=false;continue;}
+        require(++i<argc,"Falta valor de "+key);
+        string value=fs::path(argv[i]).u8string();
+        if(key=="--modo")o.mode=value;
+        else if(key=="--preset")o.preset=value;
+        else if(key=="--inicio")o.start=stod(value);
+        else if(key=="--segundos")o.seconds=stod(value);
+        else if(key=="--hilos")o.threads=stoi(value);
+        else if(key=="--repetir")o.repeat=stoi(value);
+        else if(key=="--qp"){qp=true;o.qp=stoi(value);}
+        else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
+        else throw runtime_error("Opcion desconocida "+key);
+    }
+    bool cmp=o.mode=="comparar";
+    require(cmp||o.mode=="cpu"||o.mode=="vulkan","Modo incorrecto");
+    require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");
+    require(!(o.bitrate&&(cmp||qp)),"Usa QP fijo al comparar");
+    if(!cmp&&!qp)o.bitrate=true;
+    auto js=o.dst;js.replace_extension(".json");
+    auto csv=o.dst;csv.replace_extension(".csv");
+    auto html=o.dst;html.replace_extension(".html");
+    require(!fs::exists(html),"El informe HTML ya existe");
+    require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
+    fs::create_directories(o.dst.parent_path());
+    Scratch temp(o.dst.parent_path());
+    json report={{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+        {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
+    Encoded last;string initial;bool equal=true;
+    for(int r=0;r<o.repeat;r++)for(int k=0;k<(cmp?2:1);k++){
+        bool gpu=cmp?((r+k)%2==1):o.mode=="vulkan";
+        cout<<(gpu?"Vulkan":"CPU")<<" ronda "<<r+1<<endl;
+        last=convert(o,gpu,temp.root/"video.266");
+        if(initial.empty())initial=last.hash;
+        equal=equal&&initial==last.hash;
+        report["runs"].push_back(last.report);
+    }
+    report["identical"]=equal;
+    auto tmp=temp.root/"output.mkv";
+    if(equal){
+        auto t=Clock::now();int tracks=mux(o,last,tmp);report["mux_ms"]=elapsed(t);
+        t=Clock::now();verifyOutput(tmp,int(last.units.size()),tracks);report["verify_ms"]=elapsed(t);
+        report["tracks"]=tracks;report["output_bytes"]=fs::file_size(tmp);
+    }
+    ofstream jsonout(js);jsonout<<report.dump(2)<<endl;require(bool(jsonout),"Informe JSON");
+    ofstream table(csv);
+    table<<"run,mode,stage,calls,thread_ms,percent\n";
+    int index=0;for(auto& run:report["runs"]){
+        ++index;
+        for(auto& s:run["stages"])table<<index<<','<<run["mode"].get<string>()<<','<<s["stage"].get<string>()<<','
+            <<s["calls"]<<','<<s["thread_ms"]<<','<<s["percent"]<<'\n';
+    }
+    table.close();require(bool(table),"Informe CSV");
+    dashboard(html,report);
+    require(equal,"Flujos distintos. Solo se escribieron los informes.");
+    fs::rename(tmp,o.dst);
+    cout<<"MKV verificado. Informes JSON y CSV guardados."<<endl;
+    return 0;
+}catch(const exception& e){cerr<<"Error: "<<e.what()<<endl;return 1;}
+

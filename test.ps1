@@ -1,0 +1,25 @@
+$ErrorActionPreference='Stop'
+$root=$PSScriptRoot
+$dir=Join-Path $root ('build/test-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+$exe=Join-Path $root 'bin/vulkanvvc.exe'
+$ff=Join-Path $root 'ffmpeg/bin/ffmpeg.exe'
+$fp=Join-Path $root 'ffmpeg/bin/ffprobe.exe'
+$src=Join-Path $dir 'test.mkv'
+$dest=Join-Path $dir 'result.mkv'
+& $ff -v error -nostdin -n -f lavfi -i 'testsrc2=size=640x360:rate=24:duration=3' -f lavfi -i 'anullsrc=cl=stereo:r=48000:d=3' -c:v ffv1 -pix_fmt yuv420p10le -c:a flac $src
+if($LASTEXITCODE){throw 'Crear muestra'}
+& $exe $src $dest --modo comparar --segundos 2 --inicio 0.5 --hilos 4
+if($LASTEXITCODE){throw 'Prueba de paridad'}
+$r=Get-Content -Raw "$dir/result.json" | ConvertFrom-Json
+if(!$r.identical -or $r.runs.Count -ne 2 -or $r.runs[1].gpu.batches -lt 1 -or $r.runs[0].stages.Count -lt 4){throw 'Perfil incompleto'}
+$s=(& $fp -v error -count_frames -show_streams -of json $dest | ConvertFrom-Json).streams
+if($s[0].nb_read_frames -ne 48 -or $s[0].codec_name -ne 'vvc' -or $s[1].codec_name -ne 'flac'){throw 'Comprobacion de pistas'}
+& $exe $src "$dir/control.mkv" --modo cpu --qp 30 --segundos 2 --inicio 0.5 --hilos 4 --sin-perfil
+if($LASTEXITCODE){throw 'Control'}
+$control=Get-Content -Raw "$dir/control.json" | ConvertFrom-Json
+if($control.runs[0].sha256 -ne $r.runs[0].sha256 -or $control.runs[0].stages.Count -ne 0){throw 'El perfil cambia el flujo'}
+$before=(Get-FileHash $dest).Hash
+& $exe $src $dest --modo cpu
+if(!$LASTEXITCODE -or (Get-FileHash $dest).Hash -ne $before){throw 'Proteccion de salida'}
+"OK. Resultados en $dir"

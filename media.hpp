@@ -1,0 +1,224 @@
+#pragma once
+#include "profile.hpp"
+#include <vvenc/vvenc.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <map>
+#include <iomanip>
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libswscale/swscale.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/mastering_display_metadata.h>
+#include <libavutil/sha.h>
+}
+using json=nlohmann::json;
+using namespace std;
+namespace fs=std::filesystem;
+using trace::Clock;
+using trace::elapsed;
+inline void require(bool ok,const string& why){if(!ok)throw runtime_error(why);}
+inline void check(int rc,const char* what){
+    char msg[256]{};
+    if(rc<0){av_strerror(rc,msg,sizeof(msg));throw runtime_error(string(what)+": "+msg);}
+}
+struct Options{
+    fs::path src,dst;
+    string mode="comparar",preset="faster";
+    int threads=16,kbps=4700,repeat=1,qp=30;
+    double start=0,seconds=4;
+    bool nvdec=false,profile=true,bitrate=false;
+};
+struct Input{
+    AVFormatContext* f=nullptr;
+    AVStream* v=nullptr;
+    AVRational fps{};
+    int64_t origin=0;
+    explicit Input(const fs::path& name){
+        check(avformat_open_input(&f,name.u8string().c_str(),nullptr,nullptr),"Abrir");
+        check(avformat_find_stream_info(f,nullptr),"Pistas");
+        int i=av_find_best_stream(f,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
+        check(i,"Video");v=f->streams[i];
+        fps=av_guess_frame_rate(f,v,nullptr);
+        require(fps.num>0&&fps.den>0,"Falta frecuencia de video");
+        origin=v->start_time==AV_NOPTS_VALUE?0:v->start_time;
+    }
+    void seek(double seconds){
+        if(seconds>0)check(av_seek_frame(f,v->index,origin+int64_t(seconds/av_q2d(v->time_base)),AVSEEK_FLAG_BACKWARD),"Posicion");
+    }
+    ~Input(){avformat_close_input(&f);}
+    Input(const Input&)=delete;
+};
+struct Packet{
+    AVPacket* p=av_packet_alloc();
+    ~Packet(){av_packet_free(&p);}
+};
+struct Decoder{
+    Input in;
+    AVCodecContext* ctx=nullptr;
+    AVFrame* frame=av_frame_alloc();
+    Packet packet;
+    SwsContext* sws=nullptr;
+    bool drain=false;
+    double first=-1,decodeMs=0,convertMs=0;
+    int n=0;double start;
+    explicit Decoder(const Options& opt):in(opt.src),start(opt.start){
+        auto cp=in.v->codecpar;
+        auto id=cp->codec_id;
+        const AVCodec* codec=nullptr;
+        if(opt.nvdec){
+            string name=string(avcodec_get_name(id))+"_cuvid";
+            codec=avcodec_find_decoder_by_name(name.c_str());
+        }else codec=avcodec_find_decoder(id);
+        require(codec,"Decodificador no disponible");
+        ctx=avcodec_alloc_context3(codec);
+        check(avcodec_parameters_to_context(ctx,cp),"Parametros");
+        ctx->pkt_timebase=in.v->time_base;
+        ctx->thread_count=6;
+        check(avcodec_open2(ctx,codec,nullptr),"Decodificador");
+        in.seek(start);
+    }
+    bool next(vvencYUVBuffer* yuv){
+        auto t=Clock::now();
+        for(;;){
+            int rc=avcodec_receive_frame(ctx,frame);
+            if(rc==AVERROR_EOF){decodeMs+=elapsed(t);return false;}
+            if(rc==AVERROR(EAGAIN)){
+                require(!drain,"Decodificador bloqueado");
+                int r;
+                do{av_packet_unref(packet.p);r=av_read_frame(in.f,packet.p);}
+                while(r>=0&&packet.p->stream_index!=in.v->index);
+                if(r==AVERROR_EOF)drain=true;else check(r,"Lectura");
+                check(avcodec_send_packet(ctx,drain?nullptr:packet.p),"Paquete de video");
+                continue;
+            }
+            check(rc,"Decodificar");
+            auto pts=frame->best_effort_timestamp;
+            require(pts!=AV_NOPTS_VALUE,"Fotograma sin tiempo");
+            double sec=(pts-in.origin)*av_q2d(in.v->time_base);
+            if(sec+0.00051<start)continue;
+            if(first<0)first=sec;
+            require(abs(sec-first-n/av_q2d(in.fps))<0.0025,"La entrada requiere frecuencia constante");
+            break;
+        }
+        decodeMs+=elapsed(t);t=Clock::now();
+        int w=frame->width,h=frame->height;
+        require(w==in.v->codecpar->width&&h==in.v->codecpar->height,"Resolucion variable");
+        uint8_t* dst[4]{};int lines[4]{};
+        for(int i=0;i<3;i++){dst[i]=(uint8_t*)yuv->planes[i].ptr;lines[i]=yuv->planes[i].stride*2;}
+        if(frame->format==AV_PIX_FMT_YUV420P10LE){
+            for(int i=0;i<3;i++)for(int y=0;y<yuv->planes[i].height;y++)
+                memcpy(dst[i]+y*lines[i],frame->data[i]+y*frame->linesize[i],yuv->planes[i].width*2);
+        }else{
+            sws=sws_getCachedContext(sws,w,h,(AVPixelFormat)frame->format,w,h,AV_PIX_FMT_YUV420P10LE,SWS_POINT,nullptr,nullptr,nullptr);
+            require(sws&&sws_scale(sws,frame->data,frame->linesize,0,h,dst,lines)==h,"Conversion YUV");
+        }
+        av_frame_unref(frame);
+        yuv->sequenceNumber=n;yuv->cts=n++;yuv->ctsValid=true;
+        convertMs+=elapsed(t);
+        return true;
+    }
+    ~Decoder(){sws_freeContext(sws);av_frame_free(&frame);avcodec_free_context(&ctx);}
+};
+struct Unit{int bytes;int64_t pts,dts;bool key;};
+struct Output{
+    AVFormatContext* f=nullptr;
+    explicit Output(const fs::path& name){
+        check(avformat_alloc_output_context2(&f,nullptr,"matroska",name.u8string().c_str()),"MKV");
+        f->avoid_negative_ts=AVFMT_AVOID_NEG_TS_DISABLED;
+        check(avio_open(&f->pb,name.u8string().c_str(),AVIO_FLAG_WRITE),"Crear MKV");
+    }
+    ~Output(){if(f){avio_closep(&f->pb);avformat_free_context(f);}}
+};
+struct Encoded{
+    fs::path raw;
+    vector<Unit> units;
+    vector<uint8_t> headers;
+    double first=0;
+    string hash;
+    json report;
+};
+inline bool side(AVMediaType t){return t==AVMEDIA_TYPE_AUDIO||t==AVMEDIA_TYPE_SUBTITLE;}
+inline int mux(const Options& opt,const Encoded& enc,const fs::path& path){
+    Input src(opt.src);Output dest(path);
+    AVStream* v=avformat_new_stream(dest.f,nullptr);
+    auto* cp=v->codecpar;auto* ref=src.v->codecpar;
+    cp->codec_id=AV_CODEC_ID_VVC;cp->codec_type=AVMEDIA_TYPE_VIDEO;
+    cp->width=ref->width;cp->height=ref->height;cp->format=AV_PIX_FMT_YUV420P10LE;
+    cp->color_range=ref->color_range;cp->color_primaries=ref->color_primaries;
+    cp->color_trc=ref->color_trc;cp->color_space=ref->color_space;
+    cp->sample_aspect_ratio=ref->sample_aspect_ratio;
+    for(int i=0;i<ref->nb_coded_side_data;i++){
+        auto& sd=ref->coded_side_data[i];
+        if(sd.type==AV_PKT_DATA_MASTERING_DISPLAY_METADATA||sd.type==AV_PKT_DATA_CONTENT_LIGHT_LEVEL){
+            auto* d=av_packet_side_data_new(&cp->coded_side_data,&cp->nb_coded_side_data,sd.type,sd.size,0);
+            require(d,"HDR");memcpy(d->data,sd.data,sd.size);
+        }
+    }
+    cp->extradata_size=int(enc.headers.size());
+    cp->extradata=(uint8_t*)av_mallocz(enc.headers.size()+AV_INPUT_BUFFER_PADDING_SIZE);
+    memcpy(cp->extradata,enc.headers.data(),enc.headers.size());
+    AVRational tb=av_inv_q(src.fps);
+    v->time_base=tb;v->avg_frame_rate=src.fps;v->disposition=AV_DISPOSITION_DEFAULT;
+    vector<AVStream*> mapping(src.f->nb_streams,nullptr);
+    for(unsigned i=0;i<src.f->nb_streams;i++){
+        auto* s=src.f->streams[i];
+        if(!side(s->codecpar->codec_type))continue;
+        require(s->codecpar->codec_id!=AV_CODEC_ID_MOV_TEXT,"Convierte mov_text a SRT primero");
+        auto* out=mapping[i]=avformat_new_stream(dest.f,nullptr);
+        check(avcodec_parameters_copy(out->codecpar,s->codecpar),"Pista");
+        out->codecpar->codec_tag=0;out->time_base=s->time_base;out->disposition=s->disposition;
+        for(const char* key:{"title","language"}){
+            auto item=av_dict_get(s->metadata,key,nullptr,0);
+            if(item)av_dict_set(&out->metadata,key,item->value,0);
+        }
+    }
+    check(avformat_write_header(dest.f,nullptr),"Cabecera MKV");
+    double base=enc.first+src.origin*av_q2d(src.v->time_base),end=base+enc.units.size()*av_q2d(tb);
+    src.seek(max(0.0,enc.first-3));
+    ifstream bitstream(enc.raw,ios::binary);
+    Packet a,b;
+    size_t idx=0;
+    auto pump=[&](double until){
+        while(idx<enc.units.size()){
+            auto u=enc.units[idx];
+            if(u.dts*av_q2d(tb)>until)break;
+            check(av_new_packet(b.p,u.bytes),"Memoria");
+            require(bool(bitstream.read((char*)b.p->data,u.bytes)),"Video incompleto");
+            b.p->stream_index=v->index;b.p->pts=u.pts;b.p->dts=u.dts;b.p->duration=1;
+            if(u.key)b.p->flags|=AV_PKT_FLAG_KEY;
+            av_packet_rescale_ts(b.p,tb,v->time_base);
+            check(av_interleaved_write_frame(dest.f,b.p),"Escribir video");
+            ++idx;
+        }
+    };
+    for(;;){
+        av_packet_unref(a.p);int rc=av_read_frame(src.f,a.p);
+        if(rc==AVERROR_EOF)break;
+        check(rc,"Leer pistas");
+        auto* in=src.f->streams[a.p->stream_index];auto* out=mapping[a.p->stream_index];
+        if(a.p->pts==AV_NOPTS_VALUE)continue;
+        double scale=av_q2d(in->time_base),time=a.p->pts*scale;
+        if(in==src.v&&time>end+2)break;
+        if(!out||time>=end)continue;
+        bool sub=in->codecpar->codec_type==AVMEDIA_TYPE_SUBTITLE;
+        if(time<base&&(!sub||time+a.p->duration*scale<=base))continue;
+        pump(time-base);
+        int64_t off=llround(base/scale);
+        a.p->pts-=off;
+        if(sub&&a.p->pts<0){a.p->duration+=a.p->pts;a.p->pts=0;}
+        if(sub)a.p->duration=min<int64_t>(a.p->duration,llround((end-base)/scale)-a.p->pts);
+        a.p->dts=a.p->pts;a.p->pos=-1;
+        a.p->stream_index=out->index;
+        av_packet_rescale_ts(a.p,in->time_base,out->time_base);
+        check(av_interleaved_write_frame(dest.f,a.p),"Escribir pistas");
+    }
+    pump(1e20);check(av_write_trailer(dest.f),"Finalizar MKV");
+    return int(dest.f->nb_streams);
+}
+

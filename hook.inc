@@ -1,4 +1,4 @@
-  if (!jobs.empty() && bitDepth<=10 && std::getenv("VVC_MOTION_VK")) {
+  if (!jobs.empty() && bitDepth<=10 && ::trace::vkdata.enabled) {
     const auto& first=jobs.front();
     auto y=first.orig->Y();
     const uint32_t w=y.width, h=y.height, bs=first.blockSize;
@@ -11,6 +11,7 @@
       planes.push_back({ref.buf,ref.stride});
     }
     if(ok){
+      VV_TRACE(P_GPU_HOST);
       const uint32_t nx=(w-8)/bs+1,ny=(h-8)/bs+1,step=m_searchPttrn==2?2:1;
       std::vector<motionvk::Match> results;
       if(motionvk::search(planes,{w,h,bs,step},nx,ny,results)){

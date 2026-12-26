@@ -1,0 +1,130 @@
+#pragma once
+#include "media.hpp"
+#include "candidates.hpp"
+#include <sstream>
+struct Encoder{
+    vvencEncoder* handle=vvenc_encoder_create();
+    vvencYUVBuffer* buf=vvenc_YUVBuffer_alloc();
+    vvencAccessUnit* au=vvenc_accessUnit_alloc();
+    ~Encoder(){
+        if(handle)vvenc_encoder_close(handle);
+        vvenc_YUVBuffer_free(buf,true);
+        vvenc_accessUnit_free(au,true);
+    }
+    void verify(int rc){
+        if(rc){auto e=vvenc_get_last_error(handle);throw runtime_error(string("VVenC ")+to_string(rc)+" "+(e?e:""));}
+    }
+    void init(const Options& o,Input& in,int limit){
+        auto* v=in.v->codecpar;
+        map<string,vvencPresetMode> modes={{"faster",VVENC_FASTER},{"fast",VVENC_FAST},{"medium",VVENC_MEDIUM},{"slow",VVENC_SLOW}};
+        require(modes.count(o.preset)>0,"Preset no valido");
+        require(v->width%2==0&&v->height%2==0&&v->width<=8192&&v->height<=8192,"Dimensiones no admitidas");
+        vvenc_config c{};
+        verify(vvenc_init_default(&c,v->width,v->height,int(round(av_q2d(in.fps))),o.bitrate?o.kbps*1000:VVENC_RC_OFF,
+                                  o.bitrate?VVENC_AUTO_QP:o.qp,modes.at(o.preset)));
+        c.m_FrameRate=in.fps.num;c.m_FrameScale=in.fps.den;c.m_TicksPerSecond=-1;
+        c.m_numThreads=o.threads;c.m_IntraPeriod=120;c.m_framesToBeEncoded=limit;c.m_RCNumPasses=1;
+        c.m_verbosity=VVENC_ERROR;
+        for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
+        if(v->color_trc==AVCOL_TRC_SMPTE2084){
+            require(v->color_space==AVCOL_SPC_BT2020_NCL,"HDR requiere BT.2020 PQ");
+            c.m_HdrMode=VVENC_HDR_PQ_BT2020;
+            for(int i=0;i<v->nb_coded_side_data;i++){
+                auto& sd=v->coded_side_data[i];
+                if(sd.type==AV_PKT_DATA_MASTERING_DISPLAY_METADATA&&sd.size>=sizeof(AVMasteringDisplayMetadata)){
+                    auto& m=*(AVMasteringDisplayMetadata*)sd.data;
+                    if(m.has_luminance&&m.has_primaries){
+                        for(int k=0;k<6;k++)c.m_masteringDisplay[k]=unsigned(lround(av_q2d(m.display_primaries[(k/2+1)%3][k%2])*50000));
+                        for(int k=0;k<2;k++)c.m_masteringDisplay[6+k]=unsigned(lround(av_q2d(m.white_point[k])*50000));
+                        c.m_masteringDisplay[8]=unsigned(lround(av_q2d(m.max_luminance)*10000));
+                        c.m_masteringDisplay[9]=unsigned(lround(av_q2d(m.min_luminance)*10000));
+                    }
+                }
+            }
+        }else require(v->color_trc==AVCOL_TRC_BT709||v->color_trc==AVCOL_TRC_UNSPECIFIED,"Solo SDR BT709 o HDR10 PQ");
+        verify(vvenc_encoder_open(handle,&c));
+        verify(vvenc_init_pass(handle,0,nullptr));
+        vvenc_YUVBuffer_alloc_buffer(buf,VVENC_CHROMA_420,v->width,v->height);
+        vvenc_accessUnit_alloc_payload(au,4*v->width*v->height+65536);
+        verify(vvenc_get_headers(handle,au));
+        require(au->payloadUsedSize>0,"Falta cabecera VVC");
+    }
+};
+inline json profileReport(){
+    const char* names[]={
+#include "labels.inc"
+    };
+    auto data=trace::totals();
+    vector<int> indices;double sum=0;
+    for(int i=0;i<trace::Count;i++)if(i!=trace::P_IGNORE&&data[i].ns){
+        indices.push_back(i);sum+=data[i].ns;
+    }
+    sort(indices.begin(),indices.end(),[&](int a,int b){return data[a].ns>data[b].ns;});
+    json out=json::array();
+    for(int i:indices)out.push_back({{"stage",names[i]},{"calls",data[i].calls},{"thread_ms",data[i].ns/1e6},{"percent",100.0*data[i].ns/sum}});
+    return out;
+}
+inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
+    auto begin=Clock::now();
+    trace::start(opt.profile);
+    trace::batches.clear();
+    trace::vkdata={};trace::vkdata.enabled=gpu;
+    Decoder d(opt);
+    int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
+    Encoder enc;enc.init(opt,d.in,goal);
+    Encoded e;e.raw=raw;
+    e.headers.assign(enc.au->payload,enc.au->payload+enc.au->payloadUsedSize);
+    ofstream out(raw,ios::binary);
+    out.exceptions(ios::failbit|ios::badbit);
+    unique_ptr<AVSHA,decltype(&av_free)> hash(av_sha_alloc(),av_free);
+    av_sha_init(hash.get(),256);
+    bool done=false,drain=false;
+    double encoding=0,writing=0,setup=elapsed(begin);
+    auto tick=Clock::now();
+    while(!done){
+        if(!drain)drain=(goal&&d.n>=goal)||!d.next(enc.buf);
+        require(d.n>0,"Tramo sin fotogramas");
+        auto t=Clock::now();
+        enc.au->payloadUsedSize=0;
+        enc.verify(vvenc_encode(enc.handle,drain?nullptr:enc.buf,enc.au,&done));
+        encoding+=elapsed(t);
+        auto& u=*enc.au;
+        if(u.payloadUsedSize){
+            t=Clock::now();
+            out.write((char*)u.payload,u.payloadUsedSize);
+            av_sha_update(hash.get(),u.payload,u.payloadUsedSize);
+            require(u.ctsValid && u.dtsValid && u.cts==int64_t(u.poc),"Tiempos de VVenC no validos");
+            e.units.push_back({u.payloadUsedSize,u.cts,u.dts,u.rap});
+            writing+=elapsed(t);
+        }
+        if(elapsed(tick)>10000){cout<<"  "<<d.n<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
+    }
+    out.close();
+    int rc=vvenc_encoder_close(enc.handle);enc.handle=nullptr;
+    require(!rc&&d.n==int(e.units.size()),"Cuenta de fotogramas incorrecta");
+    require(!goal||goal==d.n,"Tramo mas largo que la entrada");
+    vector<bool> seen(d.n);
+    for(auto u:e.units){
+        require(u.pts>=0&&u.pts<d.n&&!seen[u.pts]&&u.dts<=u.pts,"Orden VVC inesperado");
+        seen[u.pts]=true;
+    }
+    auto& v=trace::vkdata;
+    if(gpu)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
+    uint8_t digest[32];av_sha_final(hash.get(),digest);
+    ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
+    e.hash=hexstr.str();e.first=d.first;
+    double wall=elapsed(begin);
+    e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+        {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.ctx->codec->name},
+        {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},
+        {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},
+        {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
+            {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
+        {"stages",profileReport()}};
+    auto counts=trace::counts();
+    e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};
+    trace::active=false;
+    cout<<e.report["mode"]<<" "<<d.n<<" frames, "<<wall/1000<<" s, "<<d.n*1000/wall<<" fps"<<endl;
+    return e;
+}
+

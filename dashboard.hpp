@@ -1,0 +1,47 @@
+#pragma once
+#include "media.hpp"
+inline void dashboard(const fs::path& output,const json& report){
+    ofstream f(output);
+    f.exceptions(ios::badbit|ios::failbit);
+    f<<fixed<<setprecision(2);
+    auto& runs=report.at("runs");
+    auto& first=runs.front();
+    f<<R"(<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC · Perfil de ejecución</title><style>
+body{background:#10191f;color:#edf2f6;font:16px/1.5 system-ui;margin:4vw auto;padding:0 4%;max-width:1050px}h1{font-size:clamp(26px,4vw,48px);margin:12px 0;line-height:1.1}
+b,summary{color:#72e6c6}p{color:#bbc9d5}section{overflow:auto}table{font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:9px;border-bottom:1px solid #33454d}td:first-child,th:first-child{text-align:left}
+th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-radius:10px;padding:18px}summary{cursor:pointer;font-weight:600}i{display:block;height:10px;background:#72e6c6;border-radius:2px}small{color:#a8bfcc}code{font-size:14px}footer{margin-top:24px;color:#b4c5ce}</style>
+<b>VulkanVVC &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
+     <<first["width"]<<" × "<<first["height"]<<" · "<<first["frames"]<<" fotogramas · "<<report["preset"].get<string>()
+     <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<first["decoder"].get<string>()<<"</p>";
+    if(runs.size()>1)f<<"<b>"<<(report["identical"].get<bool>()?"Los flujos de video coinciden byte por byte.":"Los flujos difieren. No se publicó el MKV.")<<"</b>";
+    f<<"<section><table><tr><th>Pasada</th><th>Total (s)</th><th>FPS</th><th>Lectura y decode (s)</th><th>YUV (s)</th><th>VVenC (s)</th><th>Shader (ms)</th></tr>";
+    int i=0;
+    for(auto& r:runs){
+        f<<"<tr><td>"<<++i<<" · "<<r["mode"].get<string>()<<"</td>";
+        for(auto key:{"wall_ms","fps","decode_ms","copy_convert_ms","encode_api_ms"})
+            f<<"<td>"<<r[key].get<double>()/(string(key)=="fps"?1:1000)<<"</td>";
+        f<<"<td>";
+        if(r["gpu"]["timed_batches"].get<int>()) f<<setprecision(3)<<r["gpu"]["shader_ms"].get<double>()<<setprecision(2);else f<<"—";
+        f<<"</td></tr>";
+    }
+    f<<"</table></section><p>El total incluye la preparación y la escritura del video. La unión del MKV y su verificación se realizan una sola vez, al final. El tiempo del shader está incluido en VVenC.</p>";
+    i=0;
+    for(auto& r:runs){
+        f<<"<details "<<(i==0?"open":"")<<"><summary>Pasada "<<(i+1)<<" · "<<r["mode"].get<string>()<<" · "<<r["wall_ms"].get<double>()/1000<<" s</summary>";
+        ++i;
+        auto& v=r["gpu"];
+        if(v["batches"].get<int>())f<<"<p>Vulkan · "<<v["blocks"]<<" bloques en "<<v["batches"]<<" lotes. Inicio "<<v["init_ms"].get<double>()
+           <<" ms · copia de entrada "<<v["upload_ms"].get<double>()<<" ms · envío y espera "<<v["submit_wait_ms"].get<double>()<<" ms · lectura "<<v["read_ms"].get<double>()<<" ms.</p>";
+        if(!report["profile"].get<bool>()){f<<"<p>Perfil por etapas desactivado.</p></details>";continue;}
+        auto& q=r["tz_sad"];
+        f<<"<p>Búsqueda TZ · "<<q["candidates"]<<" candidatos evaluados en "<<q["single_calls"]<<" llamadas individuales y "<<q["four_calls"]<<" llamadas de cuatro posiciones.</p>";
+        f<<"<section><table><tr><th>Etapa</th><th>Llamadas</th><th>ms por hilos, suma</th><th>Porcentaje</th><th style='width:24%'></th></tr>";
+        for(auto& s:r["stages"]){
+            double pct=s["percent"];
+            f<<"<tr><td><code>"<<s["stage"].get<string>()<<"</code></td><td>"<<s["calls"]<<"</td><td>"<<s["thread_ms"].get<double>()<<"</td><td>"<<pct<<" %</td><td><i style='width:"<<pct<<"%'></i></td></tr>";
+        }
+        f<<"</table></section></details>";
+    }
+    f<<"<footer>Los porcentajes dividen el tiempo exclusivo acumulado en las etapas instrumentadas. Pueden incluir esperas y solaparse entre hilos. No equivalen al porcentaje del tiempo total que se ahorraría al acelerar una etapa.</footer></html>";
+}
