@@ -31,7 +31,7 @@ int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
-              "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
+              "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
@@ -73,6 +73,7 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--inicio")o.start=stod(value);
         else if(key=="--segundos")o.seconds=stod(value);
         else if(key=="--segmentos")o.segments=stoi(value);
+        else if(key=="--cuadros"){o.frameLimit=stoi(value);require(o.frameLimit>=1&&o.frameLimit<=8,"Cuadros fuera de rango");}
         else if(key=="--hilos")o.threads=stoi(value);
         else if(key=="--repetir"){o.repeat=stoi(value);repeatExplicit=true;}
         else if(key=="--qp"){qp=true;o.qp=stoi(value);}
@@ -106,6 +107,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");
     require(!(o.bitrate&&(automatic||cmp||qp)),"Usa QP fijo al comparar");
     if(!automatic&&!cmp&&!qp)o.bitrate=true;
+    require(!o.frameLimit||(!o.bitrate&&o.frameLimit<=o.threads&&o.segments==1),"Cuadros requiere QP fijo, un segmento e hilos suficientes");
     require(o.segments>=1&&o.segments<=4&&o.segments<=o.threads,"Numero de segmentos incorrecto");
     if(o.fragment||o.segments>1)require(!cmp&&!automatic&&!o.bitrate&&o.repeat==1,"Segmentos requieren --modo cpu o vulkan con --qp fijo");
     if(o.fragment)return writeFragment(o);

@@ -12,6 +12,7 @@ inline void checkCancel(){
 struct Encoder{
     vvencEncoder* handle=vvenc_encoder_create();
     vvencYUVBuffer* buf=vvenc_YUVBuffer_alloc();
+    int parallelFrames=0;
     vvencAccessUnit* au=vvenc_accessUnit_alloc();
     ~Encoder(){
         if(handle)vvenc_encoder_close(handle);
@@ -31,6 +32,7 @@ struct Encoder{
                                   o.bitrate?VVENC_AUTO_QP:o.qp,modes.at(o.preset)));
         c.m_FrameRate=in.fps.num;c.m_FrameScale=in.fps.den;c.m_TicksPerSecond=-1;
         c.m_numThreads=o.threads;c.m_IntraPeriod=120;c.m_framesToBeEncoded=limit;c.m_RCNumPasses=1;
+        if(o.frameLimit)c.m_maxParallelFrames=o.frameLimit;
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){
@@ -50,6 +52,7 @@ struct Encoder{
             }
         }else require(v->color_trc==AVCOL_TRC_BT709||v->color_trc==AVCOL_TRC_UNSPECIFIED,"Solo SDR BT709 o HDR10 PQ");
         verify(vvenc_encoder_open(handle,&c));
+        verify(vvenc_get_config(handle,&c));parallelFrames=c.m_maxParallelFrames;
         verify(vvenc_init_pass(handle,0,nullptr));
         vvenc_YUVBuffer_alloc_buffer(buf,VVENC_CHROMA_420,v->width,v->height);
         vvenc_accessUnit_alloc_payload(au,4*v->width*v->height+65536);
@@ -174,7 +177,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
     e.report={{"mode",gpu?(opt.tz&&!v.calls?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
-        {"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
+        {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},

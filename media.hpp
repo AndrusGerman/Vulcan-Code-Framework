@@ -50,6 +50,7 @@ struct Options{
     bool hierarchy=false,tz=false,audit=false;
     bool tuneRTX=false;
     int perPicture=0;
+    int frameLimit=0;
     int buffers=3,batch=16;
     int slots=1;
     int tzMin=512,tzLimit=4096;
