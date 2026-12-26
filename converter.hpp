@@ -4,6 +4,10 @@
 #include "candidates.hpp"
 #include "tz.hpp"
 #include <sstream>
+inline void checkCancel(){
+    static const wchar_t* file=_wgetenv(L"VULKANVVC_CANCEL");
+    if(file&&*file&&fs::exists(file))throw runtime_error("Cancelado");
+}
 struct Encoder{
     vvencEncoder* handle=vvenc_encoder_create();
     vvencYUVBuffer* buf=vvenc_YUVBuffer_alloc();
@@ -67,6 +71,7 @@ inline json profileReport(){
     return out;
 }
 inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
+    checkCancel();
     auto begin=Clock::now();
     trace::start(opt.profile);
     trace::batches.clear();
@@ -108,6 +113,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     int fed=0;
     double waitInput=0;
     while(!done){
+        checkCancel();
         auto started=Clock::now();
         vvencYUVBuffer* input=nullptr;
         if(!drain){
@@ -132,7 +138,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             e.units.push_back({u.payloadUsedSize,u.cts,u.dts,u.rap});
             writing+=elapsed(t);
         }
-        if(elapsed(tick)>10000){cout<<"  "<<fed<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
+        if(elapsed(tick)>2000){cout<<"  "<<fed<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
     }
     pipe.reset();
     out.close();

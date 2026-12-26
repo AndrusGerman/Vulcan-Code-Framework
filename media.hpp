@@ -38,6 +38,8 @@ struct Options{
     unsigned frac=0,dmvr=0,transform=0,sao=0;
     unsigned transform16=0,transform32=0;
     unsigned alf=0,offset=0;
+    int segments=1;
+    bool fragment=false;
     bool refresh=false,noCache=false;
     fs::path app;
     bool dynamicMode=false;

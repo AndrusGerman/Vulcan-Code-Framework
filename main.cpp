@@ -1,5 +1,6 @@
 #include "converter.hpp"
 #include "dashboard.hpp"
+#include "segments.hpp"
 #include "autotune.hpp"
 struct Scratch{
     fs::path root;
@@ -30,7 +31,7 @@ int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
-              "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
+              "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
@@ -44,6 +45,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--raster-simd"){o.fastRaster=true;continue;}
         if(key=="--flujo"){o.pipeline=true;continue;}
         if(key=="--control-serie"){o.serialControl=true;continue;}
+        if(key=="--parte"){o.fragment=true;continue;}
         if(key=="--recalibrar"){o.refresh=true;continue;}
         if(key=="--sin-cache"){o.noCache=true;continue;}
         if(key=="--vk-decode"){o.vkdecode=true;continue;}
@@ -66,6 +68,7 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--preset")o.preset=value;
         else if(key=="--inicio")o.start=stod(value);
         else if(key=="--segundos")o.seconds=stod(value);
+        else if(key=="--segmentos")o.segments=stoi(value);
         else if(key=="--hilos")o.threads=stoi(value);
         else if(key=="--repetir"){o.repeat=stoi(value);repeatExplicit=true;}
         else if(key=="--qp"){qp=true;o.qp=stoi(value);}
@@ -90,6 +93,9 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");
     require(!(o.bitrate&&(automatic||cmp||qp)),"Usa QP fijo al comparar");
     if(!automatic&&!cmp&&!qp)o.bitrate=true;
+    require(o.segments>=1&&o.segments<=4&&o.segments<=o.threads,"Numero de segmentos incorrecto");
+    if(o.fragment||o.segments>1)require(!cmp&&!automatic&&!o.bitrate&&o.repeat==1,"Segmentos requieren --modo cpu o vulkan con --qp fijo");
+    if(o.fragment)return writeFragment(o);
     auto js=o.dst;js.replace_extension(".json");
     auto csv=o.dst;csv.replace_extension(".csv");
     auto html=o.dst;html.replace_extension(".html");
@@ -100,7 +106,8 @@ int wmain(int argc,wchar_t** argv)try{
     json report={{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
-    if(automatic){
+    if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
+    else if(automatic){
         last=tune(o,temp.root,report);
         report["runs"].push_back(last.report);
     }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(cmp?2:1);k++){
@@ -111,8 +118,9 @@ int wmain(int argc,wchar_t** argv)try{
         equal=equal&&initial==last.hash;
         report["runs"].push_back(last.report);
     }
-    report["identical"]=equal;
+    if(o.segments==1)report["identical"]=equal;
     report["backend"]=automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
+    checkCancel();
     auto tmp=temp.root/"output.mkv";
     if(equal){
         auto t=Clock::now();int tracks=mux(o,last,tmp);report["mux_ms"]=elapsed(t);
@@ -130,6 +138,7 @@ int wmain(int argc,wchar_t** argv)try{
     table.close();require(bool(table),"Informe CSV");
     dashboard(html,report);
     require(equal,"Flujos distintos. Solo se escribieron los informes.");
+    checkCancel();
     fs::rename(tmp,o.dst);
     cout<<"MKV verificado. Informes JSON y CSV guardados."<<endl;
     return 0;

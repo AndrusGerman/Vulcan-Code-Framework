@@ -12,7 +12,7 @@ body{background:#10191f;color:#edf2f6;font:16px/1.5 system-ui;margin:4vw auto;pa
 b,summary{color:#72e6c6}p{color:#bbc9d5}section{overflow:auto}table{font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:9px;border-bottom:1px solid #33454d}td:first-child,th:first-child{text-align:left}
 th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-radius:10px;padding:18px}summary{cursor:pointer;font-weight:600}i{display:block;height:10px;background:#72e6c6;border-radius:2px}small{color:#a8bfcc}code{font-size:14px}footer{margin-top:24px;color:#b4c5ce}</style>
 <b>VulkanVVC &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
-     <<first["width"]<<" × "<<first["height"]<<" · "<<first["frames"]<<" fotogramas · "<<report["preset"].get<string>()
+     <<first["width"]<<" × "<<first["height"]<<" · "<<(report.contains("parallel")?report["parallel"]["frames"]:first["frames"])<<" fotogramas · "<<report["preset"].get<string>()
      <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<first["decoder"].get<string>()<<"</p>";
     if(report.contains("tuning")){
         auto& a=report["tuning"];
@@ -26,7 +26,11 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
             f<<"</p>";
         }
     }
-    if(runs.size()>1)f<<"<b>"<<(report["identical"].get<bool>()?"Los flujos de video coinciden byte por byte.":"Los flujos difieren. No se publicó el MKV.")<<"</b>";
+    if(report.contains("parallel")){
+        auto& p=report["parallel"];
+        f<<"<b>"<<p["segments"]<<" segmentos independientes · "<<p["wall_ms"].get<double>()/1000
+         <<" s de pared · "<<p["fps"].get<double>()<<" fps</b><p>Las filas muestran cada segmento por separado.</p>";
+    }else if(runs.size()>1)f<<"<b>"<<(report["identical"].get<bool>()?"Los flujos de video coinciden byte por byte.":"Los flujos difieren. No se publicó el MKV.")<<"</b>";
     f<<"<section><table><tr><th>Pasada</th><th>Total (s)</th><th>FPS</th><th>Lectura y decode (s)</th><th>YUV (s)</th><th>VVenC (s)</th><th>Shader (ms)</th></tr>";
     int i=0;
     for(auto& r:runs){
