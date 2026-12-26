@@ -17,6 +17,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/mastering_display_metadata.h>
 #include <libavutil/sha.h>
+#include <libavutil/hwcontext.h>
 }
 using json=nlohmann::json;
 using namespace std;
@@ -40,7 +41,7 @@ struct Options{
     bool resident=false;
     bool filterAudit=false;
     bool fastRaster=false,pipeline=false,serialControl=false;
-    bool nvdec=false,profile=true,bitrate=false;
+    bool vkdecode=false,nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;
     int slots=1;
     int tzMin=512,tzLimit=4096;
@@ -75,6 +76,7 @@ struct Decoder{
     AVFrame* frame=av_frame_alloc();
     Packet packet;
     SwsContext* sws=nullptr;
+    bool videoVk=false;
     bool fastInput=false;
     int packedFrames=0;
     bool drain=false;
@@ -87,12 +89,22 @@ struct Decoder{
         if(opt.nvdec){
             string name=string(avcodec_get_name(id))+"_cuvid";
             codec=avcodec_find_decoder_by_name(name.c_str());
+        }else if(opt.vkdecode){
+            videoVk=true;
+            codec=avcodec_find_decoder_by_name(avcodec_get_name(id));
         }else codec=avcodec_find_decoder(id);
         require(codec,"Decodificador no disponible");
         ctx=avcodec_alloc_context3(codec);
         check(avcodec_parameters_to_context(ctx,cp),"Parametros");
         ctx->pkt_timebase=in.v->time_base;
-        ctx->thread_count=6;
+        ctx->thread_count=videoVk?1:6;
+        if(videoVk){
+            check(av_hwdevice_ctx_create(&ctx->hw_device_ctx,AV_HWDEVICE_TYPE_VULKAN,"NVIDIA",nullptr,0),"Vulkan Video");
+            ctx->get_format=[](AVCodecContext*,const AVPixelFormat* f){
+                for(;*f!=AV_PIX_FMT_NONE;++f)if(*f==AV_PIX_FMT_VULKAN)return *f;
+                return AV_PIX_FMT_NONE;
+            };
+        }
         check(avcodec_open2(ctx,codec,nullptr),"Decodificador");
         in.seek(start);
     }
@@ -120,6 +132,14 @@ struct Decoder{
             break;
         }
         decodeMs+=elapsed(t);t=Clock::now();
+        if(videoVk){
+            require(frame->format==AV_PIX_FMT_VULKAN,"No se activo Vulkan Video");
+            AVFrame* host=av_frame_alloc();
+            require(host!=nullptr,"Descarga Vulkan");
+            int rc=av_hwframe_transfer_data(host,frame,0);
+            if(rc<0){av_frame_free(&host);check(rc,"Descargar Vulkan");}
+            av_frame_free(&frame);frame=host;
+        }
         int w=frame->width,h=frame->height;
         require(w==in.v->codecpar->width&&h==in.v->codecpar->height,"Resolucion variable");
         uint8_t* dst[4]{};int lines[4]{};

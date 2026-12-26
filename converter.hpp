@@ -156,7 +156,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
     e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
-        {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.ctx->codec->name},
+        {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},
         {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},
