@@ -74,6 +74,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::fastRaster=opt.fastRaster&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
+    for(auto& n:filters::dispatches)n=0;
     filters::audit=opt.filterAudit;
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
@@ -160,7 +161,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         if(!m.limit)continue;
         cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
-        e.report["filters"][labels[i]]={{"batches",min(m.limit,m.issued.load())},{"values",m.values.load()},
+        e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
             {"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
     }
     auto counts=trace::counts();

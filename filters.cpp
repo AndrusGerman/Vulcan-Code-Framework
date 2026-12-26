@@ -1,29 +1,88 @@
 #include "filters.hpp"
 #include "gpu.hpp"
+#include <condition_variable>
+#include <deque>
 namespace filters {
-bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst){
-    static std::mutex guard;
-    std::lock_guard<std::mutex> lock(guard);
+namespace {
+constexpr unsigned capacity=32;
+struct Job{
+    Kind k;
+    const std::vector<int16_t>& input;
+    unsigned x,y,groups;
+    std::vector<int>& output;
+    bool done=false,ok=false;
+};
+std::mutex mu;
+std::condition_variable ready;
+std::deque<Job*> pending;
+bool busy=false;
+bool submit(Job** batch,unsigned n){
     auto t=trace::Clock::now();
+    auto& first=*batch[0];
+    Kind k=first.k;
     auto& m=meters[k];
     try{
         static const uint32_t shader[]=
 #include "filters.inc"
         ;
         static motionvk::Engine engine(false,shader,sizeof(shader));
-        size_t bytes=src.size()*2;
-        if(bytes>(32u<<20)||dst.size()*4>engine.OUT||!groups||groups>65535)throw std::runtime_error("filter bounds");
-        std::memcpy(engine.input.ptr,src.data(),bytes);
-        if(bytes%4)std::memset(static_cast<char*>(engine.input.ptr)+bytes,0,2);
+        bool row=k==Fraction;
+        unsigned groups=row?first.groups:n;
+        size_t pos=row?0:4*n,out=0;
+        auto* ptr=static_cast<uint32_t*>(engine.input.ptr);
+        for(unsigned i=0;i<n;++i){
+            auto& j=*batch[i];
+            size_t bytes=j.input.size()*2,words=(bytes+3)/4;
+            if((pos+words)*4>(32u<<20)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
+                throw std::runtime_error("filter bounds");
+            if(!row){
+                uint32_t header[4]={j.x,j.y,uint32_t(pos*2),uint32_t(out)};
+                std::memcpy(ptr+4*i,header,sizeof(header));
+            }
+            if(bytes%4)ptr[pos+words-1]=0;
+            std::memcpy(ptr+pos,j.input.data(),bytes);
+            pos+=words;out+=j.output.size();
+        }
         trace::Vulkan metrics;
-        engine.dispatch(groups,1,1,{x,y,unsigned(k),0},metrics);
-        std::memcpy(dst.data(),engine.output.ptr,dst.size()*4);
-        m.values+=dst.size()*(k==Fraction?2:1);m.ms+=trace::elapsed(t);
+        engine.dispatch(groups,1,1,{first.x,first.y,unsigned(k),0},metrics);
+        auto* result=static_cast<const int*>(engine.output.ptr);
+        for(unsigned i=0;i<n;++i){
+            auto& dst=batch[i]->output;
+            std::memcpy(dst.data(),result,dst.size()*4);result+=dst.size();
+        }
+        ++dispatches[k];
+        m.values+=out*(row?2:1);m.ms+=trace::elapsed(t);
         ++engine.calls;engine.blocks+=groups;engine.ms+=trace::elapsed(t);
         return true;
     }catch(const std::exception& e){
         if(++m.errors==1)std::fprintf(stderr,"Vulkan filter: %s\n",e.what());
         return false;
     }
+}
+}
+bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst){
+    Job me{k,src,x,y,groups,dst};
+    std::unique_lock<std::mutex> lk(mu);
+    pending.push_back(&me);
+    // No quota or timeout: the queue head immediately takes all compatible
+    // jobs that arrived while the previous fence was outstanding.
+    ready.wait(lk,[&]{return me.done||(!busy&&!pending.empty()&&pending.front()==&me);});
+    if(me.done)return me.ok;
+    busy=true;
+    Job* batch[capacity]={&me};
+    unsigned n=1;
+    pending.pop_front();
+    if(k!=Fraction){
+        for(auto it=pending.begin();it!=pending.end()&&n<capacity;){
+            if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
+            else ++it;
+        }
+    }
+    lk.unlock();
+    bool success=submit(batch,n);
+    lk.lock();
+    for(unsigned i=0;i<n;i++){batch[i]->ok=success;batch[i]->done=true;}
+    busy=false;ready.notify_all();
+    return success;
 }
 }

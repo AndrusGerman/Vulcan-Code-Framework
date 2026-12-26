@@ -2,7 +2,7 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
-## Versión 0.8.0 · transformadas y SAO experimentales
+## Versión 0.8.1 · transformadas y SAO experimentales
 
 --tr8 N lleva a Vulkan hasta N transformadas directas de 8×8 sin recorte. Usa las matrices y los desplazamientos enteros de VVenC para DCT-II, DCT-VIII y DST-VII según los tipos seleccionados por el codificador. --sao N calcula los recuentos y las diferencias de las 32 bandas de SAO en un máximo de N bloques de diez bits. La selección de modos, la aplicación de los offsets y ALF siguen en CPU. La interpolación devuelve dos muestras por palabra de 32 bits.
 
@@ -11,7 +11,7 @@ $video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'
 .\convertir.cmd $video auditoria08.mkv --inicio 1920 --segundos 4 --qp 30 --hilos 8 --modo comparar --nvdec --flujo --raster-simd --frac 64 --dmvr 512 --tr8 512 --sao 512 --auditar-filtros --sin-perfil
 ```
 
-Las opciones de filtro son independientes y están desactivadas por defecto. Los límites acotan el coste de sincronización. Una fila de interpolación reúne muchos bloques por envío. DMVR, SAO y transformadas todavía envían un bloque por llamada y comparten una cola serializada. Para medir tiempos, repetir sin --auditar-filtros y con un destino distinto. El JSON registra las operaciones en filters. El tiempo de cada filtro incluye su primera inicialización, copia, envío y lectura, excluye la preparación de los vectores y la espera por la cola. El campo gpu mide por separado MCTF grueso o TZ.
+Las opciones de filtro son independientes y están desactivadas por defecto. Los límites acotan el coste de sincronización. Una fila de interpolación reúne muchos bloques por envío. Desde 0.8.1, DMVR, SAO y transformadas agrupan hasta 32 bloques de la misma operación por despacho. Cada bloque mantiene dimensiones, desplazamientos de entrada y salida independientes. La cola no espera un mínimo de tareas. El JSON distingue tareas (jobs) de envíos (batches). Para medir tiempos, repetir sin --auditar-filtros y con un destino distinto. El JSON registra las operaciones en filters. El tiempo de cada filtro incluye su primera inicialización, copia, envío y lectura, excluye la preparación de los vectores y la espera por la cola. El campo gpu mide por separado MCTF grueso o TZ.
 
 ## Versión 0.7.0 · interpolación y DMVR
 

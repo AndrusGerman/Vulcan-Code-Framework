@@ -16,6 +16,7 @@ struct Meter {
 };
 inline Meter meters[Size];
 inline bool audit=false;
+inline unsigned dispatches[Size]{};
 bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst);
 inline void pack(std::vector<int16_t>& data,const int16_t* p,ptrdiff_t pitch,int w,int h){
     auto off=data.size();data.resize(off+w*h);
