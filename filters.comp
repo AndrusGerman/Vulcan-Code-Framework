@@ -10,7 +10,7 @@ void main(){
     int lane=int(gl_LocalInvocationIndex),g=int(gl_WorkGroupID.x);
     int w=pc.w,h=pc.h;
     int outBase=0;
-    if(pc.kind==1){
+    if(pc.kind==1||pc.kind==9){
         int row=int(gl_WorkGroupID.y)*4;
         origin=int(src[row+2]);outBase=int(src[row+3]);
     }else{
@@ -38,6 +38,31 @@ void main(){
             ivec2 pix=clamp(sum>>6,0,1023);
             dst[outBase+(g*w*h+i)/2]=pix.x|(pix.y<<16);
         }
+    }
+    if(pc.kind==9){
+        // One displacement per workgroup. Search clips both passes at 10 bits.
+        int taps=pel(0),stride=w+taps-1;
+        int p=1+w*h+g*(2*taps+stride*(h+taps-1));
+        for(int i=lane;i<w*(h+taps-1);i+=128){
+            int sum=32,off=p+2*taps+(i/w)*stride+i%w;
+            for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
+            tmp[i]=clamp(sum>>6,0,1023);
+        }
+        barrier();
+        int cost=0;
+        for(int i=lane;i<w*h;i+=128){
+            int sum=32;
+            for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*tmp[i+k*w];
+            int d=clamp(sum>>6,0,1023)-pel(1+i);
+            cost+=d*d;
+        }
+        barrier();
+        tmp[lane]=cost;
+        for(int n=64;n>0;n>>=1){
+            barrier();
+            if(lane<n)tmp[lane]+=tmp[lane+n];
+        }
+        if(lane==0)dst[outBase+g]=tmp[0];
     }
     if(pc.kind==2 && lane<25){
         int dx=lane%5-2,dy=lane/5-2,stride=w+4,delta=dy*stride+dx;

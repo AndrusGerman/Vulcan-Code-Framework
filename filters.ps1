@@ -4,6 +4,10 @@ if(!$z.Contains('  TemporalFilterSourcePicInfo()')){throw 'reference layout'}
 Set-Content $h ($z.Replace('  TemporalFilterSourcePicInfo()', "  uint64_t vkGeneration=0;`n  TemporalFilterSourcePicInfo()"))
 $m='src/source/Lib/CommonLib/MCTF.cpp'
 $t=Get-Content $m -Raw
+$at=$t.IndexOf('void MotionSearch::testSubpelLattice(')
+$j=$t.IndexOf('  if( m_lowResFltSearch && w >= 16',$at)
+if($j -lt 0){throw 'Subpel layout'}
+$t=$t.Insert($j,(Get-Content subpel.inc -Raw)+"`n")
 $i=$t.IndexOf('void MCTF::subsampleReference(')
 $t=$t.Insert($i,(Get-Content pyramid.inc -Raw)+"`n")
 $t=$t.Replace('  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );', "  if(makePyramid(ref.srcPic->picBuffer,ref.bufferSub2,ref.bufferSub4,ref.bufferSub8,addLevel,m_padding))return;`n  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );")

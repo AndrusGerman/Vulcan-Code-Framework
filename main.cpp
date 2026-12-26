@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -59,9 +59,9 @@ int wmain(int argc,wchar_t** argv)try{
         require(++i<argc,"Falta valor de "+key);
         string value=fs::path(argv[i]).u8string();
         if(key=="--modo")o.mode=value;
-        else if(key=="--tr16"||key=="--tr32"||key=="--alf"||key=="--sao-bo"||key=="--frac"||key=="--dmvr"||key=="--tr8"||key=="--sao"){
+        else if(key=="--subpel"||key=="--tr16"||key=="--tr32"||key=="--alf"||key=="--sao-bo"||key=="--frac"||key=="--dmvr"||key=="--tr8"||key=="--sao"){
             int n=stoi(value);require(n>0&&n<=1000000,"Limite de filtro incorrecto");
-            if(key=="--frac")o.frac=n;else if(key=="--dmvr")o.dmvr=n;else if(key=="--tr8")o.transform=n;else if(key=="--tr16")o.transform16=n;else if(key=="--tr32")o.transform32=n;else if(key=="--alf")o.alf=n;else if(key=="--sao-bo")o.offset=n;else o.sao=n;
+            if(key=="--subpel")o.subpel=n;else if(key=="--frac")o.frac=n;else if(key=="--dmvr")o.dmvr=n;else if(key=="--tr8")o.transform=n;else if(key=="--tr16")o.transform16=n;else if(key=="--tr32")o.transform32=n;else if(key=="--alf")o.alf=n;else if(key=="--sao-bo")o.offset=n;else o.sao=n;
         }
         else if(key=="--tz-lotes"){o.slots=stoi(value);o.tz=true;}
         else if(key=="--tz-imagen"){o.perPicture=stoi(value);o.tz=true;}
@@ -94,9 +94,9 @@ int wmain(int argc,wchar_t** argv)try{
     require(!o.tuneRTX||(automatic&&!o.tz&&!o.audit&&!o.filterAudit),"--ajustar-rtx requiere --modo auto sin auditoria ni TZ manual");
     if(automatic&&!repeatExplicit)o.repeat=3;
     bool cmp=bench||o.mode=="comparar";
-    require(!(o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
+    require(!(o.subpel||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
     require(!o.resident||o.frac,"--vram requiere --frac N");
-    require(!o.filterAudit||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
+    require(!o.filterAudit||o.subpel||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
     require(!o.fastRaster||!o.tz,"Elige raster SIMD o TZ Vulkan");
     require(!o.serialControl||(cmp&&o.pipeline),"--control-serie requiere --flujo --modo comparar");
     require(!o.tz||(o.mode!="cpu"&&o.slots>=1&&o.slots<=2&&o.tzMin>=1&&o.tzMin<=32768&&o.tzLimit>=0&&o.perPicture>=0&&o.perPicture<=65536),"Parametros TZ incorrectos");

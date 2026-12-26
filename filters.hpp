@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstring>
 namespace filters {
-enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Size };
+enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, Size };
 inline bool dynamicMode=false;
 inline bool classic=false;
 // Worker-private counters are reduced only after all encoder threads join.

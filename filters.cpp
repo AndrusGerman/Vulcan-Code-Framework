@@ -30,7 +30,7 @@ bool submit(Job** batch,unsigned n){
 #include "filters.inc"
         ;
         static motionvk::Engine engine(false,shader,sizeof(shader));
-        bool row=k==Fraction;
+        bool row=k==Fraction||k==Subpel;
         // The submitter owns this mapped range until its fence signals.
         // Separate it from the first MiB used by per-row metadata.
         static uint64_t generation=0;
@@ -74,7 +74,7 @@ bool submit(Job** batch,unsigned n){
             std::memcpy(dst.data(),result,dst.size()*4);result+=dst.size();
         }
         ++dispatches[k];
-        m.values+=out*(row?2:1);m.ms+=trace::elapsed(t);
+        m.values+=out*(k==Fraction?2:1);m.ms+=trace::elapsed(t);
         ++engine.calls;engine.blocks+=groups;engine.ms+=trace::elapsed(t);
         return true;
     }catch(const std::exception& e){
@@ -95,7 +95,7 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     Job* batch[capacity]={&me};
     unsigned n=1;
     pending.pop_front();
-    if(k==Fraction){
+    if(k==Fraction||k==Subpel){
         // Resident rows require a common generation. Packed rows are independent.
         unsigned maxRows=unsigned(std::min<size_t>(capacity,std::min<size_t>(
             (motionvk::Engine::OUT/4)/dst.size(),filterSpace(refs!=nullptr)/(16+4*((src.size()+1)/2)))));
