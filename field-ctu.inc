@@ -1,6 +1,6 @@
   if(::field::enabled){
     int poc=cs.slice->poc;
-    if(!cs.slice->isIntra() && !(ctuRsAddr%64) && ::field::wanted(poc)){
+    if((!::coop::adaptive||!::coop::budget||poc%4==0)&&!cs.slice->isIntra() && !(ctuRsAddr%64) && ::field::wanted(poc)){
       auto src=cs.picture->getOrigBuf(COMP_Y);
       ::field::Plane refs[4];
       unsigned n=0;

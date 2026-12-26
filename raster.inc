@@ -143,7 +143,7 @@
       return ahead?false:scanCPU(range.bottom);
     // Start the suffix first. Resolve the prefix on this worker while the
     // queue is running. Strict comparison preserves the earlier winner.
-    unsigned prefix=(::raster::inter||::raster::overlap) && cols>=8 && rows>=8 ? (::raster::dense?rows/8:rows/2) : 0;
+    unsigned prefix=!::coop::adaptive && (::raster::inter||::raster::overlap) && cols>=8 && rows>=8 ? (::raster::dense?rows/8:rows/2) : 0;
     int gpuTop=range.top+int(prefix)*spacing;
     rows-=prefix;
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(gpuTop)*cStruct.iRefStride+range.left,

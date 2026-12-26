@@ -56,7 +56,8 @@ struct Options{
     int buffers=3,batch=16;
     int slots=1;
     bool direct=false,batched=false,continuous=false;
-    unsigned pictureQuota=0;
+    unsigned pictureQuota=0,stagesMask=15;
+    bool adaptive9=false;
     int tzMin=512,tzLimit=4096;
 };
 struct Input{

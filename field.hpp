@@ -1,4 +1,6 @@
 #pragma once
+#include "coop.hpp"
+namespace motionvk {struct Engine;}
 #include <cstdint>
 #include <cstddef>
 #include <atomic>
@@ -45,6 +47,14 @@ struct Session {
     Session(const Session&)=delete;
 };
 Stats result();
+motionvk::Engine* sharedDevice();
+struct ReadPlanes {
+    bool locked=false;
+    unsigned acquire(int poc,unsigned w,unsigned h,const int16_t* ptr);
+    ~ReadPlanes();
+    ReadPlanes()=default;
+    ReadPlanes(const ReadPlanes&)=delete;
+};
 bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
 void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride);

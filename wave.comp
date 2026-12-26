@@ -3,10 +3,18 @@
 // One independent 32-lane subgroup per displacement. Use only on devices
 // with a native 32-wide compute subgroup and integer arithmetic operations.
 layout(local_size_x=32) in;
+layout(std430,binding=2) readonly buffer SharedField { uint fieldData[]; };
 layout(std430,binding=0) buffer Source { uint src[]; };
 layout(std430,binding=1) writeonly buffer Costs { uint result[]; };
 layout(push_constant) uniform Config { uint audit; uint mode; uint phase; uint unused; } pc;
 int pixel(uint i){return bitfieldExtract(int(src[i>>1]),int((i&1u)*16u),16);}
+ivec2 referenceAt(uint i){
+    uint q=(i&0x7fffffffu)>>1;
+    bool externalPlane=(i&0x80000000u)!=0u;
+    uint a=externalPlane?fieldData[q]:src[q];
+    if((i&1u)!=0u)a=(a>>16)|((externalPlane?fieldData[q+1]:src[q+1])<<16);
+    return ivec2(bitfieldExtract(int(a),0,16),int(a)>>16);
+}
 ivec2 pairAt(uint i){
     uint a=src[i>>1];
     if((i&1u)!=0u)a=(a>>16)|(src[(i>>1)+1]<<16);
@@ -91,7 +99,7 @@ void main(){
     for(uint i=2u*lane;i<n;i+=64u){
         uint line=regular?i>>logW:i/w;
         uint ref=src[refs+(line<<shift)]+x*stepSize+(i-line*w);
-        ivec2 delta=abs(pairAt(origin+i)-pairAt(ref));
+        ivec2 delta=abs(pairAt(origin+i)-referenceAt(ref));
         sum+=uint(delta.x+delta.y);
         // A strict bound preserves ties. This branch is uniform for all
         // lanes when n>64. Each lane accounts for two adjacent samples.

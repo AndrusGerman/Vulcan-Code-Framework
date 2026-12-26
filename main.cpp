@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--directo N | --lotes N | --continuo N] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
+              "  [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -71,9 +71,10 @@ int wmain(int argc,wchar_t** argv)try{
         require(++i<argc,"Falta valor de "+key);
         string value=fs::path(argv[i]).u8string();
         if(key=="--modo")o.mode=value;
-        else if(key=="--directo"||key=="--lotes"||key=="--continuo"){
+        else if(key=="--etapas"){o.stagesMask=stoi(value);require(o.stagesMask>=1&&o.stagesMask<=15,"Etapas de 1 a 15");}
+        else if(key=="--directo"||key=="--lotes"||key=="--continuo"||key=="--adaptativo"){
             require(!o.direct,"Elige un solo motor directo");
-            o.continuous=key=="--continuo";
+            o.adaptive9=key=="--adaptativo";o.continuous=o.adaptive9||key=="--continuo";
             o.batched=o.continuous||key=="--lotes";
             int n=stoi(value);require(n>=0&&n<=1000000,"Limite directo incorrecto");
             if(o.continuous){require(n<=65536,"Cuota por imagen incorrecta");o.pictureQuota=unsigned(n);n=0;}
@@ -101,6 +102,7 @@ int wmain(int argc,wchar_t** argv)try{
         else throw runtime_error("Opcion desconocida "+key);
     }
     require(!directAudit||o.direct,"--auditar-directo requiere --directo N, --lotes N o --continuo N");
+    require(o.adaptive9||o.stagesMask==15,"--etapas requiere --adaptativo");
     if(o.direct)require(o.tzMin==1&&o.perPicture==0&&o.dmvr==(o.tzLimit?unsigned(o.tzLimit):0xffffffffu)&&!o.fuse&&(o.mode=="vulkan"||o.mode=="comparar")&&!o.inter&&!o.hierarchy&&!o.fieldME&&!o.dynamicMode&&!o.sao&&!o.offset&&!o.stripes&&!o.subpel&&!o.alf&&!o.transform&&!o.transform16&&!o.transform32&&!o.pyramid&&!o.frac&&!o.serialControl&&o.segments==1&&o.audit==o.filterAudit,"Directo requiere vulkan o comparar sin otros motores. Usa --auditar-directo para comprobar.");
     require(!(o.stripes&&o.subpel),"Elige --franjas o --subpel");
     require(!o.narrow||o.stripes,"--i16 requiere --franjas");
@@ -152,7 +154,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","8.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","9.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
@@ -200,7 +202,7 @@ int wmain(int argc,wchar_t** argv)try{
         }
     }
     if(o.segments==1)report["identical"]=equal;
-    report["backend"]=o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
+    report["backend"]=o.adaptive9?"Adaptativo":o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
     checkCancel();
     auto tmp=temp.root/"output.mkv";
     if(equal){

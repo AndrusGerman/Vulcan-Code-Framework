@@ -4,7 +4,7 @@
     size_t nextGpu=0;
     const int nx=cu.lumaSize().width/dx, blocks=nx*(cu.lumaSize().height/dy);
     uint64_t centres[64];
-    bool prepareTail=::filters::flow && bd==10 && dx<=16 && dy<=16 &&
+    bool prepareTail=::filters::flow && ::coop::stage(2) && bd==10 && dx<=16 && dy<=16 &&
       distParam.subShift==1 && blocks>=16 && blocks<=64 && !::coop::local.exhausted;
     if(prepareTail){
       auto dp=distParam;

@@ -41,7 +41,13 @@ struct Buffer {
 struct Engine {
     vk::UniqueInstance instance;
     vk::PhysicalDevice phys;
-    vk::UniqueDevice dev;
+    vk::UniqueDevice owner;
+    vk::Device handle;
+    vk::Device* dev=&handle;
+    std::mutex submitLock;
+    std::mutex* queueLock=&submitLock;
+    bool borrowed=false;
+    uint32_t family=0;
     vk::Queue queue;
     Buffer input,output;
     vk::UniqueDescriptorSetLayout dsl;
@@ -63,13 +69,18 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr){
         auto start=trace::Clock::now();
         vk::ApplicationInfo app;
         if(raster||bw)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
+        if(parent){
+            borrowed=true;phys=parent->phys;family=parent->family;
+            handle=parent->handle;queueLock=parent->queueLock;
+        }
+        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
+        if(!parent){
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
         int rank=-1;
-        uint32_t family=0;
         for(auto p:instance->enumeratePhysicalDevices()){
             auto info=p.getProperties();
             int score=info.vendorID==0x10de ? 3 : info.deviceType==vk::PhysicalDeviceType::eDiscreteGpu ? 2:1;
@@ -95,7 +106,6 @@ struct Engine {
             if(feature.timelineSemaphore)info.pNext=&feature;
         }
         const char* ext=VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
-        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
         if(raster && app.apiVersion>=VK_API_VERSION_1_1 && std::getenv("VV_PIPELINE_STATS")){
             for(auto& x:phys.enumerateDeviceExtensionProperties())if(!std::strcmp(x.extensionName.data(),ext)){
                 vk::PhysicalDeviceFeatures2 supported;
@@ -109,12 +119,13 @@ struct Engine {
                 }
             }
         }
-        dev=phys.createDeviceUnique(info);
+        owner=phys.createDeviceUnique(info);handle=*owner;
         if(feature.timelineSemaphore){
             vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
             vk::SemaphoreCreateInfo sem;
             sem.pNext=&typeInfo;
             timeline=dev->createSemaphoreUnique(sem);
+        }
         }
         queue=dev->getQueue(family,0);
         name=phys.getProperties().deviceName.data();
@@ -124,14 +135,15 @@ struct Engine {
         input.create(*dev,phys,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
-        vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
-        dsl=dev->createDescriptorSetLayoutUnique({{},2,bindings});
-        vk::DescriptorPoolSize ps(type,2);
+        vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage},{2,type,1,stage}};
+        dsl=dev->createDescriptorSetLayoutUnique({{},3,bindings});
+        vk::DescriptorPoolSize ps(type,3);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20},{*output.buf,0,OUT}};
-        vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]}};
-        dev->updateDescriptorSets(2,writes,0,nullptr);
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20},{*output.buf,0,OUT},
+            {parent?*parent->input.buf:*input.buf,0,parent?(128u<<20):IN}};
+        vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]},{ds,2,0,1,type,nullptr,&bi[2]}};
+        dev->updateDescriptorSets(3,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));
         layout=dev->createPipelineLayoutUnique({{},1,&*dsl,1,&pc});
         static const uint32_t code[]=
@@ -276,13 +288,13 @@ struct Engine {
             ++sequence;
             vk::TimelineSemaphoreSubmitInfo value(0,nullptr,1,&sequence);
             sub.pNext=&value;sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&*timeline;
-            queue.submit(sub,vk::Fence{});
+            {std::lock_guard<std::mutex> lock(*queueLock);queue.submit(sub,vk::Fence{});}
             vk::SemaphoreWaitInfo wait({},1,&*timeline,&sequence);
             if(dev->waitSemaphores(wait,UINT64_MAX)!=vk::Result::eSuccess)
                 throw std::runtime_error("Vulkan timeline");
         }else{
             dev->resetFences(*fence);
-            queue.submit(sub,*fence);
+            {std::lock_guard<std::mutex> lock(*queueLock);queue.submit(sub,*fence);}
             if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
                 throw std::runtime_error("Vulkan fence");
         }

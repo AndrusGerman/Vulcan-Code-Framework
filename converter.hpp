@@ -86,11 +86,11 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
     field::adaptive=gpu&&opt.scenes;
     field::planner=gpu&&opt.planner;field::planQP=opt.qp;
-    coop::reset(gpu&&opt.continuous,opt.pictureQuota);
-    field::Session analysis(gpu&&(opt.fieldME||opt.continuous),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
+    coop::reset(gpu&&opt.continuous,opt.pictureQuota,opt.adaptive9,opt.stagesMask);
+    field::Session analysis(gpu&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous);
-    raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
+    raster::reset();raster::active=gpu&&opt.tz&&coop::stage(1);raster::audit=opt.audit;
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
     raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=coop::enabled?1:opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
@@ -112,8 +112,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Subpel].reset(gpu?opt.subpel:0);
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::dmvrWinners=0;filters::dmvrVerified=0;
-    filters::meters[filters::SaoAll].reset(gpu&&opt.direct?opt.dmvr:0);
-    filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
+    filters::meters[filters::SaoAll].reset(gpu&&opt.direct&&coop::stage(4)?opt.dmvr:0);
+    filters::meters[filters::Dmvr].reset(gpu&&coop::stage(2)?opt.dmvr:0);
     filters::meters[filters::Transform].reset(gpu?opt.transform:0);
     filters::meters[filters::Sao].reset(gpu?opt.sao:0);
     filters::meters[filters::Tr16].reset(gpu?opt.transform16:0);
@@ -121,10 +121,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
     raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
-    filters::FlowSession flowSession(raster::overlap);
+    filters::FlowSession flowSession(raster::overlap&&coop::stage(6));
     raster::Session scheduler;
     std::future<void> filterInit;
-    if(gpu&&(opt.direct||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
+    if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -200,12 +200,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         require(!tz.failed&&!tz.mismatch&&(!opt.audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
         if(!v.calls&&!opt.audit&&opt.mode!="auto")cout<<"Sin barridos elegibles, se uso SIMD."<<endl;
         else require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
-    }else if(gpu&&!opt.fieldME)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
+    }else if(gpu&&!opt.fieldME&&!opt.adaptive9)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
     uint8_t digest[32];av_sha_final(hash.get(),digest);
     ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
-    e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!v.calls?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+    e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!v.calls&&!fsME.sends&&!filters::dispatches[filters::Dmvr]&&!filters::dispatches[filters::SaoAll]?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
@@ -257,6 +257,17 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    if(coop::adaptive){
+        auto& a=e.report["adaptive"];
+        a={{"mask",coop::mask},{"filter_hints",coop::queued.load()},{"queue_pops",coop::attempts.load()},
+           {"shared_grids",coop::shared.load()},{"shared_window_bytes",coop::bytes.load()},
+           {"complete_grids",coop::regions.load()}};
+        const char* labels9[]={"tz","dmvr","sao"};
+        for(unsigned i=0;i<3;i++){
+            const auto& c=coop::control[i];
+            a[labels9[i]]={{"limit",c.limit.load()},{"samples",c.samples.load()},{"changes",c.changes.load()}};
+        }
+    }
     if(coop::enabled){
         e.report["continuous"]={{"budget",opt.pictureQuota},{"tz_help",coop::tzHelp.load()},
             {"dmvr_help",coop::dmvrHelp.load()},{"tz_park",coop::tzPark.load()},{"dmvr_park",coop::dmvrPark.load()},

@@ -38,7 +38,10 @@ void pump(){
             jobs.push_back(Job{packets[i]->kind,j.input,j.w,j.h,1,j.output,nullptr});
             batch[jobs.size()-1]=&jobs.back();
         }
+        auto start=Probe::Clock::now();
         bool ok=submit(batch,count);
+        if(coop::adaptive&&packets[0]->kind==SaoAll)
+            coop::control[2].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(Probe::Clock::now()-start).count());
         for(unsigned i=0;i<n;i++){
             auto& p=*packets[i];
             std::lock_guard<std::mutex> lock(p.lock);
@@ -59,6 +62,7 @@ bool Packet::consume(){
     std::unique_lock<std::mutex> guard(lock);
     if(kind==Dmvr&&done.load())++perf.readyDmvr;
     cv.wait(guard,[this]{return done.load();});
+    if(kind==Dmvr&&coop::adaptive)coop::control[1].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(Probe::Clock::now()-start).count());
     meters[kind].waitNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(Probe::Clock::now()-start).count();
     return ok;
 }

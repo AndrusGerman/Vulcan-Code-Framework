@@ -23,7 +23,7 @@ struct Job {
     bool direct[5]{};
     std::unique_ptr<int16_t[]> data[5];
 };
-struct Key {int poc=INT_MIN; unsigned w=0,h=0; uint64_t age=0;};
+struct Key {int poc=INT_MIN; unsigned w=0,h=0; uint64_t age=0; const int16_t* source=nullptr;};
 struct State {
     std::mutex mu;
     std::condition_variable ready;
@@ -37,7 +37,7 @@ struct State {
     int16_t* mapped=nullptr;
     std::unique_ptr<motionvk::Engine> engine;
     std::atomic<int> pending[64];
-    bool stop=false,audit=false;
+    bool stop=false,audit=false,initialized=false;
     std::atomic<bool> failed{false};
     std::atomic<uint64_t> dropped{0};
     Stats stats;
@@ -106,6 +106,8 @@ void work(){
 #include "field_bw.inc"
         ;
         s.engine=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,bw,sizeof(bw));
+        {std::lock_guard<std::mutex> lock(s.mu);s.initialized=true;}
+        s.ready.notify_all();
         s.stats.blackwell=s.engine->wave;
         auto& engine=*s.engine;
         if(!s.audit){
@@ -260,7 +262,8 @@ void work(){
             history[next++%8]=j.map;
             std::atomic_store(&s.maps[unsigned(m.poc)%32],std::move(j.map));
         }
-    }catch(const std::exception& e){s.failed=true;std::fprintf(stderr,"Field: %s\n",e.what());}
+    }catch(const std::exception& e){{std::lock_guard<std::mutex> lock(s.mu);s.failed=true;}
+    s.ready.notify_all();std::fprintf(stderr,"Field: %s\n",e.what());}
 }
 }
 Session::Session(bool on,bool fast,bool audit){
@@ -280,6 +283,30 @@ Stats result(){
     if(!state)return {};
     auto t=state->stats;t.dropped=state->dropped.load();t.failed=state->failed.load();return t;
 }
+motionvk::Engine* sharedDevice(){
+    if(!enabled||!coop::adaptive)return nullptr;
+    auto& s=*state;
+    std::unique_lock<std::mutex> lock(s.mu);
+    s.ready.wait(lock,[&]{return s.initialized||s.failed.load();});
+    return s.initialized?s.engine.get():nullptr;
+}
+// Borrow only fully uploaded planes with no queued replacements. Keep the
+// metadata lock through the TZ fence so the producer cannot replace a hit.
+unsigned ReadPlanes::acquire(int poc,unsigned w,unsigned h,const int16_t* ptr){
+    auto& s=*state;
+    bool wasLocked=locked;
+    if(!locked&&!s.mu.try_lock())return 0;
+    for(unsigned k=2;k<slots;k++){
+        auto& key=s.keys[k];
+        if(!s.pins[k]&&key.poc==poc&&key.w==w&&key.h==h&&key.source==ptr){
+            locked=true;
+            return 0x80000000u+k*pitch;
+        }
+    }
+    if(!wasLocked)s.mu.unlock();
+    return 0;
+}
+ReadPlanes::~ReadPlanes(){if(locked)state->mu.unlock();}
 bool wanted(int poc){return !state->failed&&state->pending[unsigned(poc)%64]!=poc;}
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
     if(uint64_t((w+31)/32)*((h+31)/32)>10922||!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>4)return;
@@ -334,7 +361,7 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
                 for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,plane.p+y*plane.pitch,w*2);
             }
             ++s.pins[id];
-            key={plane.poc,w,h,1+s.stats.accepted};
+            key={plane.poc,w,h,1+s.stats.accepted,plane.p};
         }
         s.queue.push_back(std::move(j));++s.stats.accepted;
         s.pending[unsigned(original.poc)%64]=original.poc;

@@ -1,5 +1,6 @@
 #include "tz.hpp"
 #include "coop.hpp"
+#include "field.hpp"
 #include "gpu.hpp"
 #include <condition_variable>
 #include <deque>
@@ -73,7 +74,7 @@ struct Rows {
 };
 struct Slot {
     bool expanded=resident;
-    motionvk::Engine engine{true,nullptr,0,false,expanded};
+    motionvk::Engine engine{true,nullptr,0,false,expanded,nullptr,0,field::sharedDevice()};
     Rows rows;
     // 32 MiB row cache followed by four 24 MiB slots. Each contains a
     // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
@@ -165,6 +166,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         gpu.setup=pool[slot]->engine.setupMs;
     }
     auto& engine=pool[slot]->engine;
+    field::ReadPlanes lease;
     auto& cache=pool[slot]->rows;
     ++cache.epoch;
     gpu.gpu=engine.name;
@@ -186,9 +188,24 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
             std::memcpy(data+pos,g.org+y*g.srcPitch,g.w*2);pos+=g.w;
         }
         unsigned refs=pos/2;
-        unsigned first=pool[slot]->locate(g,width,height,data,r);
+        unsigned first=0,stride=4096;
+        if(engine.borrowed&&engine.wave&&g.frame&&g.refPitch>0){
+            auto offset=g.ref-g.frame;
+            if(offset>=0){
+                size_t y=offset/g.refPitch,x=offset%g.refPitch;
+                if(x+width<=g.fw&&y+height<=g.fh){
+                    unsigned address=lease.acquire(g.refPOC,g.fw,g.fh,g.frame);
+                    if(address){
+                        first=address+unsigned(y*g.fw+x);stride=g.fw;
+                        ++coop::shared;coop::bytes+=uint64_t(width)*height*2;
+                        ++r.residentGrids;
+                    }
+                }
+            }
+        }
+        if(!first)first=pool[slot]->locate(g,width,height,data,r);
         for(unsigned y=0;y<height;y++)
-            meta[refs+y]=first?first+y*4096:cache.put(g.ref+y*g.refPitch,width,data,r);
+            meta[refs+y]=first?first+y*stride:cache.put(g.ref+y*g.refPitch,width,data,r);
         unsigned table=refs+height;
         std::memcpy(meta+table,g.xb,g.columns*4);
         std::memcpy(meta+table+g.columns,g.yb,g.lines*4);
@@ -201,6 +218,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     }
     gpu.upload+=trace::elapsed(t);
     const bool pack=(inter||coop::enabled) && engine.wave && !hierarchical && base<=65535;
+    if(coop::adaptive)coop::regions+=n;
     if(pack)r.padded=largest*n-base;
     engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,pack?base:0u);
     auto read=trace::Clock::now();
@@ -303,7 +321,7 @@ void runLane(unsigned slot){
 }
 Session::Session(){
     if(!active)return;
-    for(auto& lane:pool)if(lane&&lane->expanded!=resident)lane.reset();
+    for(auto& lane:pool)if(lane&&(lane->expanded!=resident||coop::adaptive))lane.reset();
     stopping=false;
     try{for(unsigned i=0;i<slots;++i)workers.emplace_back(runLane,i);}
     catch(...){finish();throw;}
@@ -314,6 +332,7 @@ void Session::finish(){
     work.notify_all();
     for(auto& w:workers)w.join();
     workers.clear();
+    for(auto& lane:pool)if(lane&&lane->engine.borrowed)lane.reset();
 }
 Session::~Session(){finish();}
 unsigned currentCTU(){return currentAddress;}
@@ -372,7 +391,7 @@ bool eligible(unsigned count,int poc){
         if(lastPass==passId && exhausted==poc)return false;
         std::lock_guard<std::mutex> lock(budgetMutex);
         auto& b=pictureBudget[poc];
-        if(b.used>=perPicture){lastPass=passId;exhausted=poc;return false;}
+        if(b.used>=(coop::adaptive?coop::control[0].limit.load():perPicture)){lastPass=passId;exhausted=poc;return false;}
         // Keep the first scan. In dense pictures let SIMD start the wavefront,
         // then favour large scans once several independent CTUs are available.
         ++b.seen;
@@ -420,6 +439,7 @@ bool Request::consume(){
     }
     ready.wait(lk,[&]{return done;});
     pending=false;--inflight;
+    if(coop::adaptive)coop::control[0].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-start).count());
     stats.waitedMs+=trace::elapsed(start);
     return valid;
 }
