@@ -10,7 +10,7 @@ struct Ref {int poc;Plane image;};
 struct Stats {
  uint64_t batches=0,refs=0,peak=0,grids=0,uploads=0,reuse=0,evicted=0,bytes=0,checked=0,errors=0;
  uint64_t heap=0,budget=0,allocated=0,usage=0,occupied=0,reloads=0,full=0,duplicates=0;
- uint64_t checks=0,grows=0,shrinks=0,denied=0,peakBytes=0,reusedSads=0,original=0,packed=0,minBudget=0;
+ uint64_t transfers=0,checks=0,grows=0,shrinks=0,denied=0,peakBytes=0,reusedSads=0,original=0,packed=0,minBudget=0;
  unsigned slots=0,live=0,initial=0,high=0;
  bool local=false,failed=false;
 };

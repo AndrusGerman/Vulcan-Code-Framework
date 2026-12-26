@@ -52,7 +52,11 @@ struct Engine {
     unsigned queues=1;
     uint32_t family=0;
     vk::Queue queue;
-    Buffer input,output;
+    Buffer input,output,stageInput;
+    vk::Queue copyQueue;
+    vk::CommandBuffer copyCB;
+    vk::UniqueSemaphore copyReady;
+    bool copyPending=false;
     vk::UniqueDescriptorSetLayout dsl;
     vk::UniqueDescriptorPool pool;
     vk::DescriptorSet ds;
@@ -244,6 +248,12 @@ struct Engine {
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev->createFenceUnique({});
+        if(shared15&&!parent&&queues>=3&&slotBytes){
+            copyQueue=dev->getQueue(family,2);
+            copyCB=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
+            copyReady=dev->createSemaphoreUnique({});
+            stageInput.create(*dev,phys,slotBytes,true,true);
+        }
         stamp(7);
         setupMs=trace::elapsed(start);
         if(!raster&&!custom)trace::vkdata.setup=setupMs;
@@ -290,7 +300,19 @@ struct Engine {
         storageBytes=bytes;cacheSlots=slots;
         return true;
     }
+    // The compute fence from the previous frame guarantees that both this
+    // command buffer and its binary semaphore are available for reuse.
+    void stageOriginal(size_t bytes){
+        copyCB.reset();copyCB.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        vk::BufferCopy region(0,256,(bytes+3)&~size_t(3));
+        copyCB.copyBuffer(*stageInput.buf,*input.buf,1,&region);
+        copyCB.end();
+        vk::SubmitInfo job(0,nullptr,nullptr,1,&copyCB,1,&*copyReady);
+        copyQueue.submit(job,vk::Fence{});copyPending=true;
+    }
     ~Engine(){
+        if(copyPending){try{copyQueue.waitIdle();}catch(...){}}
+        if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
         dev->unmapMemory(*input.mem);dev->unmapMemory(*output.mem);
     }
@@ -410,6 +432,10 @@ struct Engine {
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
         cb.end();
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
+        vk::PipelineStageFlags waitStage=vk::PipelineStageFlagBits::eComputeShader;
+        if(copyPending){
+            sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&*copyReady;sub.pWaitDstStageMask=&waitStage;
+        }
         if(timeline){
             ++sequence;
             vk::TimelineSemaphoreSubmitInfo value(0,nullptr,1,&sequence);
@@ -424,6 +450,7 @@ struct Engine {
             if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
                 throw std::runtime_error("Vulkan fence");
         }
+        copyPending=false;
         v.submitWait+=trace::elapsed(submit);
         if(timestamps){
             uint64_t ticks[2]{};

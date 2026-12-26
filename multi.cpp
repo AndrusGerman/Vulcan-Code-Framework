@@ -70,6 +70,7 @@ struct Cache {
         head[0]=uint32_t(pixels*3/4);
         head[1]=m.offsets[5];
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
+        auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
         stats.original+=planeBytes;
         if(autonomous){
@@ -78,15 +79,16 @@ struct Cache {
             size_t i=0;
             for(;i+2<src.size();i+=3){
                 uint32_t x=uint16_t(src[i]),y=uint16_t(src[i+1]),z=uint16_t(src[i+2]);
-                bits|=x|y|z;dest[64+i/3]=x|(y<<10)|(z<<20);
+                bits|=x|y|z;original[i/3]=x|(y<<10)|(z<<20);
             }
             if(i<src.size()){
                 uint32_t x=uint16_t(src[i]),y=i+1<src.size()?uint16_t(src[i+1]):0;
-                bits|=x|y;dest[64+i/3]=x|(y<<10);
+                bits|=x|y;original[i/3]=x|(y<<10);
             }
             if(bits<1024){head[2]=1;written=4*((src.size()+2)/3);}
         }
-        if(!head[2])std::memcpy(dest+64,j.org->data.data(),planeBytes);
+        if(!head[2])std::memcpy(original,j.org->data.data(),planeBytes);
+        if(e.stageInput.ptr){e.stageOriginal(written);++stats.transfers;}
         stats.packed+=written;
         stats.bytes+=written+sizeof(head);
         bool pinned[32]{};
@@ -260,7 +262,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
 void mergeTelemetry(){
     auto& v=trace::vkdata;
     const auto& d=telemetry;
-    v.calls+=stats.grows+stats.shrinks;
+    v.calls+=stats.grows+stats.shrinks+stats.transfers;
     v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
     v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
 }
