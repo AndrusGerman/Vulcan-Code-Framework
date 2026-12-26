@@ -1,5 +1,5 @@
           auto& saved=ctuEncParam->saved;
-          const bool defer=::filters::flow && (saved || ::filters::meters[::filters::SaoAll].issued.load()<::filters::meters[::filters::SaoAll].limit);
+          const bool defer=::filters::flow && (saved || (::coop::claim(slice.poc,false) && ::filters::meters[::filters::SaoAll].issued.load()<::filters::meters[::filters::SaoAll].limit));
           const bool resume=bool(saved);
           if(defer&&!resume){
             saved=std::make_shared<SavedSAO>();

@@ -4,9 +4,10 @@
     size_t nextGpu=0;
     const int nx=cu.lumaSize().width/dx, blocks=nx*(cu.lumaSize().height/dy);
     uint64_t centres[64];
-    const bool prepareTail=::filters::flow && bd==10 && dx<=16 && dy<=16 &&
-      distParam.subShift==1 && blocks>=16 && blocks<=64;
-    if(prepareTail){
+    bool prepareTail=::filters::flow && bd==10 && dx<=16 && dy<=16 &&
+      distParam.subShift==1 && blocks>=16 && blocks<=64 && !::coop::local.exhausted;
+    if(prepareTail && !::coop::claim(cu.slice->poc,true))::coop::local.exhausted=true;
+    if(prepareTail && !::coop::local.exhausted){
       auto dp=distParam;
       for(int i=blocks/4;i<blocks;++i){
         const int offset=(i/nx)*dy*bilinearBufStride+(i%nx)*dx;
@@ -25,5 +26,8 @@
         input.push_back(int16_t(initial&65535));input.push_back(int16_t(initial>>16));
         packet->items.push_back({std::move(input),std::vector<int>(26),unsigned(dx),unsigned(dy),unsigned(i)});
       }
-      if(packet)::filters::send(packet);
-    }
+      if(packet){
+        ::filters::send(packet);
+        if(::coop::enabled&&!packet->done.load()&&::coop::help(true))++::coop::lead;
+      }
+    }else prepareTail=false;

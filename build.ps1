@@ -32,6 +32,7 @@ Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./raster.ps1
 . ./filters.ps1
 . ./overlap.ps1
+. ./coop.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")

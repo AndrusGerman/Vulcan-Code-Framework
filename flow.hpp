@@ -1,4 +1,5 @@
 #pragma once
+#include "coop.hpp"
 #include <condition_variable>
 #include <functional>
 #include <thread>
@@ -10,6 +11,7 @@ struct Item {
 };
 struct Packet {
     Kind kind;
+    uint64_t region=coop::local.region;
     explicit Packet(Kind k):kind(k){}
     std::vector<Item> items;
     std::function<void()> wake;

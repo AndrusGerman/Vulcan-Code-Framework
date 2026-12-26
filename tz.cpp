@@ -1,4 +1,5 @@
 #include "tz.hpp"
+#include "coop.hpp"
 #include "gpu.hpp"
 #include <condition_variable>
 #include <deque>
@@ -378,6 +379,15 @@ bool Request::consume(){
     if(!pending)return valid;
     auto start=trace::Clock::now();
     std::unique_lock<std::mutex> lk(mu);
+    if(coop::enabled){
+        for(unsigned i=0;i<8&&!done;i++){
+            lk.unlock();
+            bool useful=coop::help(false);
+            lk.lock();
+            if(!useful)break;
+        }
+        if(!done)++coop::tzPark;
+    }
     ready.wait(lk,[&]{return done;});
     pending=false;--inflight;
     stats.waitedMs+=trace::elapsed(start);

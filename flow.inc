@@ -23,7 +23,11 @@ void pump(){
                 packets[n++]=std::move(*it);
                 it=backlog.erase(it);
             }
-            if(k==Dmvr)perf.dmvr+=n;
+            if(k==Dmvr){
+                perf.dmvr+=n;
+                if(coop::enabled)for(unsigned i=1;i<n;i++)
+                    if(packets[i]->region!=packets[0]->region){++coop::cross;break;}
+            }
             perf.merged+=n-1;
             perf.peak=std::max(perf.peak,count);
         }
@@ -48,6 +52,10 @@ void pump(){
 }
 bool Packet::consume(){
     auto start=Probe::Clock::now();
+    if(kind==Dmvr&&coop::enabled){
+        for(unsigned i=0;i<8&&!done.load();i++)if(!coop::help(true))break;
+        if(!done.load())++coop::dmvrPark;
+    }
     std::unique_lock<std::mutex> guard(lock);
     if(kind==Dmvr&&done.load())++perf.readyDmvr;
     cv.wait(guard,[this]{return done.load();});
