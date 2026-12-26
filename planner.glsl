@@ -61,6 +61,19 @@ void refine7(uint id,uint ref,ivec2 base){
         barrier();
     }
 }
+void bilateral7(uint id,uint ref,uint other,ivec2 base,bool paired){
+    int i=int(id),cost=0;
+    if(paired&&i<25){
+        ivec2 mv=anchor7+ivec2(i%5-2,i/5-2);
+        for(int j=0;j<16;j++){
+            ivec2 pt=base+2+8*ivec2(j&3,j>>2);
+            cost+=abs(readPel(ref,pt+mv)-readPel(other,pt-mv));
+        }
+    }
+    uint win=best7(id,paired&&i<25?cost*4:1000000);
+    if(id==0u)dm7=int(win>>6);
+    barrier();
+}
 void rings7(uint id,uint ref,ivec2 base){
     // Four axial points at r=1 and two eight-point stars at r=2 and 4.
     int i=int(id)-1;
@@ -101,4 +114,17 @@ void refine7(uint id,uint ref,ivec2 base){
         }
         barrier();
     }
+}
+void bilateral7(uint id,uint ref,uint other,ivec2 base,bool paired){
+    int i=int(id),cost=0;
+    if(paired&&i<25){
+        ivec2 mv=anchor7+ivec2(i%5-2,i/5-2);
+        for(int j=0;j<16;j++){
+            ivec2 pt=base+2+8*ivec2(j&3,j>>2);
+            cost+=abs(readPel(ref,pt+mv)-readPel(other,pt-mv));
+        }
+    }
+    uint win=best7(id,paired&&i<25?cost*4:1000000);
+    if(id==0u)dm7=int(win>>6);
+    barrier();
 }
