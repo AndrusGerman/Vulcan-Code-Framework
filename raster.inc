@@ -56,6 +56,25 @@
     for(unsigned x=0;x<cols;x++)job.xb[x]=m_pcRdCost->getBitsOfVectorHor(range.left+int(x)*spacing,cStruct.imvShift);
     for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(range.top+int(y)*spacing,cStruct.imvShift);
     for(unsigned i=0;i<=128;i++)job.price[i]=uint32_t(m_pcRdCost->getCost(i));
+    // Speculate around the cheapest MV and the centre. Only use the
+    // resulting upper bound for strict pruning, never commit a prediction.
+    if(::raster::hierarchical && org.width*(org.height>>job.shift)>64){
+      unsigned px=0,py=0;
+      for(unsigned i=1;i<cols;++i)if(job.xb[i]<job.xb[px])px=i;
+      for(unsigned i=1;i<rows;++i)if(job.yb[i]<job.yb[py])py=i;
+      const unsigned xs[]={px,cols/2,px,cols/2};
+      const unsigned ys[]={py,rows/2,rows/2,py};
+      const Pel* refs[4];
+      for(unsigned i=0;i<4;++i)refs[i]=job.ref+ys[i]*spacing*job.refPitch+xs[i]*spacing;
+      auto full=m_cDistParam;
+      full.maximumDistortionForEarlyExit=MAX_DISTORTION;
+      Distortion sad[4];
+      full.sadFourPositions(full,refs,sad);
+      for(unsigned i=0;i<4;++i){
+        uint64_t cost=uint64_t(sad[i])+m_pcRdCost->getCost(job.xb[xs[i]]+job.yb[ys[i]]);
+        if(cost<job.seed)job.seed=uint32_t(cost);
+      }
+    }
     ::raster::Answer answer;
     auto& costs=answer.costs;
     {

@@ -91,7 +91,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     auto* data=static_cast<int16_t*>(engine.input.ptr);
     unsigned pos=2*headerWords,base=0,largest=0,coarse=0;
     for(unsigned j=0;j<n;++j){
-        if(hierarchical)meta[524288+j]=UINT32_MAX;
+        if(hierarchical)meta[524288+j]=jobs[j]->g.seed;
         const auto& g=jobs[j]->g;
         const unsigned width=g.w+(g.columns-1)*g.step;
         const unsigned height=g.h+(g.lines-1)*g.step;
@@ -236,7 +236,7 @@ bool evaluate(const Grid& g,Answer& out){
         stats.peak=std::max<uint64_t>(n,stats.peak);
         for(unsigned i=0;i<n;i++){
             group[i]->done=true;group[i]->valid=success;
-            if(success){stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
+            if(success){if(group[i]->g.seed!=UINT32_MAX)stats.guesses+=4;stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
         }
         busy[slot]=false;ready.notify_all();
     }
