@@ -267,8 +267,21 @@ const MV* lookup(int poc,int ref,int x,int y){
 }
 int structure(int poc,int x,int y,unsigned w,unsigned h){
     if(!adaptive||w<8||h<8||w>64||h>64)return 0;
-    auto p=lookup(poc,INT_MIN,x+int(w)/2,y+int(h)/2);
-    return p&&p->category()==0 ? 1:0;
+    auto a=lookup(poc,INT_MIN,x,y);
+    auto b=lookup(poc,INT_MIN,x+int(w)-1,y);
+    auto c=lookup(poc,INT_MIN,x,y+int(h)-1);
+    auto d=lookup(poc,INT_MIN,x+int(w)-1,y+int(h)-1);
+    if(!a||!b||!c||!d)return 0;
+    auto delta=[](const MV* u,const MV* v){
+        return std::abs(u->x-v->x)+std::abs(u->y-v->y)+std::abs(u->texture-v->texture)/4;
+    };
+    int across=delta(a,b)+delta(c,d),down=delta(a,c)+delta(b,d);
+    auto reliable=[](const MV* v){return v->category()<=1&&v->sad<=864&&v->texture<=24;};
+    if(reliable(a)&&reliable(b)&&reliable(c)&&reliable(d)&&
+        (across+down<=8||(a->category()==0&&b->category()==0&&c->category()==0&&d->category()==0)))return 1;
+    if(across>=12&&across>3*down)return 2;
+    if(down>=12&&down>3*across)return 3;
+    return 0;
 }
 bool quiet(int poc,int x,int y,unsigned w,unsigned h){
     if(w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;

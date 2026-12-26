@@ -42,6 +42,23 @@ $endSplit='  return m_pcEncCfg->m_qtbttSpeedUp <= 1 || !!cuECtx.doMoreSplits;'
 $splitPos=$data.IndexOf($endSplit,$data.IndexOf('bool EncCu::xTrySplit('))
 if($splitPos -lt 0){throw 'Split layout'}
 $data=$data.Insert($splitPos,@'
+  // Preserve implicit splits, channel constraints and an admissible leaf.
+  if(::field::adaptive && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==CH_L &&
+     !slice.isIntra() && bestCS && bestCS->cost!=MAX_DOUBLE && bestCS->cus.size()==1 &&
+     bestCU && !CU::isIntra(*bestCU) && (m_pcEncCfg->m_qtbttSpeedUp<=1 || cuECtx.doMoreSplits)){
+    const auto pos=partitioner.currArea().lumaPos();
+    int region=::field::structure(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height);
+    bool leaf=region==1 && (!bestCU->rootCbf || (width<=32 && bestCU->mergeFlag));
+    bool axis=(region==2 && (split==CU_HORZ_SPLIT||split==CU_TRIH_SPLIT)) ||
+              (region==3 && (split==CU_VERT_SPLIT||split==CU_TRIV_SPLIT));
+    if(leaf||axis){
+      if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
+      if(split==CU_HORZ_SPLIT)cuECtx.didHorzSplit=false;
+      if(split==CU_VERT_SPLIT)cuECtx.didVertSplit=false;
+      if(leaf)++::field::leaves;else ++::field::directional;
+      return false;
+    }
+  }
   // Turbo only. Never suppress mandatory splits, chroma or the sole valid mode.
   if(::field::turbo && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==CH_L &&
      (split==CU_QUAD_SPLIT||split==CU_TRIH_SPLIT||split==CU_TRIV_SPLIT||split==CU_HORZ_SPLIT||split==CU_VERT_SPLIT) &&
