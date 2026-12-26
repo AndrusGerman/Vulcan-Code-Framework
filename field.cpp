@@ -116,7 +116,7 @@ void work(){
         std::unique_ptr<int16_t[]> shadow[slots];
         std::shared_ptr<Map> history[8];
         std::vector<unsigned> hints;
-        unsigned next=0;
+        unsigned next=0,hold=0;
         for(;;){
             Job j;
             {
@@ -195,13 +195,17 @@ void work(){
             // Classify each image from the primary map. A majority of poor
             // matches also covers cuts without trusting temporal predictions.
             if(adaptive){
-                unsigned calm=0,poor=0;
+                unsigned calm=0,poor=0,risky=0;
                 for(unsigned i=0;i<cols*rows;i++){
                     auto& a=m.data[i];
                     calm+=a.category()==0;
                     poor+=a.sad>1536||a.texture>48;
+                    risky+=a.price>1280||a.texture>40;
                 }
                 m.mode=poor*5>cols*rows*2?2:calm*2>=cols*rows?0:1;
+                // Hold off pruning on difficult pictures and two subsequent submissions.
+                if(risky*4>cols*rows)hold=3;
+                if(hold){--hold;m.mode=2;++s.stats.guarded;}
                 ++s.stats.scenes[m.mode];
             }
             v.download+=trace::elapsed(start);
