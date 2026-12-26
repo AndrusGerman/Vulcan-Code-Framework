@@ -28,6 +28,8 @@ struct State {
     std::thread worker;
     std::deque<Job> queue;
     std::shared_ptr<Map> maps[32];
+    std::shared_ptr<Partition> plans[256];
+    std::atomic<int> latest{-1};
     Key keys[slots];
     unsigned pins[slots]{};
     int16_t* mapped=nullptr;
@@ -120,6 +122,13 @@ void work(){
                 j=std::move(s.queue.front());s.queue.pop_front();
             }
             auto& m=*j.map;
+            if(adaptive){
+                auto plan=std::atomic_load(&s.plans[unsigned(m.poc)%256]);
+                if(plan&&plan->poc==m.poc&&plan->width==m.w&&plan->height==m.h){
+                    m.tree=std::move(plan);++s.stats.ahead;
+                    s.stats.maxLead=std::max(s.stats.maxLead,uint64_t(std::max(0,s.latest.load()-m.poc)));
+                }
+            }
             if(adaptive&&!m.tree){
                 auto id=j.id[0];
                 auto p=static_cast<const int16_t*>(engine.input.ptr)+pitch*id;
@@ -280,6 +289,12 @@ void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
         s.stats.copyMs+=trace::elapsed(start);
         lock.unlock();s.ready.notify_one();
     }catch(...){s.failed=true;}
+}
+void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride){
+    if(!adaptive||!state||uint64_t(w)*h>capacity)return;
+    auto plan=std::make_shared<Partition>(poc,w,h,p,stride);
+    std::atomic_store(&state->plans[unsigned(poc)%256],std::move(plan));
+    state->latest=poc;
 }
 void bind(int poc){current=std::atomic_load(&state->maps[unsigned(poc)%32]);}
 const MV* lookup(int poc,int ref,int x,int y){

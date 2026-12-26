@@ -15,7 +15,7 @@ struct MV {
     }
 };
 struct Stats {
-    uint64_t nodes=0,branches=0;
+    uint64_t nodes=0,branches=0,ahead=0,maxLead=0;
     uint64_t classes[4]{};
     uint64_t scenes[3]{};
     uint64_t fanout[4]{};
@@ -40,6 +40,7 @@ struct Session {
 Stats result();
 bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
+void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride);
 void bind(int poc);
 const MV* lookup(int poc,int ref,int x,int y);
 int policy(int poc);
