@@ -34,63 +34,6 @@ void gridSearch7(uint id,uint ref,ivec2 base){
     }
     barrier();
 }
-// Fractional costs are bilinear estimates, never reconstructed VVC samples.
-int bilinear7(uint slot,ivec2 q){
-    ivec2 a=q>>2,b=q&3;
-    int top=(4-b.x)*readPel(slot,a)+b.x*readPel(slot,a+ivec2(1,0));
-    int bot=(4-b.x)*readPel(slot,a+ivec2(0,1))+b.x*readPel(slot,a+1);
-    return ((4-b.y)*top+b.y*bot+8)>>4;
-}
-shared ivec2 quarter7;
-void refine7(uint id,uint ref,ivec2 base){
-    if(id==0u)quarter7=4*anchor7;
-    barrier();
-    for(int stepSize=2;stepSize>0;stepSize>>=1){
-        int i=int(id),cost=0;
-        ivec2 q=quarter7+ivec2(i%3-1,i/3-1)*stepSize;
-        if(i<9)for(int j=0;j<64;j+=2){
-            int k=j+((j>>3)&1);
-            cost+=abs(samples[k]-bilinear7(ref,4*(base+2+4*ivec2(k&7,k>>3))+q));
-        }
-        uint win=best7(id,i<9?2*cost:1000000);
-        if(id==0u){
-            int k=int(win&63u);
-            quarter7+=ivec2(k%3-1,k/3-1)*stepSize;
-            frac7=int(win>>6);
-        }
-        barrier();
-    }
-}
-void bilateral7(uint id,uint ref,uint other,ivec2 base,bool paired){
-    int i=int(id),cost=0;
-    if(paired&&i<25){
-        ivec2 mv=anchor7+ivec2(i%5-2,i/5-2);
-        for(int j=0;j<16;j++){
-            ivec2 pt=base+2+8*ivec2(j&3,j>>2);
-            cost+=abs(readPel(ref,pt+mv)-readPel(other,pt-mv));
-        }
-    }
-    uint win=best7(id,paired&&i<25?cost*4:1000000);
-    if(id==0u)dm7=int(win>>6);
-    barrier();
-}
-void intraSearch7(uint id,uint org,ivec2 base){
-    int i=int(id),cost=0;
-    if(i<8){
-        int dc=0;
-        for(int t=0;t<8;t++)dc+=readPel(org,base+ivec2(-1,t*4+2))+readPel(org,base+ivec2(t*4+2,-1));
-        for(int j=0;j<64;j++){
-            int x=(j&7)*4+2,y=(j>>3)*4+2;
-            int l=readPel(org,base+ivec2(-1,y+(i==4?x:i==5?-x:0)));
-            int t=readPel(org,base+ivec2(x+(i==6?y:i==7?-y:0),-1));
-            int v=i==0?(dc+8)/16:i==1?(l+t+1)/2:(i==2||i==4||i==5)?l:t;
-            cost+=abs(samples[j]-v);
-        }
-    }
-    uint win=best7(id,i<8?cost:1000000);
-    if(id==0u)intra7=int(win>>6);
-    barrier();
-}
 void rings7(uint id,uint ref,ivec2 base){
     // Four axial points at r=1 and two eight-point stars at r=2 and 4.
     int i=int(id)-1;
@@ -160,5 +103,26 @@ void intraSearch7(uint id,uint org,ivec2 base){
     }
     uint win=best7(id,i<8?cost:1000000);
     if(id==0u)intra7=int(win>>6);
+    barrier();
+}
+// 0 leaf, 1 QT, 2 vertical BT, 3 horizontal BT, 4 vertical TT, 5 horizontal TT.
+int part7(int m,int x,int y){
+    int a=(m==2||m==4)?x:y;
+    return m==0?0:m==1?((x>>2)+2*(y>>2)):m<=3?a>>2:a<2?0:a<6?1:2;
+}
+void splitSearch7(uint id,int lambda){
+    int m=int(id),cost=0;
+    if(m<6){
+        int sum[4]=int[4](0,0,0,0);
+        for(int j=0;j<64;j++)sum[part7(m,j&7,j>>3)]+=residual7[j];
+        for(int j=0;j<64;j++){
+            int k=part7(m,j&7,j>>3);
+            int n=m==0?64:m==1?16:m<4||k==1?32:16;
+            cost+=abs(residual7[j]-sum[k]/n);
+        }
+        cost+=lambda*(m==0?1:m==1?13:m<4?5:9);
+    }
+    uint win=best7(id,m<6?cost:1000000);
+    if(id==0u)split7=int(win&63u);
     barrier();
 }
