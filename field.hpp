@@ -5,8 +5,17 @@
 #include <vector>
 namespace field {
 struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;};
-struct MV {int x,y,sad,still;};
+struct MV {
+    int x,y,sad,still,texture;
+    unsigned category() const {
+        if(still<=768&&texture<=16)return 0; // quiet
+        if(sad<=1152&&sad*4<still*3&&texture<=40)return 1; // motion
+        if(texture>40)return 2; // textured
+        return 3; // ambiguous
+    }
+};
 struct Stats {
+    uint64_t classes[4]{};
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool local=false,failed=false;
     double copyMs=0;

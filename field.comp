@@ -6,7 +6,7 @@ layout(push_constant) uniform Params { uint w,h,tag,slots; } p;
 shared int samples[64];
 shared uint scores[64];
 shared ivec2 center;
-shared int still;
+shared int still,textureSum;
 const uint stride=4718592u;
 int readPel(uint slot,ivec2 xy){
     xy=clamp(xy,ivec2(0),ivec2(p.w,p.h)-1);
@@ -70,6 +70,13 @@ void main(){
                 sad+=uint(abs(samples[j]-v));
             }
         }
+        if(level==3&&i==62){
+            textureSum=0;
+            for(int j=0;j<64;j++){
+                if((j&7)!=0)textureSum+=abs(samples[j]-samples[j-1]);
+                if(j>=8)textureSum+=abs(samples[j]-samples[j-8]);
+            }
+        }
         if(level==3&&i==63){
             still=0;
             for(int j=0;j<64;j++)still+=abs(samples[j]-readPel(ref,base+2+4*ivec2(j%8,j/8)));
@@ -87,5 +94,5 @@ void main(){
         }
         barrier();
     }
-    if(lane==0u)outMV[idx]=ivec4(center,int(scores[0]>>7),still);
+    if(lane==0u)outMV[idx]=ivec4(center,int(scores[0]>>7),still|((textureSum/112)<<16));
 }

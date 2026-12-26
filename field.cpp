@@ -39,7 +39,8 @@ struct State {
 };
 std::unique_ptr<State> state;
 thread_local std::shared_ptr<Map> current;
-static_assert(sizeof(MV)==16);
+struct Packed {int x,y,sad;unsigned meta;};
+static_assert(sizeof(Packed)==16);
 void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int16_t* b,unsigned hint){
     int cols=(m.w+31)/32,ox=int(index%cols)*32+2,oy=int(index/cols)*32+2;
     auto at=[&](const int16_t* p,int x,int y){
@@ -76,9 +77,15 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
             }
         }
     }
+    for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4){
+        int v=at(a,ox+i,oy+j);
+        if(i)best.texture+=std::abs(v-at(a,ox+i-4,oy+j));
+        if(j)best.texture+=std::abs(v-at(a,ox+i,oy+j-4));
+    }
+    best.texture/=112;
     auto got=m.data[list*cols*((m.h+31)/32)+index];
     ++state->stats.checked;
-    if(got.x!=best.x||got.y!=best.y||got.sad!=best.sad||got.still!=best.still)++state->stats.wrong;
+    if(got.x!=best.x||got.y!=best.y||got.sad!=best.sad||got.still!=best.still||got.texture!=best.texture)++state->stats.wrong;
 }
 void work(){
     auto& s=*state;
@@ -98,6 +105,7 @@ void work(){
         std::unique_ptr<int16_t[]> shadow[slots];
         std::shared_ptr<Map> history[8];
         std::vector<unsigned> hints;
+        unsigned next=0;
         for(;;){
             Job j;
             {
@@ -153,7 +161,12 @@ void work(){
             }
             start=trace::Clock::now();
             m.data.resize(cols*rows*m.n);
-            std::memcpy(m.data.data(),engine.output.ptr,m.data.size()*sizeof(MV));
+            auto* packedData=static_cast<const Packed*>(engine.output.ptr);
+            for(size_t i=0;i<m.data.size();i++){
+                const auto a=packedData[i];
+                m.data[i]={a.x,a.y,a.sad,int(a.meta&65535u),int(a.meta>>16)};
+                ++s.stats.classes[m.data[i].category()];
+            }
             v.download+=trace::elapsed(start);
             ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;
             engine.calls++;engine.blocks+=m.data.size();engine.ms=v.submitWait;
@@ -169,7 +182,7 @@ void work(){
                     verify(m,l,k,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[l*cols*rows+k]);
                 verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[(l+1)*cols*rows-1]);
             }
-            history[s.stats.maps%8]=j.map;
+            history[next++%8]=j.map;
             std::atomic_store(&s.maps[unsigned(m.poc)%32],std::move(j.map));
         }
     }catch(const std::exception& e){s.failed=true;std::fprintf(stderr,"Field: %s\n",e.what());}

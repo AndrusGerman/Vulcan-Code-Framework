@@ -202,7 +202,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
     e.report["field"]={{"enabled",field::enabled},{"turbo",field::turbo},{"pictures",fsME.accepted},{"maps",fsME.maps},
-        {"busy",fsME.dropped},{"device_local",fsME.local},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
+        {"busy",fsME.dropped},{"device_local",fsME.local},{"classes",std::vector<uint64_t>(fsME.classes,fsME.classes+4)},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
         {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",field::seeds.load()},
         {"tighter",field::tightened.load()},{"fallback",field::fallback.load()},{"short_scans",field::reduced.load()},{"split_skips",field::splits.load()}};
     if(!fsME.preview.empty()){
