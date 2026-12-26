@@ -158,5 +158,10 @@ if($fast.field.direct -gt $fast.field.uploads -or ($fast.field.classes|Measure-O
 if(!(Test-Path "$dir/quality/informe.html")){throw 'Informe de calidad'}
 $metrics=Get-Content -Raw "$dir/quality/calidad.json"|ConvertFrom-Json
 if($metrics.Count -ne 3 -or $metrics[0].SHA256 -ne $metrics[1].SHA256 -or !$metrics[2].VMAF -or !$metrics[2].SSIM){throw 'Banco de calidad'}
+if(!$r.runs[0].ctu_dependencies.count -or ($f.fanout|Measure-Object -Sum).Sum -ne $f.pictures){throw 'Perfil CTU o referencias'}
+& $exe $src "$dir/scenes.mkv" --escenas --energia --modo vulkan --flujo --sin-perfil --qp 30 --segundos 2 --hilos 4
+if($LASTEXITCODE){throw 'Modo Escenas'}
+$scene=(Get-Content -Raw "$dir/scenes.json"|ConvertFrom-Json).runs[0]
+if(!$scene.field.pictures -or ($scene.field.scenes|Measure-Object -Sum).Sum -ne $scene.field.pictures -or !$scene.energy.cpu_seconds -or $scene.frames -ne 48){throw 'Politicas o telemetria'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

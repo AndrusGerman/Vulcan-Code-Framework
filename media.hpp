@@ -46,7 +46,7 @@ struct Options{
     bool dynamicMode=false,classic=false;
     bool resident=false;
     bool filterAudit=false,fuse=false;
-    bool scenes=false,fieldME=false,fieldFast=false,fieldAudit=false;
+    bool energy=false,scenes=false,fieldME=false,fieldFast=false,fieldAudit=false;
     bool dense=false,frameCache=false,inter=false,fastRaster=false,pipeline=false,serialControl=false;
     bool vkdecode=false,nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;

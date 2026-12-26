@@ -3,7 +3,7 @@ target_sources(vvenc PRIVATE "${LAB}/filters.cpp" "${LAB}/tz.cpp" "${LAB}/field.
 set_property(SOURCE "${LAB}/field.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/field.inc;${LAB}/field.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/wave.inc;${LAB}/tz.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/filters.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/filters.inc;${LAB}/lattice.inc;${LAB}/lattice16.inc;${LAB}/gpu.hpp")
-add_executable(vulkanvvc "${LAB}/main.cpp")
+add_executable(vulkanvvc "${LAB}/main.cpp" "${LAB}/energy.cpp")
 # Keep incremental builds correct on localized MSVC installations.
 file(GLOB FRONT_HEADERS "${LAB}/*.hpp")
 set_property(SOURCE "${LAB}/main.cpp" APPEND PROPERTY OBJECT_DEPENDS "${FRONT_HEADERS};${LAB}/labels.inc;${LAB}/stages.inc")

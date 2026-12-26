@@ -4,6 +4,7 @@
 #include "candidates.hpp"
 #include "tz.hpp"
 #include "field.hpp"
+#include "energy.hpp"
 #include "ctumeter.hpp"
 #include <future>
 #include <sstream>
@@ -78,6 +79,7 @@ inline json profileReport(){
 }
 inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     checkCancel();
+    energy::Monitor monitor(opt.energy,gpu&&opt.scenes&&opt.energy,opt.threads);
     auto begin=Clock::now();
     trace::start(opt.profile);ctumeter::reset();
     trace::batches.clear();
@@ -151,6 +153,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         enc.verify(vvenc_encode(enc.handle,input,enc.au,&done));
         encoding+=elapsed(t);
         if(pipe&&input)pipe->release();
+        monitor.tick();
         auto& u=*enc.au;
         if(u.payloadUsedSize){
             t=Clock::now();
@@ -175,6 +178,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto& v=trace::vkdata;
     scheduler.finish();
     analysis.finish();
+    monitor.tick(true);
     auto fsME=field::result();
     if(field::enabled){
         require(!fsME.failed&&!fsME.wrong&&(!opt.fieldAudit||fsME.checked),"Error de preanalisis Vulkan");
@@ -203,6 +207,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    if(opt.energy)e.report["energy"]={{"cpu_seconds",monitor.cpu},{"samples",monitor.samples},
+        {"gpu_joules",monitor.joules},{"gpu_sampled_s",monitor.seconds},{"gpu_watts",monitor.seconds?monitor.joules/monitor.seconds:0},
+        {"adaptive",monitor.govern},{"changes",monitor.changes}};
     if(opt.profile){
         auto& list=ctumeter::records;
         std::sort(list.begin(),list.end(),[](auto& a,auto& b){return a.wait>b.wait;});

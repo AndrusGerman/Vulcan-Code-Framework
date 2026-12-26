@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VulkanVVC · Dependencias por CTU</title>
+<style>
+body{max-width:980px;margin:5vw auto;padding:0 4vw;background:#101b28;color:#eff6ff;font:16px/1.5 system-ui}small,th{color:#a4b8cc}select,input{padding:10px;border-radius:6px;background:#243647;color:inherit;border:0}section{background:#182737;padding:20px;margin:24px 0;border-radius:12px;overflow:auto}table{width:100%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th,td{border-bottom:1px solid #304356;padding:8px}progress{width:100%;accent-color:#68e4c4}h1{letter-spacing:-.04em}p{max-width:780px}
+</style>
+<small>VULKANVVC STUDIO　 /　 DIAGNÓSTICO</small><h1>Dependencias por CTU</h1>
+<label>Abrir JSON del perfilador <input type="file" id="file" accept=".json"></label>
+<select id="run" aria-label="Ejecución"></select>
+<p id="status">Abre el informe JSON de una codificación con perfil activo.</p>
+<section><h2>Primera dependencia observada</h2>
+<p>Una CTU puede esperar por varias vecinas. Se registra el primer rechazo del planificador. La duración hasta que arranca la tarea incluye el tiempo en cola y se solapa con otras CTU. No representa tiempo de CPU ociosa.</p>
+<table><tbody id="summary"></tbody></table></section>
+<section><h2>Esperas más largas de la muestra</h2>
+<label>Ordenar por <select id="sort"><option value="wait_ms">Espera</option><option value="encode_ms">Codificación</option><option value="polls">Rechazos</option></select></label>
+<table><thead><tr><th>Imagen (POC)</th><th>CTU</th><th>Dependencia</th><th>Rechazos</th><th>Espera · ms</th><th>Codificación · ms</th></tr></thead><tbody id="long"></tbody></table></section>
+<script>
+const el=id=>document.getElementById(id), labels=['Izquierda','Arriba','Diagonal superior derecha','Referencia'], fmt=n=>n.toLocaleString('es-ES',{maximumFractionDigits:3});
+let runs=[];
+function row(id,values){const tr=el(id).insertRow();for(const x of values)tr.insertCell().textContent=x;return tr}
+function render(){
+ el('summary').replaceChildren();el('long').replaceChildren();
+ const r=runs[el('run').selectedIndex],c=r?.ctu_dependencies;
+ if(!c?.count){el('status').textContent='Sin datos de CTU. Activa el perfilador.';return}
+ el('status').textContent=fmt(c.count)+' CTU · '+fmt(c.sampled)+' en la muestra · '+fmt(r.wall_ms/1000)+' s de reloj · '+fmt(c.encode_ms/c.count)+' ms de codificación por CTU en promedio.';
+ const list=[c.left,c.above,c.above_right,c.reference];
+ list.push(c.count-list.reduce((a,b)=>a+b,0));
+ list.forEach((n,i)=>{const bar=document.createElement('progress');bar.max=c.count;bar.value=n;row('summary',[labels[i]||'Sin rechazo',fmt(n),fmt(100*n/c.count)+' %']).insertCell().append(bar)});
+ const k=el('sort').value;
+ for(const x of [...c.longest].sort((a,b)=>b[k]-a[k]))row('long',[x.poc,x.ctu,labels[x.first]||'—',x.polls,fmt(x.wait_ms),fmt(x.encode_ms)])
+}
+function openReport(d){
+ runs=d.runs||[];el('run').replaceChildren();
+ runs.forEach((r,i)=>el('run').add(new Option((i+1)+' · '+r.mode,i)));render()
+}
+el('file').onchange=async e=>{try{openReport(JSON.parse(await e.target.files[0].text()))}catch{el('status').textContent='Informe no válido'}};
+el('run').onchange=el('sort').onchange=render;
+openReport(/*EXAMPLE*/{});
+</script></html>

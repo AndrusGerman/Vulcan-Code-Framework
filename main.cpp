@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--ajustar-rtx] [--campo | --campo-turbo | --escenas] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
+              "  [--ajustar-rtx] [--campo | --campo-turbo | --escenas] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -56,6 +56,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--i16"){o.narrow=true;continue;}
         if(key=="--fusion"){o.fuse=true;continue;}
         if(key=="--inter-vram"){o.hierarchy=o.frameCache=o.inter=o.tz=true;continue;}
+        if(key=="--energia"){o.energy=true;continue;}
         if(key=="--escenas"){o.scenes=o.fieldME=o.fieldFast=o.fastRaster=true;continue;}
         if(key=="--campo"||key=="--campo-turbo"||key=="--auditar-campo"){
             o.fieldME=o.fastRaster=true;o.fieldFast|=key=="--campo-turbo";o.fieldAudit|=key=="--auditar-campo";continue;
@@ -137,7 +138,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","5.17.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","5.23.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);

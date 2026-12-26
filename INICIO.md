@@ -1,6 +1,18 @@
-# VulkanVVC Studio 5.17.0 · Windows x64
+# VulkanVVC Studio 5.23.0 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
+
+**Escenas (con pérdida)** activa --escenas --energia. Puede acelerar VVenC omitiendo pruebas y cambiar el resultado entre ejecuciones. Para reproducir el flujo SIMD usa CPU optimizada. El modo Comparar campo exacto permite auditar las referencias sin aplicar los recortes de Escenas.
+
+Para comparar varios cortes abre PowerShell en la carpeta de Studio. Usa un destino nuevo y los mismos archivos en el mismo orden al medir la calidad.
+
+```powershell
+$videos = @('.\primera.mkv','.\segunda.mkv')
+.\banco-escenas.ps1 -Video $videos -Inicio 120,360 -Destino .\serie -Segundos 15
+.\calidad-escenas.ps1 -Video $videos -Destino .\serie
+```
+
+Abre serie\escenas523.html. El ZIP incluye un ejemplo de cuatro cortes y perfil523.json para el visor de vectores. Consulta RENDIMIENTO-523.md para conocer los límites de la medición.
 
 **Banco automático de calidad.** Abre PowerShell en la carpeta de Studio y ejecuta el comando siguiente. El destino debe ser una carpeta nueva. Los resultados incluyen los vídeos, JSON, CSV y un informe HTML interactivo. Se usa el modelo VMAF 4K sobre valores de señal. En HDR hay que interpretar la puntuación con cautela.
 

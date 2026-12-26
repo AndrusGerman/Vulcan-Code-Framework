@@ -4,7 +4,8 @@
       auto src=cs.picture->getOrigBuf(COMP_Y);
       ::field::Plane refs[4];
       unsigned n=0;
-      for(unsigned pass=0;pass<2;pass++)for(int l=0;l<2;++l){
+      const unsigned cap=::field::budget.load(std::memory_order_relaxed);
+      for(unsigned pass=0;pass<2;pass++)for(int l=0;l<2&&n<cap;++l){
         for(int k=0;k<cs.slice->numRefIdx[l];k++){
           auto* pic=cs.slice->getRefPic(RefPicList(l),k);
           if(!pic||!pic->isReconstructed.load())continue;

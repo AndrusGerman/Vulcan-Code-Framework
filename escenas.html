@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VulkanVVC · Comparar escenas</title>
+<style>
+body{margin:5vw auto;padding:0 4vw;max-width:1140px;background:#0e1823;color:#f4f7ff;font:16px/1.55 system-ui}header,section,footer{margin:28px 0}small,label,th{color:#98b1ca}h1{font-size:clamp(30px,4vw,54px);letter-spacing:-.05em;margin:10px 0}h2{font-size:20px}b,strong{color:#68e4c4}section{background:#172635;padding:1.4rem;border-radius:16px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th,td{padding:10px;border-bottom:1px solid #304356}th:first-child,td:first-child{text-align:left}select{margin:0 10px;padding:9px;color:inherit;background:#20354a;border:1px solid #486580;border-radius:6px}p{max-width:850px}small{letter-spacing:.08em}em{font-style:normal;color:#ffbc88}
+</style>
+<header><small>VULKANVVC STUDIO　 /　 5.23　 /　 VVC · QP 30</small>
+<h1>CPU SIMD frente a Escenas</h1>
+<p id="total"></p>El modo experimental usa mapas Vulkan para recortar búsquedas de VVenC. Puede cambiar los píxeles, el tamaño y el resultado entre pasadas.</header>
+<section><h2>Media de dos pasadas por motor</h2>
+<table><thead><tr><th>Corte</th><th>SIMD · s</th><th>Escenas · s</th><th>Tiempo ahorrado</th><th>Δ vídeo</th><th>Δ VMAF</th><th>Δ PSNR</th><th>Δ SSIM</th></tr></thead><tbody id="summary"></tbody></table>
+<p>Los cambios se calculan respecto a SIMD. Las tres métricas de calidad comparan el vídeo decodificado con la fuente. En HDR, VMAF sobre los valores de señal es orientativo.</p></section>
+<section><label for="clip">Detalle del corte</label><select id="clip"></select><p id="details"></p>
+<table><thead><tr><th>Pasada</th><th>s</th><th>fps</th><th>CPU · s</th><th>GPU · W</th><th>GPU · J</th><th>Bytes</th><th>VMAF</th><th>PSNR</th><th>SSIM</th></tr></thead><tbody id="runs"></tbody></table>
+<p id="maps"></p></section>
+<footer>CPU en segundos acumulados del proceso. Potencia de toda la GPU en intervalos válidos. Se omiten los julios si la cobertura es inferior al 99 %. No se mide la energía total del portátil. El tiempo incluye la decodificación y codificación de cada corte. La evaluación de calidad se realiza después.</footer>
+<script>
+const data=__ROWS__, el=id=>document.getElementById(id), f=(v,n=2)=>v==null?'—':v.toFixed(n).replace('.',','), mean=(a,k)=>a.reduce((s,r)=>s+r[k],0)/a.length;
+const simd=data.filter(r=>r.Motor==='SIMD'), gpu=data.filter(r=>r.Motor==='Escenas');
+const gain=(a,b)=>100*(1-mean(b,'Segundos')/mean(a,'Segundos'));
+el('total').textContent=f(gain(simd,gpu),1)+' % de ahorro de tiempo acumulado en '+data.length/4+' cortes. Orden de ejecución por corte — SIMD, Escenas, Escenas, SIMD.';
+function row(id,items){const tr=el(id).insertRow();for(const x of items)tr.insertCell().textContent=x;return tr}
+for(let i=0;i<data.length;i+=4){
+ const a=[data[i],data[i+3]],b=data.slice(i+1,i+3),r=a[0],title=r.Video.split(/\.20\d\d/)[0].replaceAll('.',' ')+' · '+new Date(r.Inicio*1000).toISOString().slice(11,19);
+ el('clip').add(new Option(title,i));
+ const d=(k,n)=>f(mean(b,k)-mean(a,k),n);
+ const tr=row('summary',[title,f(mean(a,'Segundos')),f(mean(b,'Segundos')),f(gain(a,b),1)+' %',f(100*(mean(b,'Bytes')/mean(a,'Bytes')-1))+' %',d('VMAF',3),d('PSNR',3),d('SSIM',6)]);
+ tr.cells[3].style.color=gain(a,b)>0?'#68e4c4':'#ffbc88';
+}
+function show(){
+ const i=Number(el('clip').value),a=data.slice(i,i+4);
+ el('details').textContent=a[0].Video+' · '+a[0].Frames+' fotogramas · '+a[0].Modelo;
+ el('runs').replaceChildren();
+ a.forEach((r,j)=>row('runs',[(j+1)+' · '+r.Motor,f(r.Segundos,3),f(r.FPS),f(r.CPU_s),f(r.GPU_W),f(r.GPU_J),r.Bytes,f(r.VMAF,3),f(r.PSNR,3),f(r.SSIM,6)]));
+ el('maps').textContent='Imágenes tranquilas / mixtas / conservadoras en las dos pasadas Vulkan — '+a[1].Politicas+' y '+a[2].Politicas+'.';
+}
+el('clip').onchange=show;show()
+</script></html>

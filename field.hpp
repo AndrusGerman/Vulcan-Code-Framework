@@ -25,6 +25,7 @@ struct Stats {
     unsigned moving=0,cols=0,rows=0;
     std::vector<MV> preview;
 };
+inline std::atomic<unsigned> budget{4};
 inline bool adaptive=false;
 inline bool enabled=false,turbo=false;
 inline std::atomic<uint64_t> rd{0},leaves{0},directional{0};
