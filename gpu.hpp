@@ -1,0 +1,134 @@
+#pragma once
+#include <vulkan/vulkan.hpp>
+#include <mutex>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <chrono>
+
+namespace motionvk {
+struct Plane { const int16_t* p; ptrdiff_t pitch; };
+struct Match { uint32_t index,cost; };
+struct Params { uint32_t w,h,block,step; };
+struct Buffer {
+    vk::UniqueDeviceMemory mem;
+    vk::UniqueBuffer buf;
+    void *ptr=nullptr;
+    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n){
+        buf=dev.createBufferUnique({{},n,vk::BufferUsageFlagBits::eStorageBuffer});
+        auto req=dev.getBufferMemoryRequirements(*buf);
+        auto props=phys.getMemoryProperties();
+        auto mask=vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent;
+        int best=-1;
+        for(uint32_t i=0;i<props.memoryTypeCount;i++){
+            auto f=props.memoryTypes[i].propertyFlags;
+            if((req.memoryTypeBits&(1u<<i)) && (f&mask)==mask){
+                best=int(i);
+                if(f&vk::MemoryPropertyFlagBits::eDeviceLocal) break;
+            }
+        }
+        if(best<0)throw std::runtime_error("memory type");
+        mem=dev.allocateMemoryUnique({req.size,uint32_t(best)});
+        dev.bindBufferMemory(*buf,*mem,0);
+        ptr=dev.mapMemory(*mem,0,n);
+    }
+};
+struct Engine {
+    vk::UniqueInstance instance;
+    vk::PhysicalDevice phys;
+    vk::UniqueDevice dev;
+    vk::Queue queue;
+    Buffer input,output;
+    vk::UniqueDescriptorSetLayout dsl;
+    vk::UniqueDescriptorPool pool;
+    vk::DescriptorSet ds;
+    vk::UniquePipelineLayout layout;
+    vk::UniquePipeline pipeline;
+    vk::UniqueCommandPool cmdPool;
+    vk::CommandBuffer cb;
+    static constexpr size_t IN=32u<<20,OUT=2u<<20;
+    size_t calls=0,blocks=0;
+    double ms=0;
+    Engine(){
+        instance=vk::createInstanceUnique(vk::InstanceCreateInfo{});
+        int rank=-1;
+        uint32_t family=0;
+        for(auto p:instance->enumeratePhysicalDevices()){
+            auto info=p.getProperties();
+            int score=info.vendorID==0x10de ? 3 : info.deviceType==vk::PhysicalDeviceType::eDiscreteGpu ? 2:1;
+            auto fam=p.getQueueFamilyProperties();
+            for(uint32_t i=0;i<fam.size();i++)if((fam[i].queueFlags&vk::QueueFlagBits::eCompute)&&score>rank){
+                phys=p;family=i;rank=score;
+            }
+        }
+        if(rank<0)throw std::runtime_error("no compute device");
+        float priority=0.5f;
+        vk::DeviceQueueCreateInfo qi({},family,1,&priority);
+        dev=phys.createDeviceUnique({{},1,&qi});
+        queue=dev->getQueue(family,0);
+        input.create(*dev,phys,IN);output.create(*dev,phys,OUT);
+        auto stage=vk::ShaderStageFlagBits::eCompute;
+        auto type=vk::DescriptorType::eStorageBuffer;
+        vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
+        dsl=dev->createDescriptorSetLayoutUnique({{},2,bindings});
+        vk::DescriptorPoolSize ps(type,2);
+        pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
+        ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,IN},{*output.buf,0,OUT}};
+        vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]}};
+        dev->updateDescriptorSets(2,writes,0,nullptr);
+        vk::PushConstantRange pc(stage,0,sizeof(Params));
+        layout=dev->createPipelineLayoutUnique({{},1,&*dsl,1,&pc});
+        static const uint32_t code[]=
+#include "motion.inc"
+        ;
+        auto shader=dev->createShaderModuleUnique({{},sizeof(code),code});
+        auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
+        pipeline=dev->createComputePipelineUnique({},ci).value;
+        cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
+        cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
+        std::fprintf(stderr,"[motion-vk] device=%s\n",phys.getProperties().deviceName.data());
+    }
+    ~Engine(){
+        std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
+        dev->unmapMemory(*input.mem);dev->unmapMemory(*output.mem);
+    }
+    void run(const std::vector<Plane>& planes,Params p,uint32_t nx,uint32_t ny,std::vector<Match>& result){
+        auto start=std::chrono::steady_clock::now();
+        const size_t size=size_t(p.w)*p.h;
+        size_t count=size_t(nx)*ny*(planes.size()-1);
+        if(size*planes.size()*2>IN||count*sizeof(Match)>OUT)throw std::runtime_error("batch too large");
+        auto dst=static_cast<int16_t*>(input.ptr);
+        for(auto plane:planes)for(uint32_t y=0;y<p.h;y++){
+            std::memcpy(dst,plane.p+y*plane.pitch,p.w*2);
+            dst+=p.w;
+        }
+        cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
+        cb.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*layout,0,1,&ds,0,nullptr);
+        cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+        cb.dispatch(nx,ny,uint32_t(planes.size()-1));
+        vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
+        cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
+        cb.end();
+        vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
+        queue.submit(sub);queue.waitIdle();
+        result.resize(count);
+        std::memcpy(result.data(),output.ptr,count*sizeof(Match));
+        ++calls;blocks+=count;
+        ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    }
+};
+inline bool search(const std::vector<Plane>& planes,Params p,uint32_t nx,uint32_t ny,std::vector<Match>& result){
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    static bool failed=false;
+    if(failed)return false;
+    try{static Engine engine;engine.run(planes,p,nx,ny,result);return true;}
+    catch(const std::exception& e){
+        failed=true;
+        std::fprintf(stderr,"[motion-vk] CPU fallback: %s\n",e.what());
+        return false;
+    }
+}
+}

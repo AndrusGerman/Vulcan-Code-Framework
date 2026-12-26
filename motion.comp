@@ -1,0 +1,47 @@
+#version 450
+// A workgroup evaluates every integer displacement of one coarse block.
+// Packed pixels are two little-endian uint16 values per uint.
+layout(local_size_x=128) in;
+layout(binding=0,std430) readonly buffer Images { uint imageData[]; };
+layout(binding=1,std430) writeonly buffer Results { uvec2 winners[]; };
+layout(push_constant) uniform Params { uint width,height,blockSize,stepSize; } pc;
+shared uint costs[128], indices[128];
+uint pixel(uint i){
+    return (imageData[i>>1] >> ((i&1u)*16u)) & 65535u;
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uvec2 xy=gl_WorkGroupID.xy*pc.blockSize;
+    uvec2 size=min(uvec2(pc.blockSize),uvec2(pc.width,pc.height)-xy)&~7u;
+    uint refBase=(gl_WorkGroupID.z+1u)*pc.width*pc.height;
+    uint side=16u/pc.stepSize+1u;
+    uint best=0xffffffffu, idx=0xffffffffu;
+    for(uint k=lane;k<side*side;k+=128u){
+        ivec2 shift=ivec2(uvec2(k%side,k/side)*pc.stepSize)-8;
+        uint sum=0;
+        for(uint y=0;y<size.y;y++){
+            uint row=(xy.y+y)*pc.width+xy.x;
+            uint ry=uint(clamp(int(xy.y+y)+shift.y,0,int(pc.height)-1));
+            for(uint x=0;x<size.x;x++){
+                uint rx=uint(clamp(int(xy.x+x)+shift.x,0,int(pc.width)-1));
+                int diff=int(pixel(row+x))-int(pixel(refBase+ry*pc.width+rx));
+                sum+=uint(diff*diff);
+            }
+        }
+        if(sum<best){best=sum;idx=k;}
+    }
+    costs[lane]=best;indices[lane]=idx;
+    for(uint n=64u;n>0u;n>>=1){
+        barrier();
+        if(lane<n){
+            uint b=lane+n;
+            if(costs[b]<costs[lane] || (costs[b]==costs[lane] && indices[b]<indices[lane])){
+                costs[lane]=costs[b];indices[lane]=indices[b];
+            }
+        }
+    }
+    if(lane==0u){
+        uint i=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+        winners[i]=uvec2(indices[0],costs[0]);
+    }
+}

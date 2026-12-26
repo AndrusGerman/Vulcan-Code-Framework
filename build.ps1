@@ -1,0 +1,31 @@
+$ErrorActionPreference="Stop"
+Set-Location $PSScriptRoot
+if(!(Test-Path src)){New-Item -ItemType Directory src | Out-Null}
+tar -xf vvenc.tar -C src
+if($LASTEXITCODE){throw 'tar'}
+glslc -O -mfmt=c motion.comp -o motion.inc
+if($LASTEXITCODE){throw 'GLSL'}
+$cpp='src/source/Lib/CommonLib/MCTF.cpp'
+$code=Get-Content $cpp -Raw
+$point=$code.IndexOf('void MotionSearch::motionEstimationLumaJobs(')
+if($point -lt 0){throw 'VVenC revision mismatch'}
+$point=$code.IndexOf('  if( m_threadPool )',$point)
+$code=$code.Insert($point,(Get-Content hook.inc -Raw)+"`n")
+Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
+Add-Content src/CMakeLists.txt -Value @'
+find_package(Vulkan REQUIRED)
+target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")
+target_link_libraries(vvenc PRIVATE Vulkan::Vulkan)
+target_compile_features(vvenc PRIVATE cxx_std_17)
+'@
+$vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+$env:VSLANG='1033'
+cmake -G Ninja -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+if($LASTEXITCODE){throw 'CMake'}
+cmake --build build --target vvencapp -j 12
+if($LASTEXITCODE){throw 'Build'}
+New-Item -ItemType Directory -Force bin | Out-Null
+Copy-Item src/bin/release-static/vvencapp.exe bin/vvenc-vk.exe -Force
+
