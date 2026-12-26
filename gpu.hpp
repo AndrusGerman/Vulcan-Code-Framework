@@ -172,7 +172,7 @@ struct Engine {
         ++calls;blocks+=count;
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
-    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata){
+    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0){
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
@@ -182,7 +182,12 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
-        // Hierarchical pass zero evaluates a sparse grid only.
+        // Pack heterogeneous TZ grids in one dimension, then reduce by CTU.
+        if(flat){
+            p.step=ny;
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            cb.dispatch(flat,1,1);
+        }else
         cb.dispatch(!p.block && p.h && p.step ? p.step : nx,ny,nz);
         if(p.block==65535){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;

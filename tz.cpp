@@ -115,7 +115,8 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
-    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,coarse},gpu);
+    const bool pack=inter && engine.wave && !hierarchical && base<=65535;
+    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,pack?base:0u);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
     for(unsigned j=0;j<n;++j){

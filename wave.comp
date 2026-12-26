@@ -14,6 +14,17 @@ ivec2 pairAt(uint i){
 }
 void main(){
     uint row=gl_WorkGroupID.y, hdr=row*12u, lane=gl_SubgroupInvocationID;
+    uint k=gl_WorkGroupID.x;
+    if(pc.phase==0u && pc.mode==0u && pc.unused!=0u){
+        // Prefix offsets are monotone. All lanes choose the same CTU.
+        uint end=pc.unused;
+        while(row+1u<end){
+            uint mid=(row+end)>>1u;
+            if(src[mid*12u+9u]<=k)row=mid;else end=mid;
+        }
+        hdr=12u*row;
+        k-=src[hdr+9u];
+    }
     uint count=src[hdr], cols=src[hdr+1], stepSize=src[hdr+2];
     uint base=1048576u+src[hdr+9], table=src[hdr+11], bound=524288u+row;
     uint prices=table+cols+count/cols;
@@ -35,7 +46,6 @@ void main(){
         }
         return;
     }
-    uint k=gl_WorkGroupID.x;
     if(pc.mode!=0u && pc.phase==0u){
         uint coarse=(cols+3u)/4u;
         k=4u*((k/coarse)*cols+k%coarse);
