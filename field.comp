@@ -4,7 +4,7 @@ layout(std430,binding=0) buffer Planes { uint src[]; };
 layout(std430,binding=1) writeonly buffer Maps { ivec4 outMV[]; };
 layout(push_constant) uniform Params { uint w,h,tag,slots; } p;
 shared int samples[64];
-shared uint scores[64];
+shared uint scores[64],prices[64];
 shared ivec2 center;
 shared int still,textureSum;
 const uint stride=4718592u;
@@ -81,10 +81,18 @@ void main(){
             still=0;
             for(int j=0;j<64;j++)still+=abs(samples[j]-readPel(ref,base+2+4*ivec2(j%8,j/8)));
         }
+        // Proxy: sampled SAD plus an Exp-Golomb vector price (lambda 8).
+        if(level==3){
+            int bits=2+2*(findMSB(2*abs(mv.x)+1)+findMSB(2*abs(mv.y)+1));
+            prices[lane]=i<9?sad+8u*uint(bits):0xffffffffu;
+        }
         scores[lane]=(extra||i<width*width)?(sad<<7u)|(i==width*width/2?0u:64u)|lane:0xffffffffu;
         barrier();
         for(uint s=32;s>0;s>>=1){
-            if(lane<s)scores[lane]=min(scores[lane],scores[lane+s]);
+            if(lane<s){
+                scores[lane]=min(scores[lane],scores[lane+s]);
+                if(level==3)prices[lane]=min(prices[lane],prices[lane+s]);
+            }
             barrier();
         }
         if(lane==0u){
@@ -94,5 +102,5 @@ void main(){
         }
         barrier();
     }
-    if(lane==0u)outMV[idx]=ivec4(center,int(scores[0]>>7),still|((textureSum/112)<<16));
+    if(lane==0u)outMV[idx]=ivec4((center.x&65535)|int(min(prices[0],65535u)<<16),center.y,int(scores[0]>>7),still|((textureSum/112)<<16));
 }

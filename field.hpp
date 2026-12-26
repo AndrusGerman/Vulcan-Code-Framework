@@ -6,7 +6,7 @@
 namespace field {
 struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;};
 struct MV {
-    int x,y,sad,still,texture;
+    int x,y,sad,still,texture,price;
     unsigned category() const {
         if(still<=768&&texture<=16)return 0; // quiet
         if(sad<=1152&&sad*4<still*3&&texture<=40)return 1; // motion

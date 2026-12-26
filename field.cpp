@@ -60,6 +60,8 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
         return step==4?q:(q+quarter(p,x+4,y)+quarter(p,x,y+4)+quarter(p,x+4,y+4)+2)/4;
     };
     MV best{};
+    best.price=65535;
+    auto bits=[](int v){int n=1;for(int u=2*std::abs(v)+1;u>1;u>>=1)n+=2;return n;};
     for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
         best.still+=std::abs(at(a,ox+i,oy+j)-at(b,ox+i,oy+j));
     for(int step=8;step>0;step/=2){
@@ -74,6 +76,7 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
                     cost+=std::abs(low(a,ox-2+i,oy-2+j,step)-low(b,ox-2+i+x,oy-2+j+y,step));
             }else for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
                 cost+=std::abs(at(a,ox+i,oy+j)-at(b,ox+i+x,oy+j+y));
+            if(step==1)best.price=std::min(best.price,cost+8*(bits(x)+bits(y)));
             if(cost<best.sad||(cost==best.sad&&!dx&&!dy)){
                 best.x=x;best.y=y;best.sad=cost;
             }
@@ -87,7 +90,7 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
     best.texture/=112;
     auto got=m.data[list*cols*((m.h+31)/32)+index];
     ++state->stats.checked;
-    if(got.x!=best.x||got.y!=best.y||got.sad!=best.sad||got.still!=best.still||got.texture!=best.texture)++state->stats.wrong;
+    if(got.x!=best.x||got.y!=best.y||got.sad!=best.sad||got.still!=best.still||got.texture!=best.texture||got.price!=best.price)++state->stats.wrong;
 }
 void work(){
     auto& s=*state;
@@ -173,7 +176,7 @@ void work(){
             auto* packedData=static_cast<const Packed*>(engine.output.ptr);
             for(size_t i=0;i<m.data.size();i++){
                 const auto a=packedData[i];
-                m.data[i]={a.x,a.y,a.sad,int(a.meta&65535u),int(a.meta>>16)};
+                m.data[i]={int(int16_t(a.x&65535)),a.y,a.sad,int(a.meta&65535u),int(a.meta>>16),int(unsigned(a.x)>>16)};
                 ++s.stats.classes[m.data[i].category()];
             }
             // Classify each image from the primary map. A majority of poor
@@ -299,7 +302,7 @@ int structure(int poc,int x,int y,unsigned w,unsigned h){
         return std::abs(u->x-v->x)+std::abs(u->y-v->y)+std::abs(u->texture-v->texture)/4;
     };
     int across=delta(a,b)+delta(c,d),down=delta(a,c)+delta(b,d);
-    auto reliable=[](const MV* v){return v->category()<=1&&v->sad<=864&&v->texture<=24;};
+    auto reliable=[](const MV* v){return v->category()<=1&&v->price<=976&&v->sad<=864&&v->texture<=24;};
     if(reliable(a)&&reliable(b)&&reliable(c)&&reliable(d)&&
         (across+down<=8||(a->category()==0&&b->category()==0&&c->category()==0&&d->category()==0)))return 1;
     if(across>=12&&across>3*down)return 2;
