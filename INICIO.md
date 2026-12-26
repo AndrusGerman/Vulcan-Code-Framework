@@ -1,4 +1,6 @@
-# VulkanVVC Studio 8.0.0 · Windows x64
+# VulkanVVC Studio 9.0.0 · Windows x64
+
+**Comparar adaptativo** mide CPU SIMD y Vulkan con límites ajustados por latencia. Usa un segmento. Consulta ADAPTATIVO-900.md y el informe interactivo Adaptativo900.html para ver mediciones, controles por etapa y límites de la prueba.
 
 **Comparar continuo (16)** prueba la misma escena con CPU SIMD y el motor cooperativo. Usa un segmento y un destino nuevo. El archivo CONTINUO-800.md explica la cuota por fotograma, las medidas y los límites de esta versión. Abre Continuo800.html para comparar resultados.
 

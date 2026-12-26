@@ -1,0 +1,53 @@
+<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC 9 · Pruebas de rendimiento</title>
+<style>
+*{box-sizing:border-box}body{background:#101822;color:#f4f5f7;font:16px/1.55 system-ui;margin:0}main{max-width:1000px;padding:44px 5%;margin:auto}header{border-top:4px solid #83e1ca;padding:18px 0;color:#83e1ca;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font:bold 13px monospace;letter-spacing:.11em}h1,h2{letter-spacing:-.035em;line-height:1.1}h1{font-size:clamp(34px,5vw,55px);margin:25px 0 14px}h2{font-size:23px}p,small{color:#b5c5d7}button{background:transparent;padding:10px 14px;font:inherit;border:1px solid #53697a;color:inherit;border-radius:6px;margin:4px 5px 4px 0;cursor:pointer}button[aria-pressed=true]{background:#b5f1df;color:#152331}article{border-top:1px solid #38495a;margin-top:22px;padding:8px 0}section{display:grid;grid-template-columns:110px 1fr 110px;gap:16px;align-items:center;margin:10px 0}i{display:block;border-radius:2px;height:18px}section span:last-child{text-align:right}b{color:#9ce4d4}span,td{font-variant-numeric:tabular-nums}summary{color:#a9cfff;cursor:pointer}code{font-size:12px;overflow-wrap:anywhere;color:#b6cadd}table{width:100%;border-collapse:collapse}td,th{text-align:right;border-bottom:1px solid #34434f;padding:10px 4px}td:first-child,th:first-child{text-align:left}aside{overflow:auto}footer{padding-top:20px;border-top:1px solid #38495a;margin-top:24px}@media(max-width:550px){main{padding:22px 14px}body{font-size:14px}section{grid-template-columns:84px 1fr 85px;gap:6px}}
+</style>
+<main>
+<header><span>VULKANVVC / 9.0.0</span><span>RTX 5070 LAPTOP</span></header>
+<h1>¿Cuánto aporta Vulkan?</h1>
+<p>VVC · 8 hilos · QP 30 · preset faster · una pasada por motor</p>
+<nav></nav><div id="results"></div>
+<footer><b>Cómo leer los resultados</b>
+<p>Menos segundos es mejor. Cada escena tiene su propia escala. El tiempo incluye la preparación, la lectura, la codificación y la escritura del flujo VVC. El multiplexado final queda fuera. La CPU se midió primero. Temperatura, carga y frecuencia pueden cambiar entre pasadas.</p>
+<p>Los hashes SHA-256 coinciden en cada comparación. Las pruebas auditadas se registran aparte en el CSV. Los valores de la v8 proceden de mediciones anteriores con cuota 16. La v9 parte de 8, ajusta el límite y analiza un subconjunto de imágenes. Sin cuota se envían todos los trabajos elegibles y se intenta analizar cada imagen inter.</p>
+</footer></main>
+<script>
+const rows=__MEASUREMENTS__
+const nav=document.querySelector('nav'),results=document.querySelector('#results')
+const num=(x,d=0)=>Number(x).toLocaleString('es-ES',{minimumFractionDigits:d,maximumFractionDigits:d})
+const delta=r=>100*(r.v9/r.simd-1)
+const cols=['TZ','DMVR','SAO','Preanálisis']
+function table(head,body){
+ return '<aside><table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+body.map(row=>'<tr>'+row.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table></aside>'
+}
+function stage(data){
+ return '<article><h2>Thunderbolts · 96 fotogramas</h2><p>Una etapa habilitada cada vez. La última fila usa las cuatro. Los milisegundos de shader miden trabajo en la GPU y excluyen la coordinación y las copias.</p>'+
+ table(['Etapa','SIMD (s)','V9 (s)','Diferencia','Envíos','Shader (ms)'],data.map(r=>[
+ ({1:'TZ',2:'DMVR',4:'SAO',8:'Preanálisis',15:'Todas'})[r.mask],num(r.simd,3),num(r.v9,3),num(delta(r),2)+' %',num(r.total),num(r.tzShaderMs+r.dmvrShaderMs+r.saoShaderMs+r.fieldShaderMs,2)]))+
+ '<p>Las diferencias pequeñas de una sola ejecución no permiten establecer un ganador reproducible.</p><code>SHA-256 · '+data[0].sha256+'</code></article>'
+}
+function scene(r){
+ const series=[['CPU SIMD',r.simd,'#98b8ff'],['Adaptativo 9',r.v9,'#84e3ca'],['Continuo 8',r.v8,'#8391a4']]
+ const max=Math.max(...series.map(x=>x[1]))
+ const bars=series.map(([name,n,c])=>'<section><span>'+name+'</span><i style="background:'+c+';width:'+100*n/max+'%"></i><span>'+num(n,3)+' s</span></section>').join('')
+ const counts=[r.tzDispatch,r.dmvrDispatch,r.saoDispatch,r.frameDispatch]
+ const times=[r.tzShaderMs,r.dmvrShaderMs,r.saoShaderMs,r.fieldShaderMs]
+ const limits=[r.tzLimit,r.dmvrLimit,r.saoLimit]
+ return '<article><h2>'+r.film+' · '+r.resolution+'</h2><small>'+num(r.frames)+' fotogramas desde el minuto '+r.start/60+'</small>'+bars+
+ '<p><b>La v9 tarda un '+num(Math.abs(delta(r)),2)+' % '+(delta(r)>0?'más':'menos')+' que SIMD.</b> '+num(r.v9FPS,2)+' frente a '+num(r.simdFPS,2)+' fps.</p>'+
+ '<details><summary>'+num(r.total)+' envíos Vulkan · ver actividad y latencia</summary>'+
+ table(['Etapa','Envíos','Shader (ms)','Cuota final'],cols.map((s,i)=>[s,num(counts[i]),num(times[i],2),i===3?'—':r.quota?limits[i]:'Libre']))+
+ '<p>'+num(r.shared)+' de '+num(r.tzGrids)+' cuadrículas TZ leyeron referencias directamente del preanálisis. '+num(r.tzPark)+' necesitaron esperar. En DMVR llegaron listos '+num(r.dmvrReady)+' de '+num(r.dmvrPackets)+' paquetes. Los hilos ejecutaron '+num(r.tzHelp+r.dmvrHelp)+' fases de filtrado durante las esperas.</p>'+
+ '<code>SHA-256 · '+r.sha256+'</code></details></article>'
+}
+const tabs=[['60 segundos',r=>r.frames>100],['Etapas aisladas',r=>r.id.startsWith('split/')],['24 fotogramas',r=>['hd','uhd'].includes(r.id)],['Sin cuota',r=>r.id.endsWith('All')]]
+function draw(k){
+ nav.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',k===i))
+ const data=rows.filter(tabs[k][1])
+ results.innerHTML=k===1?stage(data):data.map(scene).join('')
+}
+tabs.forEach(([title,filter],i)=>{let b=document.createElement('button');b.textContent=title;b.hidden=!rows.some(filter);b.onclick=()=>draw(i);nav.append(b)})
+draw(tabs.findIndex(([,filter])=>rows.some(filter)))
+</script></html>

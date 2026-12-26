@@ -230,5 +230,29 @@ foreach($variant in 'audit','live'){
         throw 'Auditoria de Continuo'
     }
 }
+foreach($mask in 1,2,4,8,15){
+    $flags=@()
+    if($mask -eq 15){$flags+='--auditar-directo'}
+    & $exe $src "$dir/adapt-$mask.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil --adaptativo 8 --etapas $mask @flags
+    if($LASTEXITCODE){throw "Adaptativo $mask"}
+    $pair=Get-Content "$dir/adapt-$mask.json" -Raw|ConvertFrom-Json
+    $v=$pair.runs[1]
+    $c=$v.continuous
+    $f=$v.adaptive
+    if(!$pair.identical -or $v.sha256 -ne $hashDirect -or $f.mask -ne $mask -or
+        $f.complete_grids -ne $v.tz_gpu.grids -or $v.overlap.tz_prefix_candidates -or
+        $v.overlap.sao_yield -ne $v.overlap.sao_resume -or $v.tz_gpu.grids -gt 8*$v.frames -or
+        $v.overlap.dmvr_packets -gt 8*$v.frames -or $v.overlap.sao_resume -gt 8*$v.frames){
+        throw "Paridad o cuotas adaptativas $mask"
+    }
+    $lanes=@($v.gpu.batches,$v.filters.dmvr.batches,$v.filters.sao_all.batches,$c.frame_dispatch)
+    for($i=0;$i -lt 4;$i++){
+        if([bool]$lanes[$i] -ne [bool]($mask -band (1 -shl $i))){throw "Cobertura $mask etapa $i"}
+    }
+    if($mask -eq 15 -and (!$v.field.checked -or $v.field.wrong -or $v.tz_gpu.checked -ne $v.tz_gpu.candidates -or
+        $v.filters.dmvr.checked -ne $v.filters.dmvr.values -or $v.filters.sao_all.checked -ne $v.filters.sao_all.values)){
+        throw 'Auditoria adaptativa'
+    }
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
