@@ -49,7 +49,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         auto env=[](const char* key){const char* v=getenv(key);return string(v?v:"");};
         json key={o.src.u8string(),fs::file_size(o.src),stamp(o.src),stamp(o.app),
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
-            env("VV_TZ_PORTABLE"),o.tuneRTX,o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
+            env("VV_TZ_FENCE"),env("VV_TZ_PORTABLE"),o.tuneRTX,o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
             o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.perPicture,o.tzLimit,o.slots,o.hierarchy,o.audit,
             o.pyramid,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();

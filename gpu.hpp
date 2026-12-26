@@ -52,6 +52,8 @@ struct Engine {
     vk::UniqueCommandPool cmdPool;
     vk::UniqueQueryPool timestamps;
     vk::UniqueFence fence;
+    vk::UniqueSemaphore timeline;
+    uint64_t sequence=0;
     bool wave=false;
     double setupMs=0;
     uint32_t validBits=0;
@@ -64,7 +66,7 @@ struct Engine {
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0){
         auto start=trace::Clock::now();
         vk::ApplicationInfo app;
-        if(raster && vk::enumerateInstanceVersion()>=VK_API_VERSION_1_1)app.apiVersion=VK_API_VERSION_1_1;
+        if(raster)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
         int rank=-1;
         uint32_t family=0;
@@ -79,7 +81,21 @@ struct Engine {
         if(rank<0)throw std::runtime_error("no compute device");
         float priority=0.5f;
         vk::DeviceQueueCreateInfo qi({},family,1,&priority);
-        dev=phys.createDeviceUnique({{},1,&qi});
+        vk::DeviceCreateInfo info({},1,&qi);
+        vk::PhysicalDeviceTimelineSemaphoreFeatures feature;
+        if(raster && app.apiVersion>=VK_API_VERSION_1_2 && phys.getProperties().apiVersion>=VK_API_VERSION_1_2 && !std::getenv("VV_TZ_FENCE")){
+            vk::PhysicalDeviceFeatures2 supported;
+            supported.pNext=&feature;
+            phys.getFeatures2(&supported);
+            if(feature.timelineSemaphore)info.pNext=&feature;
+        }
+        dev=phys.createDeviceUnique(info);
+        if(feature.timelineSemaphore){
+            vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
+            vk::SemaphoreCreateInfo sem;
+            sem.pNext=&typeInfo;
+            timeline=dev->createSemaphoreUnique(sem);
+        }
         queue=dev->getQueue(family,0);
         name=phys.getProperties().deviceName.data();
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
@@ -181,10 +197,20 @@ struct Engine {
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
         cb.end();
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
-        dev->resetFences(*fence);
-        queue.submit(sub,*fence);
-        if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
-            throw std::runtime_error("Vulkan fence");
+        if(timeline){
+            ++sequence;
+            vk::TimelineSemaphoreSubmitInfo value(0,nullptr,1,&sequence);
+            sub.pNext=&value;sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&*timeline;
+            queue.submit(sub,vk::Fence{});
+            vk::SemaphoreWaitInfo wait({},1,&*timeline,&sequence);
+            if(dev->waitSemaphores(wait,UINT64_MAX)!=vk::Result::eSuccess)
+                throw std::runtime_error("Vulkan timeline");
+        }else{
+            dev->resetFences(*fence);
+            queue.submit(sub,*fence);
+            if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
+                throw std::runtime_error("Vulkan fence");
+        }
         v.submitWait+=trace::elapsed(submit);
         if(timestamps){
             uint64_t ticks[2]{};

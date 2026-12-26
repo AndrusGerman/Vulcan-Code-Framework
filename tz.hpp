@@ -20,7 +20,7 @@ struct Stats {
     uint64_t audited=0,mismatch=0;
     std::array<uint64_t,6> histogram{};
     double waitedMs=0;
-    bool wave=false,local=false,failed=false,cached=false;
+    bool timeline=false,wave=false,local=false,failed=false,cached=false;
 };
 // Immutable while VVenC workers are alive.
 inline bool fastRaster=false;
