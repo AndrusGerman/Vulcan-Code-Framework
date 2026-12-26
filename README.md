@@ -2,6 +2,22 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
+## Versión 0.6.2 · preparación paralela y búsqueda SIMD
+
+--flujo habilita una cola de tres imágenes entre el decodificador y VVenC. Para entradas YUV 4:2:0 de diez bits decodificadas a P010 o P016 se separan y desplazan las muestras mediante SSE2. La cola reserva aproximadamente 71 MiB adicionales en 4K. El contador input_wait_ms mide el tiempo que bloquea la entrada y simd_frames indica las imágenes que usaron esta conversión.
+
+--raster-simd reutiliza los costes horizontales y verticales de los vectores de movimiento y compara cuatro posiciones por llamada SIMD en CPU. Es incompatible con --tz, que sustituye esa misma búsqueda. En modo Vulkan sin --tz se ejecuta el shader de movimiento grueso del filtro temporal MCTF.
+
+Al comparar, --flujo y --raster-simd se aplican a ambos modos salvo si se especifica --control-serie. Este último compara el conversor anterior con la ruta híbrida completa. Para aislar el efecto de Vulkan hay que omitir --control-serie. --nvdec activa el decodificador de NVIDIA en ambas rutas. Video Encode no interviene. Un nombre de salida nuevo evita sobrescrituras.
+
+```powershell
+$video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'
+.\convertir.cmd $video comparacion.mkv --modo comparar --nvdec --inicio 1920 --segundos 4 --qp 30 --sin-perfil --flujo --raster-simd --control-serie --repetir 3
+.\convertir.cmd $video aislado.mkv --modo comparar --nvdec --inicio 1920 --segundos 4 --qp 30 --sin-perfil --flujo --raster-simd --repetir 3
+```
+
+En otra terminal, durante la conversión, ejecutar `.\motores.ps1 -Seconds 30 -Csv motores.csv`. Usa contadores de rendimiento de Windows en inglés, identifica el proceso por PID y recoge las muestras que expone el controlador. Las mediciones del monitor pueden afectar al rendimiento. Medir los tiempos por separado.
+
 ## Versión 0.6.0 · búsqueda TZ experimental
 
 El plan de validación y las etapas posteriores se encuentran en [PLAN.md](PLAN.md).

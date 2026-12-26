@@ -33,7 +33,7 @@ struct Options{
     string mode="comparar",preset="faster";
     int threads=16,kbps=4700,repeat=1,qp=30;
     double start=0,seconds=4;
-    bool pipeline=false,serialControl=false;
+    bool fastRaster=false,pipeline=false,serialControl=false;
     bool nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;
     int slots=1;

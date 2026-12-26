@@ -1,15 +1,58 @@
   // Only fixed rectangular scans may be parallelized. The diamond and star
   // refinements still depend on the best candidate of the previous round.
   auto tryRaster = [&](const SearchRange& range, int spacing) {
-    if(!::raster::active || !m_cDistParam.sadFourPositions || m_tzQueued ||
+    if((!::raster::active && !::raster::fastRaster) || !m_cDistParam.sadFourPositions || m_tzQueued ||
        range.right<range.left || range.bottom<range.top || spacing<=0) return false;
     const auto& org=m_cDistParam.org;
     unsigned cols=unsigned((range.right-range.left)/spacing+1);
     unsigned rows=unsigned((range.bottom-range.top)/spacing+1);
+    if(cols>768 || rows>768)return false;
+    if(!::raster::active){
+      // The bit price is separable before applying lambda. Keep the original
+      // row-major order, including candidates tied across row boundaries.
+      if(cols<8 || rows<4)return false;
+      unsigned xb[768];
+      for(unsigned i=0;i<cols;++i)
+        xb[i]=m_pcRdCost->getBitsOfVectorHor(range.left+int(i)*spacing,cStruct.imvShift);
+      const Pel* refs[4];
+      TZCandidate pending[4];
+      unsigned len=0;
+      Distortion best=cStruct.uiBestSad,bestSad=0;
+      TZCandidate winner{};
+      for(int y=range.top;y<=range.bottom;y+=spacing){
+        const auto yb=m_pcRdCost->getBitsOfVectorVer(y,cStruct.imvShift);
+        const Pel* row=cStruct.piRefY+ptrdiff_t(y)*cStruct.iRefStride;
+        for(unsigned i=0;i<cols;++i){
+          const auto price=m_pcRdCost->getCost(xb[i]+yb);
+          if(price>=best)continue;
+          int x=range.left+int(i)*spacing;
+          pending[len]={x,y,price,unsigned(spacing),0};
+          refs[len++]=row+x;
+          if(len==4){
+            Distortion sad[4];
+            ::trace::sad(true);
+            m_cDistParam.sadFourPositions(m_cDistParam,refs,sad);
+            for(int j=0;j<4;++j){
+              auto cost=sad[j]+pending[j].mvCost;
+              if(cost<best){
+                best=cost;bestSad=sad[j];winner=pending[j];
+                m_cDistParam.maximumDistortionForEarlyExit=best;
+              }
+            }
+            len=0;
+          }
+        }
+      }
+      if(best<cStruct.uiBestSad)xTZAcceptIfBetter(cStruct,winner,bestSad);
+      for(unsigned j=0;j<len;++j)m_tzQueue[j]=pending[j];
+      m_tzQueued=int(len);
+      xTZSearchFlush(cStruct);
+      return true;
+    }
+    if(!::raster::eligible(cols*rows))return false;
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
       org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
       unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth))};
-    if(!::raster::eligible(cols*rows) || cols>768 || rows>768)return false;
     for(unsigned x=0;x<cols;x++)job.xb[x]=m_pcRdCost->getBitsOfVectorHor(range.left+int(x)*spacing,cStruct.imvShift);
     for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(range.top+int(y)*spacing,cStruct.imvShift);
     for(unsigned i=0;i<=128;i++)job.price[i]=uint32_t(m_pcRdCost->getCost(i));

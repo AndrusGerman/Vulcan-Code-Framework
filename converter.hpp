@@ -70,6 +70,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::start(opt.profile);
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
+    raster::fastRaster=opt.fastRaster&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     Decoder d(opt);
@@ -141,7 +142,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     double wall=elapsed(begin);
     e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.ctx->codec->name},
-        {"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
+        {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},
         {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},

@@ -21,6 +21,7 @@ struct Stats {
     bool local=false,failed=false,cached=false;
 };
 // Immutable while VVenC workers are alive.
+inline bool fastRaster=false;
 inline bool hierarchical=false;
 inline bool active=false,audit=false;
 inline unsigned slots=1;

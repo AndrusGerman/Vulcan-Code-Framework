@@ -18,18 +18,19 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
     f<<"<section><table><tr><th>Pasada</th><th>Total (s)</th><th>FPS</th><th>Lectura y decode (s)</th><th>YUV (s)</th><th>VVenC (s)</th><th>Shader (ms)</th></tr>";
     int i=0;
     for(auto& r:runs){
-        f<<"<tr><td>"<<++i<<" · "<<r["mode"].get<string>()<<"</td>";
+        f<<"<tr><td>"<<++i<<" · "<<r["mode"].get<string>()<<(r["pipeline"].get<bool>()?" + flujo":"")<<(r["raster_simd"].get<bool>()?" + raster SIMD":"")<<"</td>";
         for(auto key:{"wall_ms","fps","decode_ms","copy_convert_ms","encode_api_ms"})
             f<<"<td>"<<r[key].get<double>()/(string(key)=="fps"?1:1000)<<"</td>";
         f<<"<td>";
         if(r["gpu"]["timed_batches"].get<int>()) f<<setprecision(3)<<r["gpu"]["shader_ms"].get<double>()<<setprecision(2);else f<<"—";
         f<<"</td></tr>";
     }
-    f<<"</table></section><p>El total incluye la preparación y la escritura del video. La unión del MKV y su verificación se realizan una sola vez, al final. El tiempo del shader está incluido en VVenC.</p>";
+    f<<"</table></section><p>El total incluye la preparación y la escritura del video. La unión del MKV y su verificación se realizan una sola vez, al final. El tiempo del shader está incluido en VVenC. Con flujo paralelo, la preparación de los fotogramas se solapa con VVenC.</p>";
     i=0;
     for(auto& r:runs){
         f<<"<details "<<(i==0?"open":"")<<"><summary>Pasada "<<(i+1)<<" · "<<r["mode"].get<string>()<<" · "<<r["wall_ms"].get<double>()/1000<<" s</summary>";
         ++i;
+        f<<"<p>Espera de entrada · "<<r["input_wait_ms"].get<double>()<<" ms. Fotogramas convertidos por SSE2 · "<<r["simd_frames"]<<".</p>";
         auto& v=r["gpu"];
         auto& tz=r["tz_gpu"];
         if(tz["enabled"].get<bool>()){
