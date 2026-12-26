@@ -236,7 +236,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         }
     }
     e.report["field"]={{"enabled",field::enabled},{"turbo",field::turbo},{"pictures",fsME.accepted},{"maps",fsME.maps},
-        {"rd_candidates",9ull*v.blocks*unsigned(field::enabled)},{"rtx50_subgroups",fsME.blackwell},{"guarded",fsME.guarded},{"preplanned",fsME.ahead},{"max_lead",fsME.maxLead},{"tree_nodes",fsME.nodes},{"tree_splits",fsME.branches},{"busy",fsME.dropped},{"device_local",fsME.local},{"scenes",std::vector<uint64_t>(fsME.scenes,fsME.scenes+3)},{"fanout",std::vector<uint64_t>(fsME.fanout,fsME.fanout+4)},{"classes",std::vector<uint64_t>(fsME.classes,fsME.classes+4)},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
+        {"rd_candidates",9ull*fsME.blocks*unsigned(field::enabled)},{"rtx50_subgroups",fsME.blackwell},{"guarded",fsME.guarded},{"preplanned",fsME.ahead},{"max_lead",fsME.maxLead},{"tree_nodes",fsME.nodes},{"tree_splits",fsME.branches},{"busy",fsME.dropped},{"device_local",fsME.local},{"scenes",std::vector<uint64_t>(fsME.scenes,fsME.scenes+3)},{"fanout",std::vector<uint64_t>(fsME.fanout,fsME.fanout+4)},{"classes",std::vector<uint64_t>(fsME.classes,fsME.classes+4)},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
         {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",field::seeds.load()},
         {"tighter",field::tightened.load()},{"fallback",field::fallback.load()},{"short_scans",field::reduced.load()},{"split_skips",field::splits.load()},{"rd_reused",field::rd.load()},{"leaves",field::leaves.load()},{"directional",field::directional.load()}};
     if(!fsME.preview.empty()){
@@ -271,7 +271,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"sao_resume",p.resumed.load()},{"dmvr_prefix_blocks",p.host.load()},{"dmvr_ready",p.readyDmvr.load()},
             {"dmvr_packets",p.dmvr},{"merged_packets",p.merged},{"peak_filter_jobs",p.peak}};
     }
-    if(opt.direct&&gpu)e.report["direct"]={{"dmvr_winners",filters::dmvrWinners.load()},{"dmvr_verified",filters::dmvrVerified.load()},{"unlimited",!opt.tzLimit}};
+    if(opt.direct&&gpu)e.report["direct"]={{"dmvr_winners",filters::dmvrWinners.load()},{"dmvr_verified",filters::dmvrVerified.load()},{"unlimited",!opt.tzLimit&&!opt.pictureQuota}};
     for(int i=1;i<filters::Size;i++){
         auto& m=filters::meters[i];
         if(!m.limit)continue;

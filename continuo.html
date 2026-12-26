@@ -1,0 +1,38 @@
+<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC · Banco 8.0</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1419;color:#e8eef0;font:16px/1.55 system-ui}main{max-width:980px;margin:auto;padding:4vw 5vw}header{border-top:4px solid #5edbc0;padding-top:16px;display:flex;justify-content:space-between;flex-wrap:wrap;color:#8ce3d3;letter-spacing:.12em;font:600 13px monospace}h1{font-size:clamp(29px,5vw,54px);letter-spacing:-.045em;line-height:1.08}h2{letter-spacing:-.025em;font-size:22px;margin:0 0 10px}p,small{color:#adbec9}button{color:inherit;background:none;border:1px solid #45606a;padding:10px 14px;font:inherit;cursor:pointer;border-radius:4px;margin:0 5px 5px 0}button[aria-pressed=true]{background:#b3f1df;color:#0c1419}article{padding:24px 0;border-bottom:1px solid #36444a}strong{color:#91e8cd}span{font-variant-numeric:tabular-nums}section{display:grid;grid-template-columns:105px auto 105px;gap:12px;align-items:center;padding:5px 0}section span:last-child{text-align:right}i{display:block;height:16px;background:#92b2ff;border-radius:2px}table{width:100%;border-collapse:collapse;margin:14px 0;font-variant-numeric:tabular-nums}td,th{padding:7px 4px;text-align:right;border-bottom:1px solid #263840}td:first-child,th:first-child{text-align:left}code{overflow-wrap:anywhere;font-size:12px;color:#adbec9}summary{cursor:pointer;color:#a4c1fb}footer{margin-top:28px} @media(max-width:520px){body{font-size:14px}section{grid-template-columns:82px auto 75px;gap:6px}main{padding:22px 16px}}
+</style>
+<main>
+<header><b>VULKANVVC / 8.0.0</b> RTX 5070 LAPTOP</header>
+<h1>CPU SIMD frente a Vulkan</h1>
+<p>VVC · QP 30 · 8 hilos · una pasada por motor · menos segundos es mejor</p>
+<nav id="nav"></nav><div id="plots"></div>
+<footer><b>Cómo interpretar la prueba</b>
+<p>Las barras muestran el tiempo de cada pasada, sin sumar el multiplexado ni la verificación final. Cada escena tiene su propia escala. El SHA-256 del flujo elemental coincide entre los motores comparados. La prueba corta usa los mismos fotogramas de referencia de la versión 7.2.</p>
+<p>Continuo 16 limita por imagen las cuadrículas TZ, las unidades DMVR y las CTU SAO. El resto se resuelve en SIMD. Sin cuota se mantienen los criterios de tamaño y disponibilidad. El preanálisis trabaja por imagen con referencias ya reconstruidas. La columna de trabajo útil cuenta fases de desbloqueo de bordes ejecutadas mientras había un resultado pendiente.</p></footer>
+</main>
+<script>
+const data=__MEASUREMENTS__
+const fmt=(n,d=0)=>Number(n).toLocaleString('es-ES',{minimumFractionDigits:d,maximumFractionDigits:d})
+const tabs=[['60 s · cuota 16',r=>r.frames>24],['24 fotogramas · cuota 16',r=>r.frames===24&&r.quota],['24 fotogramas · sin cuota',r=>!r.quota]]
+const plots=document.querySelector('#plots'),nav=document.querySelector('#nav')
+function draw(idx){
+ nav.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===idx))
+ plots.innerHTML=data.filter(tabs[idx][1]).map(r=>{
+  const values=[['CPU SIMD',r.simd,'#92b2ff'],['Continuo 8',r.v8,'#66d7b7']]
+  if(r.v72)values.push(['Lotes 7.2',r.v72,'#84949d'])
+  const max=Math.max(...values.map(x=>x[1])),pct=100*(r.v8/r.simd-1)
+  const bar=values.map(([name,n,c])=>'<section><span>'+name+'</span><i style="width:'+100*n/max+'%;background:'+c+'"></i><span>'+fmt(n,3)+' s</span></section>').join('')
+  return '<article><h2>'+r.film+' · '+r.resolution+'</h2><small>'+fmt(r.frames)+' fotogramas desde el minuto '+r.start/60+'</small>'+bar+
+  '<p><strong>Continuo tarda un '+fmt(Math.abs(pct),2)+' % '+(pct>0?'más':'menos')+' que SIMD.</strong> '+fmt(r.v8FPS,2)+' frente a '+fmt(r.simdFPS,2)+' fps.</p>'+
+  '<details><summary>'+fmt(r.total)+' envíos Vulkan · ver desglose</summary><table><tr><th>Etapa</th><th>Envíos</th><th>Trabajo útil</th></tr>'+
+  [['Preanálisis',r.frameDispatch,null],['TZ',r.tzDispatch,r.tzHelp],['DMVR',r.dmvrDispatch,r.dmvrHelp],['SAO',r.saoDispatch,null]].map(([s,n,t])=>'<tr><td>'+s+'</td><td>'+fmt(n)+'</td><td>'+(t===null?'—':fmt(t))+'</td></tr>').join('')+'</table>'+
+  '<p>DMVR entregó '+fmt(r.dmvrReady)+' de '+fmt(r.dmvrPackets)+' paquetes antes de bloquear el hilo. TZ necesitó esperar en '+fmt(r.tzPark)+' de '+fmt(r.tzGrids)+' cuadrículas. Se reanudaron '+fmt(r.saoResume)+' CTU SAO.</p>'+
+  '<p>'+fmt(r.tzResident)+' cuadrículas usaron referencias residentes. El caché de TZ evitó copiar '+fmt(r.tzSaved/1048576,1)+' MiB. El preanálisis reutilizó '+fmt(r.frameHits)+' planos.</p><code>SHA-256 · '+r.sha256+'</code></details></article>'
+ }).join('')
+}
+tabs.forEach(([title,filter],i)=>{let b=document.createElement('button');b.textContent=title;b.hidden=!data.some(filter);b.onclick=()=>draw(i);nav.append(b)})
+draw(tabs.findIndex(([,filter])=>data.some(filter)))
+</script></html>

@@ -210,5 +210,25 @@ foreach($variant in 'audit','live'){
         throw 'Auditoria de lotes'
     }
 }
+foreach($variant in 'audit','live'){
+    $flags=@()
+    if($variant -eq 'audit'){$flags+='--auditar-directo'}
+    & $exe $src "$dir/continuo-$variant.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil --continuo 16 @flags
+    if($LASTEXITCODE){throw "Continuo $variant"}
+    $pair=Get-Content "$dir/continuo-$variant.json" -Raw|ConvertFrom-Json
+    $v=$pair.runs[1]
+    $c=$v.continuous
+    if(!$pair.identical -or $v.sha256 -ne $hashDirect -or !$c.frame_dispatch -or !$c.frame_blocks -or
+       !$v.tz_gpu.grids -or !$v.overlap.dmvr_packets -or !$v.overlap.sao_resume -or
+       $v.overlap.sao_resume -ne $v.overlap.sao_yield -or $v.overlap.sao_resume -gt 16*$v.frames -or
+       $v.tz_gpu.grids -gt 16*$v.frames -or $v.overlap.dmvr_packets -gt 16*$v.frames -or
+       $c.dispatch_total -ne ($v.gpu.batches+$c.frame_dispatch+$v.filters.sao_all.batches+$v.filters.dmvr.batches)){
+        throw 'Cuotas, conteo o hash de Continuo'
+    }
+    if($variant -eq 'audit' -and (!$v.field.checked -or $v.field.wrong -or $v.tz_gpu.checked -ne $v.tz_gpu.candidates -or
+       $v.filters.dmvr.checked -ne $v.filters.dmvr.values -or $v.filters.sao_all.checked -ne $v.filters.sao_all.values)){
+        throw 'Auditoria de Continuo'
+    }
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
