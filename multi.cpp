@@ -81,4 +81,195 @@ struct Cache {
         stats.occupied=std::max<uint64_t>(stats.occupied,(stats.live+1)*j.org->data.size()*3);
     }
 };
+bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
+    int shape=0;
+    while(shape<4&&id>=m.offsets[shape+1])++shape;
+    int w=widths[shape],h=heights[shape],pitch=m.w;
+    int i=int(id-m.offsets[shape]),x=i%(pitch/w)*w,y=i/(pitch/w)*h;
+    const auto* org=j.org->data.data()+y*pitch+x;
+    const auto* ref=j.refs[r]->data.data()+y*pitch+x;
+    int dx=0,dy=0;
+    for(int pass=0;pass<3;pass++){
+        int side=pass==2?3:5,d=pass==0?8:pass==1?2:1,bx=dx,by=dy;
+        unsigned best=~0u;
+        for(int k=0;k<side*side;k++){
+            int u=dx+(k%side-side/2)*d,v=dy+(k/side-side/2)*d;
+            if(x+u<0||y+v<0||x+u+w>m.w||y+v+h>m.h)continue;
+            unsigned sad=0;
+            int n=pass?8:4;
+            for(int a=0;a<h;a+=h/n)for(int b=0;b<w;b+=w/n){
+                int aa=a*pitch+b,bb=aa+v*pitch+u;
+                int diff=org[aa]-ref[bb];
+                if(!pass)diff+=org[aa+1]+org[aa+pitch]+org[aa+pitch+1]-ref[bb+1]-ref[bb+pitch]-ref[bb+pitch+1];
+                sad+=std::abs(diff);
+            }
+            if(sad<best){best=sad;bx=u;by=v;}
+        }
+        dx=bx;dy=by;
+    }
+    unsigned s=0;
+    for(int a=0;a<h;a+=2)for(int b=0;b<w;b++)
+        s+=std::abs(org[a*pitch+b]-ref[(a+dy)*pitch+b+dx]);
+    return out.xy==unsigned(dx+32+64*(dy+32))&&out.score==s;
+}
+std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
+    auto m=std::make_shared<Map>();
+    m->poc=j.org->poc;m->w=j.org->w;m->h=j.org->h;
+    m->n=std::min<int>(engine.cacheSlots,int(j.refs.size()));
+    for(int i=0;i<m->n;i++)m->refs[i]=j.refs[i]->poc;
+    for(int i=0;i<5;i++)m->offsets[i+1]=m->offsets[i]+(m->w/widths[i])*(m->h/heights[i]);
+    const unsigned n=m->offsets[5],total=n*m->n;
+    if(total*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
+    m->data.resize(total);
+    auto& v=trace::vkdata;
+    auto start=trace::Clock::now();
+    cache.prepare(engine,j,*m);
+    v.upload+=trace::elapsed(start);
+    engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),65531,0},v);
+    auto read=trace::Clock::now();
+    std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
+    v.download+=trace::elapsed(read);engine.ms+=trace::elapsed(start);
+    ++engine.calls;engine.blocks+=total;++v.calls;v.blocks+=total;
+    ++stats.batches;stats.refs+=m->n;stats.peak=std::max<uint64_t>(stats.peak,m->n);
+    stats.grids+=total;
+    if(audit)for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i++){
+        if(i%127!=0&&i+1!=n)continue;
+        ++stats.checked;
+        if(!verify(j,*m,r,i,m->data[r*n+i]))++stats.errors;
+    }
+    return m;
+}
+void loop(){
+    try{
+        static const uint32_t code[]=
+#include "multi.inc"
+        ;
+        static std::unique_ptr<motionvk::Engine> owner;
+        static size_t previous=0;
+        static unsigned lastProfile=0;
+        bool cold=!owner||previous!=pixels||lastProfile!=profile;
+        if(cold){
+            owner.reset();
+            owner=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile);
+            previous=pixels;lastProfile=profile;
+        }
+        auto& e=*owner;
+        stats.slots=e.cacheSlots;stats.heap=e.heapBytes;stats.budget=e.budgetBytes;
+        stats.usage=e.usageBytes;stats.allocated=e.storageBytes;stats.local=e.input.local;
+        limit=e.cacheSlots;
+        trace::vkdata.gpu=e.name;trace::vkdata.setup=cold?e.setupMs:0;
+        {std::lock_guard<std::mutex> lock(mu);initialized=true;}
+        ready.notify_all();
+        Cache cache;
+        for(;;){
+            std::unique_lock<std::mutex> lock(mu);
+            ready.wait(lock,[]{return stop||!queue.empty();});
+            if(queue.empty())break;
+            auto job=std::move(queue.front());queue.pop_front();lock.unlock();
+            auto m=run(e,cache,job);
+            if(stats.errors)break;
+            auto& entry=entries[unsigned(m->poc)%64];
+            std::atomic_store(&entry.map,std::move(m));
+        }
+    }catch(const std::exception& ex){
+        stats.failed=true;
+        {std::lock_guard<std::mutex> lock(mu);initialized=true;}
+        ready.notify_all();
+        std::fprintf(stderr,"[multi] %s\n",ex.what());
+    }
+}
+}
+Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
+    active=on;audit=on&&verifyMode;profile=policy;
+    if(!on)return;
+    pixels=size_t((w+127)/128*128)*((h+127)/128*128);
+    stats={};stop=initialized=false;limit=4;
+    for(auto& e:entries)e.owner=-1;
+    for(auto& d:demand)d=0;
+    for(auto& c:hits)c=0;
+    late=missing=drops=saved=exact=queries=0;
+    worker=std::thread(loop);
+    if(audit){
+        std::unique_lock<std::mutex> lock(mu);
+        ready.wait(lock,[]{return initialized;});
+    }
+}
+void Session::finish(){
+    if(!worker.joinable())return;
+    {std::lock_guard<std::mutex> lock(mu);stop=true;}
+    ready.notify_one();worker.join();
+    queue.clear();recent.clear();
+    for(auto& e:entries)e.map.reset();
+}
+bool claim(int poc){
+    if(poc<0)return false;
+    auto& owner=entries[unsigned(poc)%64].owner;
+    int old=owner.load();
+    return old<poc&&owner.compare_exchange_strong(old,poc);
+}
+void schedule(int poc,Plane org,Ref* refs,int n){
+    if(!n){entries[unsigned(poc)%64].owner=-1;return;}
+    if(!org.buf||org.pitch<org.w||org.w<16||org.h<16||org.w>4096||org.h>2304||
+        (org.w|org.h)&1||size_t(org.w)*org.h>pixels){++drops;return;}
+    try{
+        // Freeze scores before sorting. Concurrent queries update demand.
+        uint64_t score[32]{};
+        int order[32]{};
+        for(int i=0;i<n;i++){
+            int d=refs[i].poc-poc;
+            score[i]=(demand[bucket(d)].load(std::memory_order_relaxed)+128)/(1+std::abs(d)/4);
+            order[i]=i;
+        }
+        std::stable_sort(order,order+n,[&](int a,int b){return score[a]>score[b];});
+        const unsigned cap=limit.load();
+        n=std::min(n,int(std::min(4u,cap)));
+        while(n>2&&score[order[n-1]]*16<score[order[0]])--n;
+        Job j;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            if(queue.size()>=3){++drops;return;}
+        }
+        j.org=std::make_shared<Frame>(poc,org);
+        for(int i=0;i<n;i++){
+            auto& f=refs[order[i]];
+            if(!f.image.buf||f.image.pitch<org.w)continue;
+            Image image;
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                for(auto& p:recent)if(p->poc==f.poc&&p->w==org.w&&p->h==org.h){image=p;break;}
+            }
+            if(!image){
+                image=std::make_shared<Frame>(f.poc,f.image);
+                std::lock_guard<std::mutex> lock(mu);
+                recent.push_front(image);
+                while(recent.size()>cap)recent.pop_back();
+            }
+            j.refs.push_back(image);
+        }
+        if(j.refs.empty()){++drops;return;}
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            if(queue.size()>=3){++drops;return;}
+            queue.push_back(std::move(j));
+        }
+        ready.notify_one();
+    }catch(const std::bad_alloc&){++drops;}
+}
+bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy,uint32_t& sad){
+    ++queries;demand[bucket(ref-poc)].fetch_add(1,std::memory_order_relaxed);
+    auto m=std::atomic_load(&entries[unsigned(poc)%64].map);
+    if(!m||m->poc!=poc){++late;return false;}
+    int r=0;
+    while(r<m->n&&m->refs[r]!=ref)++r;
+    if(r==m->n){++missing;return false;}
+    int t=w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
+    int bw=widths[t],bh=heights[t],cx=(x+w/2)/bw,cy=(y+h/2)/bh;
+    if(cx<0||cy<0||cx>=m->w/bw||cy>=m->h/bh){++missing;return false;}
+    auto v=m->data[r*m->offsets[5]+m->offsets[t]+cy*(m->w/bw)+cx];
+    dx=int(v.xy%64)-32;dy=int(v.xy/64)-32;
+    if(w==bw&&h==bh&&x==cx*bw&&y==cy*bh)sad=v.score;
+    ++hits[t==0?0:t==1||t==2?1:2];
+    return true;
+}
+}
 

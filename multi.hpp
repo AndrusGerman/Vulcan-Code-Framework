@@ -14,7 +14,7 @@ struct Stats {
 inline bool active=false,audit=false;
 inline unsigned profile=0;
 inline Stats stats;
-inline std::atomic<uint64_t> demand[65]{},hits[3]{},late{0},missing{0},drops{0},saved{0},queries{0};
+inline std::atomic<uint64_t> demand[65]{},hits[3]{},late{0},missing{0},drops{0},saved{0},exact{0},queries{0};
 inline int bucket(int d){return std::clamp(d,-32,32)+32;}
 struct Session {
  Session(bool on,bool verify,unsigned policy,int w,int h);
@@ -24,5 +24,5 @@ struct Session {
 };
 bool claim(int poc);
 void schedule(int poc,Plane org,Ref* refs,int n);
-bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy);
+bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy,uint32_t& sad);
 }
