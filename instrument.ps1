@@ -2,6 +2,20 @@ $lib='src/source/Lib'
 $prof="$lib/CommonLib/TimeProfiler.h"
 $header=Get-Content -Raw $prof
 $names=@([regex]::Matches($header,'E_\( (P_\w+)\s*\)')|ForEach-Object {$_.Groups[1].Value}) + @('P_TZ_INTEGER','P_FULL_INTEGER','P_MERGE_RD','P_MCTF_COARSE','P_MCTF_REFINED','P_GPU_HOST','P_MOTION_COMP','P_TZ_DIAMOND','P_TZ_GRID','P_TZ_STAR')
+# Track out-of-line methods. Nested stages charge only the innermost scope.
+foreach($cls in 'InterSearch','EncCu','IntraSearch','CABACWriter','EncSlice','EncAdaptiveLoopFilter'){
+    $path="$lib/EncoderLib/$cls.cpp"
+    $body=Get-Content -Raw $path
+    $methods=[regex]::Matches($body,"(?m)^(?:void|bool|int|double|unsigned|Distortion|uint32_t|uint64_t|CPelBuf) +${cls}::(\w+)\s*\([^;{}]*\)\s*(?:const\s*)?\{")
+    if(!$methods.Count){throw "No methods: $cls"}
+    for($j=$methods.Count-1;$j -ge 0;$j--){
+        $m=$methods[$j]
+        $label="F_${cls}_"+$m.Groups[1].Value
+        if($names -cnotcontains $label){$names+=$label}
+        $body=$body.Insert($m.Index+$m.Length,"`n  VV_TRACE($label);`n")
+    }
+    Set-Content $path ('#include "profile.hpp"'+"`n"+$body)
+}
 if ($names.Count -lt 40){throw 'Stage list changed'}
 Set-Content stages.inc (($names -join ",\n").Replace('\n',"`n")+",")
 Set-Content labels.inc ('"'+($names -join '","')+'"')
