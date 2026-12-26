@@ -42,6 +42,15 @@ Stats snapshot();
 struct Answer {unsigned index=0,sad=0; std::vector<uint32_t> costs;};
 inline unsigned perPicture=0;
 bool eligible(unsigned count,int poc);
-bool evaluate(const Grid&,Answer&);
+struct Request {
+    const Grid& g;
+    Answer* answer;
+    bool done=false,valid=false,pending=false;
+    Request(const Grid& grid,Answer& result):g(grid),answer(&result){}
+    Request(const Request&)=delete;
+    ~Request();
+    bool launch();
+    bool consume();
+};
 void checked(unsigned n,unsigned wrong);
 }

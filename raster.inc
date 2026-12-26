@@ -77,16 +77,15 @@
     }
     ::raster::Answer answer;
     auto& costs=answer.costs;
-    {
-      VV_TRACE(P_GPU_HOST);
-      if(!::raster::evaluate(job,answer))return false;
-    }
+    ::raster::Request request(job,answer);
+    if(!request.launch())return false;
     if(::raster::audit){
       unsigned bad=0;
       // SIMD normally exits once all four candidates have lost. During audit
       // compute complete costs in an isolated copy, leaving live bounds intact.
       auto full=m_cDistParam;
       full.maximumDistortionForEarlyExit=MAX_DISTORTION;
+      std::vector<uint32_t> oracle(costs.size());
       for(unsigned i=0;i<costs.size();i+=4){
         const Pel* refs[4];Distortion sad[4];
         for(unsigned k=0;k<4;k++){
@@ -94,10 +93,12 @@
           refs[k]=job.ref+(ix/cols)*spacing*job.refPitch+(ix%cols)*spacing;
         }
         full.sadFourPositions(full,refs,sad);
-        for(unsigned k=0;k<4&&i+k<costs.size();++k){
-          if(::raster::hierarchical && costs[i+k]==UINT32_MAX)costs[i+k]=uint32_t(sad[k]);
-          else bad+=sad[k]!=costs[i+k];
-        }
+        for(unsigned k=0;k<4&&i+k<costs.size();++k)oracle[i+k]=uint32_t(sad[k]);
+      }
+      if(!request.consume())return false;
+      for(unsigned k=0;k<costs.size();++k){
+        if(::raster::hierarchical && costs[k]==UINT32_MAX)costs[k]=oracle[k];
+        else bad+=oracle[k]!=costs[k];
       }
       uint64_t best=UINT64_MAX;
       unsigned winner=0;
@@ -111,6 +112,8 @@
       if(bad)return false;
     }
     {
+      VV_TRACE(P_GPU_HOST);
+      if(!request.consume())return false;
       unsigned k=answer.index;
       int x=range.left+int(k%cols)*spacing,y=range.top+int(k/cols)*spacing;
       auto mv=m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);

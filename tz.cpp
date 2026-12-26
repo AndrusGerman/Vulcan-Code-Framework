@@ -9,11 +9,7 @@
 #include <atomic>
 namespace raster {
 namespace {
-struct Job{
-    Grid g;
-    Answer* answer;
-    bool done=false,valid=false;
-};
+using Job=Request;
 std::mutex mu;
 std::condition_variable ready;
 std::deque<Job*> queue;
@@ -285,21 +281,28 @@ bool eligible(unsigned count,int poc){
     }
     return !limit||accepted.fetch_add(1)<limit;
 }
-bool evaluate(const Grid& g,Answer& out){
+bool Request::launch(){
+    auto& out=*answer;
     const unsigned count=g.columns*g.lines;
     if( g.w>128 || g.h>128 || g.shift>1 ||
        g.w%2 || g.h%(1u<<g.shift) || g.w+(g.columns-1)*g.step>768 ||
        g.h+(g.lines-1)*g.step>768)return false;
-    auto start=trace::Clock::now();
     if(audit)out.costs.resize(count);
-    Job me{g,&out};
-    struct Ticket { Ticket(){++inflight;} ~Ticket(){--inflight;} } ticket;
     std::unique_lock<std::mutex> lk(mu);
     if(stats.failed)return false;
-    queue.push_back(&me);
+    queue.push_back(this);
+    pending=true;++inflight;
     work.notify_one();
-    ready.wait(lk,[&]{return me.done;});
+    return true;
+}
+Request::~Request(){if(pending)consume();}
+bool Request::consume(){
+    if(!pending)return valid;
+    auto start=trace::Clock::now();
+    std::unique_lock<std::mutex> lk(mu);
+    ready.wait(lk,[&]{return done;});
+    pending=false;--inflight;
     stats.waitedMs+=trace::elapsed(start);
-    return me.valid;
+    return valid;
 }
 }
