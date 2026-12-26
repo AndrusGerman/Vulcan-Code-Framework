@@ -4,6 +4,8 @@ try {
 if(!(Test-Path src)){New-Item -ItemType Directory src | Out-Null}
 tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
+glslc --target-env=vulkan1.1 -O -DBW -mfmt=c field.comp -o field_bw.inc
+if($LASTEXITCODE){throw 'GLSL field BW'}
 glslc -O -mfmt=c field.comp -o field.inc
 if($LASTEXITCODE){throw 'GLSL field'}
 glslc -O -mfmt=c motion.comp -o motion.inc

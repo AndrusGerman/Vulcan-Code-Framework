@@ -1,4 +1,7 @@
 #version 450
+#ifdef BW
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#endif
 layout(local_size_x=64) in;
 layout(std430,binding=0) buffer Planes { uint src[]; };
 layout(std430,binding=1) writeonly buffer Maps { ivec4 outMV[]; };
@@ -88,6 +91,20 @@ void main(){
         }
         scores[lane]=(extra||i<width*width)?(sad<<7u)|(i==width*width/2?0u:64u)|lane:0xffffffffu;
         barrier();
+#ifdef BW
+        uint winner=subgroupMin(scores[lane]);
+        uint price=level==3?subgroupMin(prices[lane]):0u;
+        barrier();
+        if(gl_SubgroupInvocationID==0u){
+            scores[gl_SubgroupID]=winner;
+            prices[gl_SubgroupID]=price;
+        }
+        barrier();
+        if(lane==0u){
+            scores[0]=min(scores[0],scores[1]);
+            prices[0]=min(prices[0],prices[1]);
+        }
+#else
         for(uint s=32;s>0;s>>=1){
             if(lane<s){
                 scores[lane]=min(scores[lane],scores[lane+s]);
@@ -95,6 +112,7 @@ void main(){
             }
             barrier();
         }
+#endif
         if(lane==0u){
             int best=int(scores[0]&63u);
             if(level==1&&best==25)center=pred;

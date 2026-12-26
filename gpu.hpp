@@ -63,10 +63,10 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0){
         auto start=trace::Clock::now();
         vk::ApplicationInfo app;
-        if(raster)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
+        if(raster||bw)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
         int rank=-1;
         uint32_t family=0;
@@ -143,14 +143,17 @@ struct Engine {
         static const uint32_t waveCode[]=
 #include "wave.inc"
         ;
-        if(raster && app.apiVersion>=VK_API_VERSION_1_1 && phys.getProperties().apiVersion>=VK_API_VERSION_1_1){
+        if((raster||bw) && app.apiVersion>=VK_API_VERSION_1_1 && phys.getProperties().apiVersion>=VK_API_VERSION_1_1){
             vk::PhysicalDeviceSubgroupProperties sub;
             vk::PhysicalDeviceProperties2 props;
             props.pNext=&sub;phys.getProperties2(&props);
             wave=sub.subgroupSize==32 && bool(sub.supportedStages&vk::ShaderStageFlagBits::eCompute)
                  && bool(sub.supportedOperations&vk::SubgroupFeatureFlagBits::eArithmetic)
                  && !std::getenv("VV_TZ_PORTABLE");
-            if(wave){custom=waveCode;bytes=sizeof(waveCode);}
+            if(bw){
+                wave=wave&&phys.getProperties().vendorID==0x10de&&name.find("RTX 50")!=std::string::npos;
+                if(wave){custom=bw;bytes=bwBytes;}
+            }else if(wave){custom=waveCode;bytes=sizeof(waveCode);}
         }
         auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);

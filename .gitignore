@@ -7,6 +7,7 @@
 /ffmpeg/
 /motion.inc
 /field.inc
+field_bw.inc
 /tz.inc
 /wave.inc
 /filters.inc

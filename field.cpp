@@ -100,7 +100,11 @@ void work(){
         static const uint32_t code[]=
 #include "field.inc"
         ;
-        s.engine=std::make_unique<motionvk::Engine>(false,code,sizeof(code));
+        static const uint32_t bw[]=
+#include "field_bw.inc"
+        ;
+        s.engine=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,bw,sizeof(bw));
+        s.stats.blackwell=s.engine->wave;
         auto& engine=*s.engine;
         if(!s.audit){
             std::lock_guard<std::mutex> lock(s.mu);

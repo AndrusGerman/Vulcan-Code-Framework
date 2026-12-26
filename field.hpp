@@ -20,7 +20,7 @@ struct Stats {
     uint64_t scenes[3]{};
     uint64_t fanout[4]{};
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
-    bool local=false,failed=false;
+    bool blackwell=false,local=false,failed=false;
     double copyMs=0;
     int sample=-1,reference=-1;
     unsigned moving=0,cols=0,rows=0;
