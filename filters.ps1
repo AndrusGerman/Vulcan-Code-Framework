@@ -64,7 +64,7 @@ $k=$t.IndexOf('    // The kernels leave the rows',$j)
 if($j -lt 0 -or $k -lt 0){throw 'Transform layout'}
 $t=$t.Insert($k,@'
     }
-    if(!coeffVk.empty())for(int q=0;q<64;q++){
+    if(!coeffVk.empty())for(int q=0;q<width*height;q++){
       if(::filters::audit)tmeter.check(coeffVk[q],dstCoeff.buf[q]);
       dstCoeff.buf[q]=coeffVk[q];
     }
@@ -72,18 +72,24 @@ $t=$t.Insert($k,@'
 '@)
 $t=$t.Insert($j,@'
     std::vector<int> coeffVk;
-    auto& tmeter=::filters::meters[::filters::Transform];
-    if(width==8 && height==8 && !skipWidth && !skipHeight && bitDepth==10 &&
+    auto transformKind=width==8?::filters::Transform:(width==16?::filters::Tr16 : ::filters::Tr32);
+    auto& tmeter=::filters::meters[transformKind];
+    if((width==8||width==16||width==32) && height==width && !skipWidth && !skipHeight && bitDepth==10 &&
        shift_1st>0 && shift_2nd>0 && trTypeHor>=0 && trTypeHor<=2 && trTypeVer>=0 && trTypeVer<=2 && tmeter.take()){
       std::vector<int16_t> data;
-      ::filters::pack(data,resiBuf,resiStride,8,8);
+      ::filters::pack(data,resiBuf,resiStride,width,height);
       for(int type:{trTypeHor,trTypeVer}){
-        const auto& mat=type==DCT2?g_trCoreDCT2P8[TRANSFORM_FORWARD]:
-                       type==DST7?g_trCoreDST7P8[TRANSFORM_FORWARD]:g_trCoreDCT8P8[TRANSFORM_FORWARD];
-        for(int k=0;k<8;k++)for(int j=0;j<8;j++)data.push_back(int16_t(mat[k][j]));
+        auto appendMatrix=[&](const auto& a,const auto& b,const auto& c){
+          const auto& mat=type==DCT2?a:(type==DST7?b:c);
+          for(int k=0;k<width;k++)for(int j=0;j<width;j++)
+            data.push_back(int16_t(mat[TRANSFORM_FORWARD][k][j]));
+        };
+        if(width==8)appendMatrix(g_trCoreDCT2P8,g_trCoreDST7P8,g_trCoreDCT8P8);
+        if(width==16)appendMatrix(g_trCoreDCT2P16,g_trCoreDST7P16,g_trCoreDCT8P16);
+        if(width==32)appendMatrix(g_trCoreDCT2P32,g_trCoreDST7P32,g_trCoreDCT8P32);
       }
-      coeffVk.resize(64);
-      if(!::filters::run(::filters::Transform,data,shift_1st,shift_2nd,1,coeffVk))coeffVk.clear();
+      coeffVk.resize(width*height);
+      if(!::filters::run(transformKind,data,shift_1st,shift_2nd,1,coeffVk))coeffVk.clear();
     }
     if(coeffVk.empty()||::filters::audit){
 

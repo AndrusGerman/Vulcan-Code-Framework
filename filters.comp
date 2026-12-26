@@ -45,18 +45,18 @@ void main(){
         }
         dst[outBase+lane]=sum;
     }
-    if(pc.kind==3){
-        // Signed 8x8 residual, followed by horizontal and vertical matrices.
-        if(lane<64){
+    if(pc.kind==3||pc.kind==5||pc.kind==6){
+        int n=pc.kind==3?8:(pc.kind==5?16:32),size=n*n;
+        for(int q=lane;q<size;q+=128){
             int sum=1<<(w-1);
-            for(int k=0;k<8;k++)sum+=pel((lane/8)*8+k)*pel(64+(lane%8)*8+k);
-            tmp[lane]=sum>>w;
+            for(int k=0;k<n;k++)sum+=pel((q/n)*n+k)*pel(size+(q%n)*n+k);
+            tmp[q]=sum>>w;
         }
         barrier();
-        if(lane<64){
+        for(int q=lane;q<size;q+=128){
             int sum=1<<(h-1);
-            for(int k=0;k<8;k++)sum+=tmp[k*8+lane%8]*pel(128+(lane/8)*8+k);
-            dst[outBase+lane]=sum>>h;
+            for(int k=0;k<n;k++)sum+=tmp[k*n+q%n]*pel(2*size+(q/n)*n+k);
+            dst[outBase+q]=sum>>h;
         }
     }
     if(pc.kind==4){

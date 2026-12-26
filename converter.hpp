@@ -82,6 +82,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
     filters::meters[filters::Transform].reset(gpu?opt.transform:0);
     filters::meters[filters::Sao].reset(gpu?opt.sao:0);
+    filters::meters[filters::Tr16].reset(gpu?opt.transform16:0);
+    filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -157,7 +159,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
-    const char* labels[]={"","fraction","dmvr","transform8","sao"};
+    const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32"};
     for(int i=1;i<filters::Size;i++){
         auto& m=filters::meters[i];
         if(!m.limit)continue;

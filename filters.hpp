@@ -4,7 +4,7 @@
 #include <vector>
 #include <cstring>
 namespace filters {
-enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Size };
+enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Size };
 struct Meter {
     std::atomic<unsigned> issued{0};
     std::atomic<uint64_t> values{0},checked{0},errors{0};
