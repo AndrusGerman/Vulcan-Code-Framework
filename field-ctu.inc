@@ -1,4 +1,5 @@
-  if(::regional::device)::field::bind(cs.slice->poc);
+#include "multi-feed.inc"
+  if(::regional::device&&!::multi13::active)::field::bind(cs.slice->poc);
   else if(::field::enabled){
     int poc=cs.slice->poc;
     if((!::coop::adaptive||!::coop::budget||poc%4==0)&&!cs.slice->isIntra() && !(ctuRsAddr%64) && ::field::wanted(poc)){

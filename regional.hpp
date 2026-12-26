@@ -1,6 +1,7 @@
 #pragma once
 #include "bounds.hpp"
 #include "resident.hpp"
+#include "multi.hpp"
 #include <atomic>
 #include <algorithm>
 #include <chrono>

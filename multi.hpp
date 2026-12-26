@@ -1,0 +1,28 @@
+#pragma once
+#include "resident.hpp"
+#include <algorithm>
+#include <array>
+namespace multi13 {
+using resident12::Plane;
+struct Ref {int poc;Plane image;};
+struct Stats {
+ uint64_t batches=0,refs=0,peak=0,grids=0,uploads=0,reuse=0,evicted=0,bytes=0,checked=0,errors=0;
+ uint64_t heap=0,budget=0,allocated=0,usage=0,occupied=0,reloads=0,full=0,duplicates=0;
+ unsigned slots=0,live=0;
+ bool local=false,failed=false;
+};
+inline bool active=false,audit=false;
+inline unsigned profile=0;
+inline Stats stats;
+inline std::atomic<uint64_t> demand[65]{},hits[3]{},late{0},missing{0},drops{0},saved{0},queries{0};
+inline int bucket(int d){return std::clamp(d,-32,32)+32;}
+struct Session {
+ Session(bool on,bool verify,unsigned policy,int w,int h);
+ ~Session(){finish();}
+ void finish();
+ Session(const Session&)=delete;
+};
+bool claim(int poc);
+void schedule(int poc,Plane org,Ref* refs,int n);
+bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy);
+}
