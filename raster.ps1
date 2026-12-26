@@ -13,7 +13,19 @@ $text=Get-Content -Raw $file
 $text=$text.Replace('TZSearchStruct cStruct;', 'TZSearchStruct cStruct; cStruct.stableFrame=nullptr;').Replace('cStruct.piRefY        = buf.buf;', 'cStruct.piRefY = buf.buf; if(::raster::resident && refPic->isReconstructed.load())cStruct.stableFrame=refPic;')
 $at=$text.IndexOf('  // raster search if distance is too big')
 if($at -lt 0){throw 'Raster not found'}
-$text=$text.Insert($at,(Get-Content raster.inc -Raw)+"`n")
+$before=$text.LastIndexOf('  // start search',$at)
+if($before -lt 0){throw 'Diamond layout'}
+$text=$text.Insert($before,(Get-Content raster.inc -Raw)+"`n")
+$stop=$text.IndexOf('    if( bFirstSearchStop',$before)
+$text=$text.Insert($stop,@'
+    // Once a full scan is indicated, start it while larger radii
+    // are still being tested. Never speculate across a zero reset.
+    if(::raster::dense && !prepared && iDist>=iRaster && iDist<iSearchRange &&
+       cStruct.uiBestDistance>=unsigned(iRaster) && !(bNewZeroNeighbourhoodTest&&bTestZeroVector))
+      tryRaster(sr,iRaster,true);
+
+'@)
+$at=$text.IndexOf('  // raster search if distance is too big')
 foreach($r in 'localsr','sr'){
     $d=if($r -eq 'localsr'){'iWindowSize'}else{'iRaster'}
     $begin=$text.IndexOf("for( iStartY = $r.top;",$at)

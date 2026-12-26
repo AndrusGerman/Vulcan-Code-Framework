@@ -25,6 +25,7 @@ struct Grid {
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t ahead=0,usedAhead=0;
     uint64_t uploads=0,residentGrids=0;
     uint64_t distinctBatches=0,paddedSaved=0;
     uint64_t planned=0,parallelPictures=0,regional=0;
@@ -60,5 +61,12 @@ struct Request {
     bool launch();
     bool consume();
 };
+struct Plan {
+    Grid job;
+    Answer answer;
+    Request request;
+    explicit Plan(const Grid& in):job(in),request(job,answer){}
+};
+void predicted(bool used);
 void checked(unsigned n,unsigned wrong);
 }

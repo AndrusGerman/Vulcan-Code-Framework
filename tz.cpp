@@ -314,6 +314,10 @@ Stats snapshot(){
     for(size_t i=0;i<s.histogram.size();i++)s.histogram[i]=distribution[i].load();
     return s;
 }
+void predicted(bool used){
+    std::lock_guard<std::mutex> lk(mu);
+    if(used)++stats.usedAhead;else ++stats.ahead;
+}
 void checked(unsigned n,unsigned wrong){
     std::lock_guard<std::mutex> lk(mu);
     stats.audited+=n;stats.mismatch+=wrong;

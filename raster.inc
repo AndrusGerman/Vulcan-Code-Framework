@@ -1,6 +1,7 @@
   // Only fixed rectangular scans may be parallelized. The diamond and star
   // refinements still depend on the best candidate of the previous round.
-  auto tryRaster = [&](const SearchRange& range, int spacing) {
+  std::unique_ptr<::raster::Plan> prepared;
+  auto tryRaster = [&](const SearchRange& range, int spacing, bool ahead=false) {
     if((!::raster::active && !::raster::fastRaster) || !m_cDistParam.sadFourPositions || m_tzQueued ||
        range.right<range.left || range.bottom<range.top || spacing<=0) return false;
     const auto& org=m_cDistParam.org;
@@ -73,7 +74,10 @@
       xTZSearchFlush(cStruct);
       return true;
     };
-    if(!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc))return scanCPU(range.bottom);
+    const bool reuse=prepared && !ahead && spacing==iRaster &&
+      range.left==sr.left && range.top==sr.top && range.bottom==sr.bottom && range.right==sr.right;
+    if(!reuse && (!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc)))
+      return ahead?false:scanCPU(range.bottom);
     // Start the suffix first. Resolve the prefix on this worker while the
     // queue is running. Strict comparison preserves the earlier winner.
     unsigned prefix=::raster::inter && cols>=8 && rows>=8 ? rows/2 : 0;
@@ -110,10 +114,20 @@
         if(cost<job.seed)job.seed=uint32_t(cost);
       }
     }
-    ::raster::Answer answer;
+    ::raster::Answer localResult;
+    auto& answer=reuse?prepared->answer:localResult;
     auto& costs=answer.costs;
-    ::raster::Request request(job,answer);
-    if(!request.launch())return false;
+    ::raster::Request localRequest(job,answer);
+    auto& request=reuse?prepared->request:localRequest;
+    if(ahead){
+      auto next=std::make_unique<::raster::Plan>(job);
+      if(!next->request.launch())return false;
+      prepared=std::move(next);
+      ::raster::predicted(false);
+      return true;
+    }
+    if(reuse)::raster::predicted(true);
+    else if(!request.launch())return false;
     if(prefix)scanCPU(gpuTop-spacing);
     if(::raster::audit){
       unsigned bad=0;
