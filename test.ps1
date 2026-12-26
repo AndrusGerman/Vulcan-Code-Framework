@@ -293,5 +293,12 @@ foreach($age in 'current','1-3','4-11'){
     $total+=$t.plain.count
 }
 if(!$total){throw 'Sin muestras de predictores'}
+& $exe $src "$dir/bounds.mkv" --modo comparar --verificar-cotas --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+if($LASTEXITCODE){throw 'Cotas Vulkan'}
+$pair=Get-Content "$dir/bounds.json" -Raw|ConvertFrom-Json
+$b=$pair.runs[1].bounds
+if(!$pair.identical -or $pair.runs[1].sha256 -ne $hashDirect -or !$b.checked -or $b.checked -ne $b.gpu_candidates -or
+   !$b.sad.pairs -or $b.sad.pairs -gt $b.baseline.pairs -or $b.sad.calls+$b.skipped_groups -ne $b.baseline.calls -or
+   $b.failed -or $b.errors){throw 'Verificacion SAD'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

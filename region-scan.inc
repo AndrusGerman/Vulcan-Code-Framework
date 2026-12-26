@@ -14,8 +14,28 @@
             pos.x+int(org.width)/2,pos.y+int(org.height)/2,dx,dy,parentX,parentY,age);
           if(hinted)++::regional::hits;else ++::regional::misses;
         }
+        thread_local ::bounds::Values limits;
+        bool prune=false;
+        const int sampleStep=1<<m_cDistParam.subShift;
+        if(::bounds::enabled&&cols*rows>=512&&org.width>=32&&org.height>=16&&
+           org.height%(2*sampleStep)==0&&org.width%2==0&&m_cDistParam.bitDepth<=10&&
+           m_cDistParam.cur.stride==cStruct.iRefStride&&lastRow==range.bottom){
+          ::bounds::Grid g{cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
+            int(cStruct.iRefStride),int(org.width),int(org.height),int(cols),int(rows),spacing,sampleStep,
+            int(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth))};
+          g.source(org.buf,org.stride);
+          prune=::bounds::compute(g,limits);
+        }
+        bool live=true;
+        ::regional::Pixels counted{},baseline{};
+        unsigned skipped=0,lanes=0;
         struct Result {Distortion total,sad;int x,y;bool tighter;unsigned groups=0;bool exact=false;};
         auto evaluate=[&](bool seed,int px,int py,Distortion ideal){
+          const bool primary=live;
+          live=false;
+          struct MeterScope { ~MeterScope(){::regional::meter=nullptr;} } scope;
+          if(::regional::pixels && (primary||::bounds::verify))
+            ::regional::meter=primary?&counted:&baseline;
           auto param=m_cDistParam;
           Result out{startCost,0,0,0,false};
           Distortion ceiling=std::min<Distortion>(startCost,ideal);
@@ -50,6 +70,15 @@
                 low=std::min(low,price[k]);
               }
               if(low>=out.total||low>ceiling)continue;
+              if(primary&&prune){
+                const auto* bound=limits.data()+((y-range.top)/spacing)*cols+i;
+                unsigned j=0;
+                for(;j<n;j++){
+                  const auto floor=uint64_t(bound[j])+price[j];
+                  if(floor<out.total&&floor<=ceiling)break;
+                }
+                if(j==n){++skipped;lanes+=n;continue;}
+              }
               param.maximumDistortionForEarlyExit=std::min(ceiling,out.total)-low;
               ::trace::sad(true);
               if(::regional::study)++out.groups;
@@ -70,7 +99,16 @@
         if(pass!=::regional::epoch){pass=::regional::epoch;sequence=0;}
         if(hinted)++sequence;
         Result best{};
-        if(hinted&&::regional::study&&(sequence%16)==1){
+        if(::bounds::enabled||::regional::pixels){
+          best=evaluate(hinted,dx,dy,startCost);
+          if(::regional::pixels)::regional::actual.add(counted);
+          if(prune){::bounds::skip+=skipped;::bounds::skippedLanes+=lanes;}
+          if(::bounds::verify){
+            const auto ref=evaluate(hinted,dx,dy,startCost);
+            ::regional::control.add(baseline);
+            if(best.total!=ref.total||best.sad!=ref.sad||best.x!=ref.x||best.y!=ref.y)++::regional::pairedErrors;
+          }
+        }else if(hinted&&::regional::study&&(sequence%16)==1){
           // Rotate across the same reconstructed references, actual lambda,
           // original incumbent and unmodified distortion parameters.
           const int x[]={0,dx,parentX,0,cStruct.iBestX};

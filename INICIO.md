@@ -1,4 +1,6 @@
-# VulkanVVC Studio 10.1.0 · Windows x64
+# VulkanVVC Studio 11.0.0 · Windows x64
+
+**Comparar cotas** y **Vulkan cotas** activan el descarte experimental por sumas de cuadrantes. Consulta COTAS-1100.md para repetir las pruebas con cotas.ps1. CPU regional sigue siendo la opción más rápida en las películas medidas.
 
 **Investigación regional**. Usa investigar.ps1 para medir el arranque y comparar cinco estrategias de búsqueda. La opción --reusar-vk conserva el motor entre rondas regionales del mismo proceso. Consulta INVESTIGACION-101.md para interpretar las pruebas.
 

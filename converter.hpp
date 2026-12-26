@@ -90,6 +90,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     regional::reset((gpu&&opt.regional10)||opt.regionalCpu,gpu&&opt.regional10,opt.fieldAudit);
     regional::study=regional::device&&opt.study;
     regional::retain=regional::device&&opt.retainVk;
+    regional::pixels=regional::active&&(opt.meter||opt.checkLimits);
+    bounds::reset(regional::active&&opt.limits,regional::device&&opt.limits,regional::active&&opt.checkLimits);
     regional::Schedule schedule;
     field::Session analysis(gpu&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
@@ -270,6 +272,19 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
     if(regional::active){
+        require(!bounds::errors,"Discrepancia en cotas Vulkan");
+        if(bounds::verify)require(bounds::checked&&!bounds::fail,"Falta validar cotas");
+        if(bounds::enabled||regional::pixels){
+            auto counts=[](const regional::Counts& c)->json{
+                return {{"pairs",c.pairs.load()},{"full",c.full.load()},{"calls",c.calls.load()},{"early",c.early.load()}};
+            };
+            e.report["bounds"]={{"active",bounds::enabled},{"grids",bounds::grids.load()},{"candidates",bounds::tested.load()},
+                {"skipped_groups",bounds::skip.load()},{"skipped_candidates",bounds::skippedLanes.load()},
+                {"gpu_grids",bounds::sent.load()},{"gpu_candidates",bounds::evaluated.load()},{"checked",bounds::checked.load()},
+                {"busy",bounds::busy.load()},{"device_local",bool(bounds::local.load())},{"errors",bounds::errors.load()},
+                {"worker_ms",bounds::elapsed.load()/1e6},{"failed",bounds::fail.load()},{"bytes",bounds::upload.load()},
+                {"sad",counts(regional::actual)},{"baseline",counts(regional::control)}};
+        }
         require(!regional::pairedErrors,"Discrepancia en busqueda regional");
         if(opt.fieldAudit)require(fsME.validated==fsME.blocks*4&&fsME.blocks,"Auditoria de regiones incompleta");
         e.report["regional"]={{"device",regional::device},{"pairs",regional::snapshots.load()},
