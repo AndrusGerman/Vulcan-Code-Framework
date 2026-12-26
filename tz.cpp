@@ -78,22 +78,41 @@ struct Slot {
     // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
     struct Frame {uint64_t pass=0,pinned=0,last=0;int poc=0;const int16_t* ptr=nullptr;};
     Frame frames[4]{};
+    // Bounded frequency sketch, aged every 512 eligible windows.
+    struct Counter {uint64_t pass=0;int poc=0;unsigned uses=0;};
+    Counter frequency[128]{};
+    unsigned windows=0;
+    unsigned heat(int poc) const {
+        const auto& f=frequency[unsigned(poc)%128];
+        return f.pass==passId&&f.poc==poc?f.uses:0;
+    }
     unsigned locate(const Grid& g,unsigned width,unsigned height,int16_t* data,Result& r){
         if(!resident||!engine.wave||!engine.input.local||!g.frame||g.fw>4096||g.fh>2304||g.refPitch<=0)return 0;
         ptrdiff_t off=g.ref-g.frame;
         if(off<0)return 0;
         size_t y=off/g.refPitch,x=off%g.refPitch;
         if(x+width>g.fw||y+height>g.fh)return 0;
+        if(dense){
+            if(++windows%512==0)for(auto& entry:frequency)entry.uses/=2;
+            auto& entry=frequency[unsigned(g.refPOC)%128];
+            entry={passId,g.refPOC,heat(g.refPOC)+1};
+        }
         int id=-1;
         for(int i=0;i<4;++i){
             auto& f=frames[i];
             if(f.pass==passId&&f.ptr==g.frame&&f.poc==g.refPOC){id=i;break;}
-            if(f.pinned!=rows.epoch&&(id<0||f.last<frames[id].last))id=i;
+            if(f.pinned==rows.epoch)continue;
+            auto rank=[&](const Frame& a){
+                return std::make_pair(dense&&a.pass==passId?heat(a.poc):0u,a.last);
+            };
+            if(id<0||rank(f)<rank(frames[id]))id=i;
         }
         if(id<0)return 0;
         Frame& f=frames[id];
         unsigned base=(16u+12u*id)<<20;
         if(f.pass!=passId||f.ptr!=g.frame||f.poc!=g.refPOC){
+            // Cold references stay on the validated row cache.
+            if(dense && (heat(g.refPOC)<96 || (f.pass==passId && heat(g.refPOC)<=heat(f.poc))))return 0;
             for(unsigned j=0;j<g.fh;j++)
                 std::memcpy(data+base+4096*j,g.frame+j*g.refPitch,g.fw*2);
             engine.dispatch((g.fw+127)/128,(g.fh+1)/2,1,{base,g.fw,3,0},r.gpu);
