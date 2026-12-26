@@ -10,7 +10,16 @@
         bool hinted=false;
         if(::regional::device && cols*rows>=256 && org.width>=16){
           const auto pos=cu.lumaPos();
-          hinted=::field::project(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
+          if(::resident12::active){
+            if(cStruct.stableFrame){
+              const auto f=cStruct.stableFrame->getRecoBuf(COMP_Y);
+              const auto o=cu.slice->pic->getOrigBuf(COMP_Y);
+              hinted=::resident12::predict(cu.slice->poc,cStruct.stableFrame->getPOC(),
+                pos.x+int(org.width)/2,pos.y+int(org.height)/2,
+                {o.buf,int(o.stride),int(o.width),int(o.height)},
+                {f.buf,int(f.stride),int(f.width),int(f.height)},dx,dy);
+            }
+          }else hinted=::field::project(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
             pos.x+int(org.width)/2,pos.y+int(org.height)/2,dx,dy,parentX,parentY,age);
           if(hinted)++::regional::hits;else ++::regional::misses;
         }
@@ -99,7 +108,7 @@
         if(pass!=::regional::epoch){pass=::regional::epoch;sequence=0;}
         if(hinted)++sequence;
         Result best{};
-        if(::bounds::enabled||::regional::pixels){
+        if(::bounds::enabled||::regional::pixels||(::resident12::active&&!::resident12::audit)){
           best=evaluate(hinted,dx,dy,startCost);
           if(::regional::pixels)::regional::actual.add(counted);
           if(prune){::bounds::skip+=skipped;::bounds::skippedLanes+=lanes;}
