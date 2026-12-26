@@ -34,6 +34,33 @@ void gridSearch7(uint id,uint ref,ivec2 base){
     }
     barrier();
 }
+// Fractional costs are bilinear estimates, never reconstructed VVC samples.
+int bilinear7(uint slot,ivec2 q){
+    ivec2 a=q>>2,b=q&3;
+    int top=(4-b.x)*readPel(slot,a)+b.x*readPel(slot,a+ivec2(1,0));
+    int bot=(4-b.x)*readPel(slot,a+ivec2(0,1))+b.x*readPel(slot,a+1);
+    return ((4-b.y)*top+b.y*bot+8)>>4;
+}
+shared ivec2 quarter7;
+void refine7(uint id,uint ref,ivec2 base){
+    if(id==0u)quarter7=4*anchor7;
+    barrier();
+    for(int stepSize=2;stepSize>0;stepSize>>=1){
+        int i=int(id),cost=0;
+        ivec2 q=quarter7+ivec2(i%3-1,i/3-1)*stepSize;
+        if(i<9)for(int j=0;j<64;j+=2){
+            int k=j+((j>>3)&1);
+            cost+=abs(samples[k]-bilinear7(ref,4*(base+2+4*ivec2(k&7,k>>3))+q));
+        }
+        uint win=best7(id,i<9?2*cost:1000000);
+        if(id==0u){
+            int k=int(win&63u);
+            quarter7+=ivec2(k%3-1,k/3-1)*stepSize;
+            frac7=int(win>>6);
+        }
+        barrier();
+    }
+}
 void rings7(uint id,uint ref,ivec2 base){
     // Four axial points at r=1 and two eight-point stars at r=2 and 4.
     int i=int(id)-1;
@@ -47,4 +74,31 @@ void rings7(uint id,uint ref,ivec2 base){
         grid7=int(win>>6);
     }
     barrier();
+}
+// Fractional costs are bilinear estimates, never reconstructed VVC samples.
+int bilinear7(uint slot,ivec2 q){
+    ivec2 a=q>>2,b=q&3;
+    int top=(4-b.x)*readPel(slot,a)+b.x*readPel(slot,a+ivec2(1,0));
+    int bot=(4-b.x)*readPel(slot,a+ivec2(0,1))+b.x*readPel(slot,a+1);
+    return ((4-b.y)*top+b.y*bot+8)>>4;
+}
+shared ivec2 quarter7;
+void refine7(uint id,uint ref,ivec2 base){
+    if(id==0u)quarter7=4*anchor7;
+    barrier();
+    for(int stepSize=2;stepSize>0;stepSize>>=1){
+        int i=int(id),cost=0;
+        ivec2 q=quarter7+ivec2(i%3-1,i/3-1)*stepSize;
+        if(i<9)for(int j=0;j<64;j+=2){
+            int k=j+((j>>3)&1);
+            cost+=abs(samples[k]-bilinear7(ref,4*(base+2+4*ivec2(k&7,k>>3))+q));
+        }
+        uint win=best7(id,i<9?2*cost:1000000);
+        if(id==0u){
+            int k=int(win&63u);
+            quarter7+=ivec2(k%3-1,k/3-1)*stepSize;
+            frac7=int(win>>6);
+        }
+        barrier();
+    }
 }
