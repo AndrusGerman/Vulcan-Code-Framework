@@ -49,7 +49,7 @@ unsigned currentCTU();
 void reset();
 struct Session { Session();~Session();void finish();Session(const Session&)=delete; };
 Stats snapshot();
-struct Answer {unsigned index=0,sad=0; std::vector<uint32_t> costs;};
+struct Answer {unsigned index=0,sad=0,total=0; std::vector<uint32_t> costs;};
 inline unsigned perPicture=0;
 bool eligible(unsigned count,int poc);
 struct Request {

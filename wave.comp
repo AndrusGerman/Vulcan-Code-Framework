@@ -49,7 +49,7 @@ void main(){
         uint first=subgroupMin(best==lowest?win:0xffffffffu);
         uint pruned=pc.mode!=0u?subgroupAdd(skips):0u;
         if(lane==0u){
-            if(pc.mode!=0u)result[32u+row]=pruned;
+            if(pc.mode!=0u)result[32u+row]=pruned;else result[32u+row]=lowest;
             result[2u*row]=first;
             result[2u*row+1u]=src[base+first];
         }

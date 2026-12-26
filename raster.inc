@@ -221,7 +221,7 @@
         uint64_t total=uint64_t(costs[k])+m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
         if(total<best){best=total;winner=k;}
       }
-      bad+=winner!=answer.index || costs[winner]!=answer.sad;
+      bad+=winner!=answer.index || costs[winner]!=answer.sad || (!::raster::hierarchical&&best!=answer.total);
       ::raster::checked(unsigned(costs.size()),bad);
       if(bad)return false;
     }
@@ -230,7 +230,7 @@
       if(!request.consume())return false;
       unsigned k=answer.index;
       int x=range.left+int(k%cols)*spacing,y=gpuTop+int(k/cols)*spacing;
-      auto mv=m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
+      auto mv=::raster::hierarchical?m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift):Distortion(answer.total-answer.sad);
       if(mv<cStruct.uiBestSad)
         xTZAcceptIfBetter(cStruct,TZCandidate{x,y,mv,uint32_t(spacing),0},answer.sad);
     }

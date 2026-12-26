@@ -78,6 +78,7 @@ bool submit(Job** batch,unsigned n){
             auto& dst=batch[i]->output;
             std::memcpy(dst.data(),result,dst.size()*4);result+=dst.size();
         }
+        m.shaderMs+=metrics.device;
         ++dispatches[k];
         m.values+=out*(k==Fraction?2:1);m.ms+=trace::elapsed(t);
         ++engine.calls;engine.blocks+=groups;engine.ms+=trace::elapsed(t);
@@ -143,6 +144,11 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
 }
 void prepareFilters(){(void)filterEngine();}
 bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs){
+    struct Timer{
+        Kind k;
+        trace::Clock::time_point start=trace::Clock::now();
+        ~Timer(){meters[k].waitNs+=std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-start).count();}
+    } timer{k};
     Job me{k,src,x,y,groups,dst,refs};
     std::unique_lock<std::mutex> lk(mu);
     pending.push_back(&me);

@@ -68,14 +68,26 @@ void main(){
         }
         if(lane==0)dst[outBase+g]=tmp[0];
     }
-    if(pc.kind==2 && lane<25){
+    if(pc.kind==2){
+        if(lane<25){
         int dx=lane%5-2,dy=lane/5-2,stride=w+4,delta=dy*stride+dx;
         int sum=0;
         for(int y=0;y<h;y+=2)for(int x=0;x<w;x++){
             int pos=(y+2)*stride+x+2;
             sum+=abs(pel(pos+delta)-pel((h+4)*stride+pos-delta));
         }
+        int tail=2*(h+4)*stride;
+        // Centre cost is discounted by VVenC and wins ties, then raster order.
+        if(lane==12)sum=(pel(tail)&65535)|(pel(tail+1)<<16);
         dst[outBase+lane]=sum;
+        tmp[lane]=sum;
+        }
+        barrier();
+        if(lane==0){
+            int best=12;
+            for(int i=0;i<25;i++)if(tmp[i]<tmp[best])best=i;
+            dst[outBase+25]=best;
+        }
     }
     if(pc.kind==3||pc.kind==5||pc.kind==6){
         int n=pc.kind==3?8:(pc.kind==5?16:32),size=n*n;
@@ -97,6 +109,32 @@ void main(){
                 dst[outBase+size+q]=int((mag+bias)>>shift);
             }
         }
+    }
+    if(pc.kind==10){
+        // 4 orientations x 5 bins and 32 BO bands, then the same 52 differences.
+        if(lane<104)tmp[lane]=0;
+        barrier();
+        int sx=pel(0),sy=pel(1),bx=pel(2),by=pel(3),ex=pel(4),ey=pel(5);
+        int pitch=w+2;
+        for(int i=lane;i<bx*by;i+=128){
+            int x=i%bx,y=i/bx,at=10+(y+1)*pitch+x+1;
+            int v=pel(at),d=pel(10+(h+1)*pitch+y*w+x)-v;
+            int band=20+(v>>5);
+            atomicAdd(tmp[band],1);atomicAdd(tmp[52+band],d);
+            bool horiz=x>=sx&&x<ex;
+            bool vert=y>=sy&&y<ey;
+            for(int k=0;k<4;k++){
+                bool useBin=k==0?horiz:k==1?vert:y>0?(horiz&&y<ey):
+                    k==2?(x>=pel(6)&&x<pel(7)):(x>=pel(8)&&x<pel(9));
+                if(useBin){
+                    int off=k==0?1:k==1?pitch:k==2?pitch+1:pitch-1;
+                    int bin=5*k+2+sign(v-pel(at-off))+sign(v-pel(at+off));
+                    atomicAdd(tmp[bin],1);atomicAdd(tmp[52+bin],d);
+                }
+            }
+        }
+        barrier();
+        if(lane<104)dst[outBase+lane]=tmp[lane];
     }
     if(pc.kind==4){
         if(lane<64)tmp[lane]=0;

@@ -178,13 +178,14 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         auto& a=*jobs[j]->answer;
         if(hierarchical)r.pruned+=src[32+j];
         a.index=src[2*j];a.sad=src[2*j+1];
+        if(!hierarchical){a.total=src[32+j];if(a.total<a.sad)throw std::runtime_error("TZ cost overflow");}
         if(a.index>=jobs[j]->g.columns*jobs[j]->g.lines)throw std::runtime_error("Invalid TZ winner");
         if(audit)std::memcpy(a.costs.data(),src+48+meta[j*12+9],a.costs.size()*4);
     }
     gpu.download+=trace::elapsed(read);
     gpu.calls++;gpu.blocks+=n;
     engine.calls++;engine.blocks+=n;engine.ms+=trace::elapsed(t);
-    r.input+=size_t(pos)*2;if(hierarchical)r.input+=n*4;r.output=n*(hierarchical?12:8)+(audit?base*4:0);return r;
+    r.input+=size_t(pos)*2;if(hierarchical)r.input+=n*4;r.output=n*12+(audit?base*4:0);return r;
 }
 }
 namespace {

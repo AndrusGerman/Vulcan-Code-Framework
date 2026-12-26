@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstring>
 namespace filters {
-enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, Size };
+enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, SaoAll, Size };
 struct StripeStats {
     uint64_t batches=0,blocks=0,candidates=0,peak=0,uploaded=0,read=0,legacy=0;
     bool local=false;
@@ -104,12 +104,14 @@ struct Meter {
     std::atomic<unsigned> issued{0};
     std::atomic<uint64_t> values{0},checked{0},errors{0};
     unsigned limit=0;
-    double ms=0;
-    void reset(unsigned n){limit=n;cooldown=1;eligible=0;preferGpu=true;samples=0;cpuNs=gpuNs=0;issued=0;values=0;checked=0;errors=0;ms=0;}
+    double ms=0,shaderMs=0;
+    std::atomic<uint64_t> waitNs{0};
+    void reset(unsigned n){limit=n;waitNs=0;shaderMs=0;cooldown=1;eligible=0;preferGpu=true;samples=0;cpuNs=gpuNs=0;issued=0;values=0;checked=0;errors=0;ms=0;}
     void check(int a,int b){++checked;if(a!=b)++errors;}
 };
 inline Meter meters[Size];
 inline bool audit=false;
+inline std::atomic<uint64_t> dmvrWinners{0},dmvrVerified{0};
 struct Probe {
     using Clock=std::chrono::steady_clock;
     Meter* target=nullptr;

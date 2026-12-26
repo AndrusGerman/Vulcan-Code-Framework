@@ -39,7 +39,7 @@ void main(){
                 partial[lane]=partial[lane+n];idx[lane]=idx[lane+n];
             }
         }
-        if(lane==0u){if(pc.mode!=0u)result[32u+gl_WorkGroupID.y]=discarded[0];result[2u*gl_WorkGroupID.y]=idx[0];result[2u*gl_WorkGroupID.y+1u]=src[base+idx[0]];}
+        if(lane==0u){if(pc.mode!=0u)result[32u+gl_WorkGroupID.y]=discarded[0];else result[32u+gl_WorkGroupID.y]=partial[0];result[2u*gl_WorkGroupID.y]=idx[0];result[2u*gl_WorkGroupID.y+1u]=src[base+idx[0]];}
         return;
     }
     // Sample every fourth displacement on both axes first.

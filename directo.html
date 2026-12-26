@@ -1,0 +1,35 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VulkanVVC · Sustituciones directas</title>
+<style>
+body{background:#101922;color:#e8f0f7;max-width:1060px;margin:4vw auto;padding:0 4vw;font:16px/1.5 system-ui;font-variant-numeric:tabular-nums}h1{letter-spacing:-.04em;font-size:clamp(27px,4vw,46px);margin:14px 0}h2{font-size:20px}small{letter-spacing:.12em;color:#80e8c0}p,th,footer{color:#b6c8d9}section{background:#192738;border-radius:16px;padding:22px;margin:18px 0;overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:10px;text-align:right;border-bottom:1px solid #314357}th:first-child,td:first-child{text-align:left}select{background:#1c3044;color:inherit;padding:10px;border-radius:8px;font:inherit}b{color:#83e5bf}code{word-break:break-all}#times div{height:12px;background:#9ac7f8;border-radius:5px;margin:6px 0 14px}#times div:last-child{background:#ffbd85}
+</style>
+<small>VULKANVVC STUDIO　 /　 7.1</small><h1>Sustituciones directas en Vulkan</h1>
+<p>Comparativa con la CPU SIMD. Solo se incluyen pares cuyo flujo elemental de vídeo coincide por SHA-256. La auditoría agrega trabajo en CPU y se identifica en la tabla.</p>
+<section><table><thead><tr><th>Ensayo</th><th>Tamaño</th><th>Imágenes</th><th>Cupo por tipo</th><th>Auditoría</th><th>SIMD · s</th><th>Vulkan · s</th><th>Tiempo relativo</th></tr></thead><tbody id="summary"></tbody></table></section>
+<label>Detalle del ensayo　<select id="run"></select></label>
+<section><div id="times"></div>
+<h2>Coste por operación</h2>
+<table><thead><tr><th>Operación</th><th>Trabajos</th><th>Envíos</th><th>Shader · ms</th><th>Espera acumulada · ms</th></tr></thead><tbody id="ops"></tbody></table>
+<p id="explain"></p><p id="checks"></p>
+<b>Vídeo idéntico · SHA-256</b><br><code id="hash"></code></section>
+<footer>Las esperas suman intervalos simultáneos en distintos hilos. Para TZ se mide la espera al recoger el resultado. Para DMVR y SAO se mide la llamada al servicio Vulkan con cola, envío y lectura. Los tiempos de shader proceden de las marcas de tiempo de la GPU. No se deben sumar estas columnas para estimar el tiempo de conversión.</footer>
+<script>
+const data=__DATA__,el=x=>document.getElementById(x),fmt=(n,p=0)=>n==null?'—':n.toLocaleString('es-ES',{minimumFractionDigits:p,maximumFractionDigits:p});
+function row(id,cells){const r=el(id).insertRow();for(const v of cells)r.insertCell().textContent=v}
+data.forEach((s,i)=>{
+ el('run').add(new Option(s.Ensayo,i));
+ row('summary',[s.Ensayo,s.Resolucion,s.Frames,s.Limite||'Sin límite',s.Auditoria?'Sí':'No',fmt(s.CPU_s,3),fmt(s.Vulkan_s,3),fmt(s.Factor,2)+' ×'])
+});
+function render(){
+ const s=data[el('run').value];el('ops').replaceChildren();el('times').replaceChildren();
+ for(const [k,t] of [['CPU SIMD',s.CPU_s],['Vulkan',s.Vulkan_s]]){
+  const bar=document.createElement('div');bar.style.width=100*t/Math.max(s.CPU_s,s.Vulkan_s)+'%';
+  el('times').append(k+' · '+fmt(t,3)+' s',bar)
+ }
+ for(const k of ['TZ','DMVR','SAO'])row('ops',[k,fmt(s[k]),fmt(s['Envios_'+k]),fmt(s['Shader_'+k+'_ms'],2),fmt(s['Espera_'+k+'_ms'],2)]);
+ el('explain').textContent=fmt(s.Candidatos)+' candidatos en las cuadrículas TZ. Cada trabajo DMVR resuelve una ventana de 5 × 5. Cada trabajo SAO reúne las estadísticas de bandas y de cuatro orientaciones de borde.';
+ el('checks').textContent=s.Auditoria?'Comprobados en CPU · '+fmt(s.TZ_verificados)+' candidatos TZ, '+fmt(s.DMVR_verificados)+' ganadores DMVR y '+fmt(s.SAO_valores_verificados)+' valores SAO.':'Sin recálculo individual en CPU. Se comparó el vídeo completo del corte.';
+ el('hash').textContent=s.SHA256;
+}
+el('run').onchange=render;render()
+</script></html>

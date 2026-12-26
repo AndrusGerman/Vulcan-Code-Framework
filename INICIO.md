@@ -1,4 +1,16 @@
-# VulkanVVC Studio 7.0.0 · Windows x64
+# VulkanVVC Studio 7.1.0 · Windows x64
+
+**Comparar directo (512)** compara CPU SIMD y Vulkan con un máximo de 512 trabajos de cada tipo en la conversión. El motor usa la GPU para calcular el ganador de cuadrículas TZ, el ganador entero de DMVR y las cinco estadísticas SAO por bloque y componente. Para las llamadas restantes usa SIMD. La comparación exige igualdad del flujo elemental VVC. Esta opción sirve para probar equivalencia y medir el coste de los envíos.
+
+```powershell
+.\vulkanvvc.exe .\entrada.mkv .\prueba.mkv --modo comparar --directo 512 --auditar-directo --inicio 120 --segundos 1 --qp 30 --hilos 8 --sin-perfil
+.\vulkanvvc.exe .\entrada.mkv .\medida.mkv --modo comparar --directo 512 --inicio 120 --segundos 1 --qp 30 --hilos 8 --sin-perfil
+.\directo.ps1 -Informes .\prueba.json,.\medida.json -Destino .\informe
+```
+
+Con --directo 0 se elimina el cupo para operaciones compatibles. Empieza con un corte breve porque la sincronización puede aumentar mucho el tiempo. --modo vulkan evita la pasada CPU de referencia. --auditar-directo recalcula los resultados en CPU para detectar discrepancias. El ZIP incluye Directo710.html y DIRECTO-710.md.
+
+## Modos anteriores
 
 **Plan7 (experimental)** genera recomendaciones por región con un shader Vulkan. Puede cambiar el vídeo entre ejecuciones. CPU optimizada sigue seleccionada inicialmente. El modo Escenas conserva la política previa. Plan7 usa QP fijo, procesamiento en flujo, hasta dos referencias y un segmento.
 

@@ -110,6 +110,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::audit=opt.filterAudit;
     filters::meters[filters::Subpel].reset(gpu?opt.subpel:0);
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
+    filters::dmvrWinners=0;filters::dmvrVerified=0;
+    filters::meters[filters::SaoAll].reset(gpu&&opt.direct?opt.dmvr:0);
     filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
     filters::meters[filters::Transform].reset(gpu?opt.transform:0);
     filters::meters[filters::Sao].reset(gpu?opt.sao:0);
@@ -119,7 +121,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
     raster::Session scheduler;
     std::future<void> filterInit;
-    if(gpu&&(opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
+    if(gpu&&(opt.direct||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -250,17 +252,18 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"dispatch_ms",stripe.dispatchMs},{"checked",filters::stripeChecked.load()},{"errors",filters::stripeErrors.load()}};
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
-    const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel"};
+    const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    if(opt.direct&&gpu)e.report["direct"]={{"dmvr_winners",filters::dmvrWinners.load()},{"dmvr_verified",filters::dmvrVerified.load()},{"unlimited",!opt.tzLimit}};
     for(int i=1;i<filters::Size;i++){
         auto& m=filters::meters[i];
         if(!m.limit)continue;
         cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
-        if(opt.dynamicMode&&!m.values&&!m.errors&&!opt.filterAudit)continue;
+        if((opt.dynamicMode||opt.direct)&&!m.values&&!m.errors&&!opt.filterAudit)continue;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
             {"eligible",opt.classic?uint64_t(m.eligible.load()):filters::totalCount(i)},{"cooldown",opt.classic?1u:m.cooldown.load()},{"samples",m.samples.load()},
             {"decision",!opt.dynamicMode?"fixed":m.samples<8?"sampling":m.preferGpu?"gpu":"cpu"},
-            {"cpu_us",m.cpuNs/1000},{"gpu_us",m.gpuNs/1000},{"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
+            {"cpu_us",m.cpuNs/1000},{"gpu_us",m.gpuNs/1000},{"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms},{"shader_ms",m.shaderMs},{"worker_ms",m.waitNs.load()/1e6}};
     }
     if(filters::pyramidLimit){
         require(filters::pyramidValues>0&&!filters::pyramidFailures,"Piramide Vulkan sin actividad o con diferencias");

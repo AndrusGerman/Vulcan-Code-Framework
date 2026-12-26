@@ -74,8 +74,27 @@ $t=$t.Insert($j,@'
             std::vector<int16_t> input;
             for(const auto* ptr:{addrL0,addrL1})
               ::filters::pack(input,ptr-2*bilinearBufStride-2,bilinearBufStride,dx+4,dy+4);
-            costsVk.resize(25);
+            input.push_back(int16_t(minCost&65535));input.push_back(int16_t(minCost>>16));
+            costsVk.resize(26);
             if(!::filters::run(::filters::Dmvr,input,dx,dy,1,costsVk))costsVk.clear();probe.finish();
+          }
+          if(costsVk.empty()||probe.compare())
+
+'@)
+$tail=$t.IndexOf('          pSADsArray = &sadArray[',$j)
+if($tail -lt 0){throw 'DMVR winner layout'}
+$t=$t.Insert($tail,@'
+          if(!costsVk.empty()){
+            const int best=costsVk[25];
+            if(best<0||best>=25)THROW("DMVR Vulkan winner");
+            if(probe.compare()){
+              dm.check(best,(deltaMV[1]+2)*5+deltaMV[0]+2);
+              dm.check(costsVk[best],int(minCost));
+              ++::filters::dmvrVerified;
+            }
+            for(int i=0;i<25;i++)sadArray[i]=costsVk[i];
+            deltaMV[0]=best%5-2;deltaMV[1]=best/5-2;minCost=costsVk[best];
+            ++::filters::dmvrWinners;
           }
 
 '@)
@@ -87,7 +106,7 @@ $t=$t.Replace($needle,@'
               if(ver==0 && col==2)continue;
               int v=costsVk[(ver+2)*5+col];
               if(probe.compare())dm.check(v,int(pSADsArray[col]));
-              pSADsArray[col]=v;
+              // Keep the independent SIMD array intact through the winner check.
             }
 '@)
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
@@ -197,6 +216,13 @@ $m='src/source/Lib/EncoderLib/EncSampleAdaptiveOffset.cpp'
 $t=Get-Content $m -Raw
 $needle='        calcSaoStatisticsBo(width,endX,endY,srcLine,orgLine,srcStride,orgStride,channelBitDepth,count,diff);'
 if(!$t.Contains($needle)){throw 'SAO layout'}
+$start=$t.IndexOf('void EncSampleAdaptiveOffset::getBlkStats(')
+$loop=$t.IndexOf('  for(int typeIdx=0;', $start)
+$after=$t.IndexOf('void EncSampleAdaptiveOffset::deriveLoopFilterBoundaryAvailibility', $loop)
+$close=$t.LastIndexOf('}', $after)
+if($start -lt 0 -or $loop -lt 0 -or $close -lt $loop){throw 'SAO CTU layout'}
+$t=$t.Insert($close,"  if(!gpuStats.empty())consumeStats();`n")
+$t=$t.Insert($loop,(Get-Content sao-direct.inc -Raw)+"`n")
 $t=$t.Replace($needle,@'
         ::filters::Probe probe;
         auto& sm=::filters::meters[::filters::Sao];

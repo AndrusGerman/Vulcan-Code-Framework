@@ -44,7 +44,7 @@ foreach($case in 'compact','hierarchy'){
     $report=Get-Content -Raw "$dir/$case.json" | ConvertFrom-Json
     $v=$report.runs[1].tz_gpu
     if(!$report.identical -or $v.errors -or $v.slots -ne 2 -or $v.row_hits -lt 1 -or $v.grids -ne 320){throw "Resultados $case"}
-    if($case -eq 'compact' -and $v.output_bytes -ne 8*$v.grids){throw 'Salida compacta'}
+    if($case -eq 'compact' -and $v.output_bytes -ne 12*$v.grids){throw 'Salida compacta'}
     if($case -eq 'hierarchy' -and (!$v.hierarchy -or $v.pruned -lt 1 -or $v.checked -ne $v.candidates)){throw 'Poda TZ'}
 }
 & $exe $src "$dir/flow.mkv" --modo comparar --flujo --raster-simd --control-serie --segundos 2 --inicio 0.5 --hilos 4
@@ -54,7 +54,7 @@ if(!$flow.identical -or $flow.runs[0].pipeline -or !$flow.runs[1].pipeline -or !
 & $exe $src "$dir/filters.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --tr8 128 --sao 128 --tr16 128 --tr32 128 --sao-bo 128 --alf 128 --auditar-filtros
 if($LASTEXITCODE){throw 'Filtros GPU'}
 $filter=Get-Content -Raw "$dir/filters.json" | ConvertFrom-Json
-if(!$filter.identical -or $filter.runs[1].filters.dmvr.checked -ne (24*128)){throw 'DMVR'}
+if(!$filter.identical -or $filter.runs[1].filters.dmvr.checked -ne (26*128)){throw 'DMVR'}
 foreach($key in 'transform8','sao'){
     $metric=$filter.runs[1].filters.$key
     if($metric.checked -ne (128*64) -or $metric.errors -ne 0){throw "Auditoria $key"}
@@ -177,5 +177,20 @@ if(!$tiles -or $z.plan7.checked -ne $tiles -or $z.field.wrong -or
 # Tiny inputs may finish before the first Vulkan plan is consumed. Check live
 # decision queries on the real film benchmark, and validate every tile here.
 if($z.plan7.quick -gt $tiles -or $z.plan7.paired -gt $z.field.pictures){throw 'Limites del plan'}
+foreach($variant in 'audit','live'){
+    $flags=@()
+    if($variant -eq 'audit'){$flags+='--auditar-directo'}
+    & $exe $src "$dir/direct-$variant.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil --directo 256 @flags
+    if($LASTEXITCODE){throw "Directo $variant"}
+    $pair=Get-Content "$dir/direct-$variant.json" -Raw|ConvertFrom-Json
+    $v=$pair.runs[1]
+    if(!$pair.identical -or $v.direct.dmvr_winners -ne 256 -or $v.filters.sao_all.jobs -ne 256 -or
+       $v.tz_gpu.grids -ne 256 -or $v.tz_gpu.errors -or $v.filters.dmvr.errors -or $v.filters.sao_all.errors){throw 'Cobertura de sustituciones'}
+    if($variant -eq 'audit'){
+        if($v.tz_gpu.checked -ne $v.tz_gpu.candidates -or $v.filters.sao_all.checked -ne 104*256 -or
+           $v.direct.dmvr_verified -ne 256 -or $v.filters.dmvr.checked -ne 26*256){throw 'Auditoria directa'}
+        $hashDirect=$v.sha256
+    }elseif($v.sha256 -ne $hashDirect -or $v.filters.sao_all.checked -or $v.filters.dmvr.checked -or $v.tz_gpu.checked){throw 'Ruta directa sin auditoria'}
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
