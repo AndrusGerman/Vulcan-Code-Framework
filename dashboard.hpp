@@ -31,6 +31,11 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         f<<"<details "<<(i==0?"open":"")<<"><summary>Pasada "<<(i+1)<<" · "<<r["mode"].get<string>()<<" · "<<r["wall_ms"].get<double>()/1000<<" s</summary>";
         ++i;
         f<<"<p>Espera de entrada · "<<r["input_wait_ms"].get<double>()<<" ms. Fotogramas convertidos por SSE2 · "<<r["simd_frames"]<<".</p>";
+        if(r.contains("filters"))for(auto& item:r["filters"].items()){
+            auto& m=item.value();
+            f<<"<p><b>Vulkan · "<<item.key()<<"</b> · "<<m["batches"]<<" envíos · "<<m["checked"]
+             <<" comprobaciones · "<<m["errors"]<<" diferencias · "<<m["ms"].get<double>()<<" ms</p>";
+        }
         auto& v=r["gpu"];
         auto& tz=r["tz_gpu"];
         if(tz["enabled"].get<bool>()){

@@ -17,10 +17,11 @@ void main(){
             tmp[i]=sum>>6;
         }
         barrier();
-        for(int i=lane;i<w*h;i+=128){
-            int sum=32;
-            for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*tmp[i+k*w];
-            dst[g*w*h+i]=clamp(sum>>6,0,1023);
+        for(int i=lane*2;i<w*h;i+=256){
+            ivec2 sum=ivec2(32);
+            for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*ivec2(tmp[i+k*w],tmp[i+1+k*w]);
+            ivec2 pix=clamp(sum>>6,0,1023);
+            dst[(g*w*h+i)/2]=pix.x|(pix.y<<16);
         }
     }
     if(pc.kind==2 && lane<25){
@@ -31,5 +32,30 @@ void main(){
             sum+=abs(pel(pos+delta)-pel((h+4)*stride+pos-delta));
         }
         dst[lane]=sum;
+    }
+    if(pc.kind==3){
+        // Signed 8x8 residual, followed by horizontal and vertical matrices.
+        if(lane<64){
+            int sum=1<<(w-1);
+            for(int k=0;k<8;k++)sum+=pel((lane/8)*8+k)*pel(64+(lane%8)*8+k);
+            tmp[lane]=sum>>w;
+        }
+        barrier();
+        if(lane<64){
+            int sum=1<<(h-1);
+            for(int k=0;k<8;k++)sum+=tmp[k*8+lane%8]*pel(128+(lane/8)*8+k);
+            dst[lane]=sum>>h;
+        }
+    }
+    if(pc.kind==4){
+        if(lane<64)tmp[lane]=0;
+        barrier();
+        for(int i=lane;i<w*h;i+=128){
+            int v=pel(i),band=v>>5;
+            atomicAdd(tmp[band],1);
+            atomicAdd(tmp[32+band],pel(w*h+i)-v);
+        }
+        barrier();
+        if(lane<64)dst[lane]=tmp[lane];
     }
 }

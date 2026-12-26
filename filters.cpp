@@ -18,7 +18,7 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
         trace::Vulkan metrics;
         engine.dispatch(groups,1,1,{x,y,unsigned(k),0},metrics);
         std::memcpy(dst.data(),engine.output.ptr,dst.size()*4);
-        m.values+=dst.size();m.ms+=trace::elapsed(t);
+        m.values+=dst.size()*(k==Fraction?2:1);m.ms+=trace::elapsed(t);
         ++engine.calls;engine.blocks+=groups;engine.ms+=trace::elapsed(t);
         return true;
     }catch(const std::exception& e){
