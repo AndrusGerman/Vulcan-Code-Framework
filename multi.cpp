@@ -151,9 +151,13 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     cache.adapt(engine);
     cache.prepare(engine,j,*m);
     v.upload+=trace::elapsed(start);
-    engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),65531,0},v);
+    engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),autonomous?65530u:65531u,0},v);
     auto read=trace::Clock::now();
     std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
+    if(autonomous)for(auto& r:m->data){
+        stats.reusedSads+=r.score>>24;
+        r.score&=0x00ffffff;
+    }
     v.download+=trace::elapsed(read);engine.ms+=trace::elapsed(start);
     ++engine.calls;engine.blocks+=total;++v.calls;v.blocks+=total;
     ++stats.batches;stats.refs+=m->n;stats.peak=std::max<uint64_t>(stats.peak,m->n);

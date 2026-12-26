@@ -306,7 +306,7 @@ struct Engine {
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
-        if(p.block==65531){
+        if(p.block==65531||p.block==65530){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
             cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
@@ -314,6 +314,12 @@ struct Engine {
             cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
             p.step=1;
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            if(p.block==65530){
+                cb.dispatch(256,((p.w/16)*(p.h/16)+255)/256,nz);
+                cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+                p.step=2;
+                cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            }
         }
         if(p.block==65532){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;
