@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC · Prueba sostenida</title>
+<style>
+:root{color-scheme:dark;--mint:#78e7c5;--ice:#93baff;--muted:#a5b9ce}body{margin:4vw auto;max-width:1040px;padding:0 4vw;background:#0d1724;color:#eef6ff;font:16px/1.5 system-ui;font-variant-numeric:tabular-nums}h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.05em;margin:14px 0}h2{font-size:19px;margin:0 0 12px}small{letter-spacing:.1em;color:var(--mint)}section{padding:24px;border:1px solid #293e55;border-radius:16px;background:#162435;margin:18px 0;overflow:auto}p,footer{color:var(--muted);max-width:850px}button{background:#152234;color:inherit;border:1px solid #33475e;padding:12px 16px;border-radius:30px;font:inherit;cursor:pointer;margin:5px 5px 0 0}button[aria-pressed=true]{background:var(--mint);color:#0d1724}table{width:100%;text-align:right;border-collapse:collapse;white-space:nowrap}td,th{border-bottom:1px solid #344357;padding:9px 6px}th:first-child,td:first-child{text-align:left}th{color:var(--muted)}.bar{height:16px;border-radius:5px;margin:6px 0 16px}#cpu{background:var(--ice)}#gpu{background:var(--mint)}#delta{font-size:26px;color:var(--mint)}svg{width:100%;height:160px;background:#0d1724;border-radius:8px}#result{color:white}input{width:100%;accent-color:var(--mint)}
+</style>
+<small>VULKANVVC STUDIO　 /　 BANCO SOSTENIDO</small>
+<h1>CPU SIMD y Vulkan Escenas</h1>
+<p>Una codificación por motor y corte, con ocho hilos por defecto y QP 30. Escenas aplica recortes con pérdida. Las métricas de calidad se calculan después de cronometrar las conversiones.</p>
+<nav id="tabs"></nav>
+<section><h2 id="source"></h2><div id="delta"></div><p id="cpuLabel"></p><div id="cpu" class="bar"></div><p id="gpuLabel"></p><div id="gpu" class="bar"></div>
+<table><thead><tr><th>Motor</th><th>fps</th><th>Vídeo · MB</th><th>CPU · s</th><th>VMAF</th><th>PSNR · dB</th><th>SSIM</th></tr></thead><tbody id="values"></tbody></table></section>
+<section><h2>Pérdida VMAF frente a SIMD</h2><p id="quality"></p>
+<svg viewBox="0 0 900 160" preserveAspectRatio="none" role="img" aria-label="Pérdida media por ventana móvil de 24 imágenes">
+<path id="zero" stroke="#58708a"/><path id="limit" stroke="#ffb580" stroke-dasharray="7 6"/><path id="plot" fill="none" stroke="#78e7c5" stroke-width="2"/><path id="cursor" stroke="white"/></svg>
+<input type="range" min="0" id="frame" aria-label="Ventana de fotogramas"><div id="detail"></div>
+<p>La línea naranja marca el límite por ventana. Los valores positivos indican una reducción de calidad. La evaluación sobre señal HDR es orientativa.</p><b id="result"></b></section>
+<section><h2>Actividad del motor híbrido</h2><div id="activity"></div></section>
+<footer>El tiempo de CPU acumula todos los hilos. La selección de calidad compara dos salidas y conserva ambas. El tiempo de conversión excluye la evaluación de calidad y el empaquetado final.</footer>
+<script>
+const rows=__ROWS__,el=id=>document.getElementById(id),fmt=(n,p=2)=>typeof n==='number'?n.toLocaleString('es-ES',{minimumFractionDigits:p,maximumFractionDigits:p}):n;
+function render(i){
+ const r=rows[i],a=r.SIMD,b=r.Vulkan,q=r.Calidad;
+ [...el('tabs').children].forEach((t,j)=>t.setAttribute('aria-pressed',i===j));
+ el('source').textContent=r.Fuente+' · '+r.Frames+' fotogramas · '+r.Modelo;
+ el('delta').textContent=fmt(Math.abs(r.Ahorro))+' % '+(r.Ahorro>0?'menos':'más')+' tiempo con Escenas';
+ el('values').replaceChildren();
+ for(const [k,v,label] of [['cpu',a,'SIMD'],['gpu',b,'Escenas']]){
+  el(k).style.width=100*v.Tiempo/Math.max(a.Tiempo,b.Tiempo)+'%';
+  el(k+'Label').textContent=label+' '+v.Version+' · '+fmt(v.Tiempo)+' s';
+  const tr=el('values').insertRow();
+  for(const n of [label,fmt(v.FPS),fmt(v.Bytes/1e6),fmt(v.CPU_s),fmt(v.VMAF,3),fmt(v.PSNR,3),fmt(v.SSIM,6)])tr.insertCell().textContent=n;
+ }
+ el('quality').textContent='Media '+fmt(q.PerdidaMedia,3)+' de '+fmt(q.Limite)+' permitidos. Peor ventana '+fmt(q.PeorVentana,3)+' de '+fmt(q.LimiteVentana)+' permitidos.';
+ el('result').textContent='Selección por calidad · '+(q.Aceptado?'Escenas':'SIMD')+' · '+q.Elegido;
+ const series=q.Ventanas,lo=Math.min(0,...series)-.1,hi=Math.max(q.LimiteVentana,...series)+.1;
+ const x=j=>900*j/Math.max(1,series.length-1),y=n=>150-140*(n-lo)/(hi-lo);
+ el('plot').setAttribute('d',series.map((n,j)=>(j?'L':'M')+x(j)+' '+y(n)).join(' '));
+ el('limit').setAttribute('d','M0 '+y(q.LimiteVentana)+'H900');
+ el('zero').setAttribute('d','M0 '+y(0)+'H900');
+ const slider=el('frame');slider.max=series.length-1;slider.value=series.indexOf(Math.max(...series));
+ slider.oninput=()=>{let j=Number(slider.value);el('cursor').setAttribute('d','M'+x(j)+' 0V160');el('detail').textContent='Imágenes '+(j+1)+' a '+Math.min(j+24,r.Frames)+' · '+fmt(series[j],3)+' puntos'};slider.oninput();
+ el('activity').textContent=fmt(b.Costes,0)+' candidatos con coste aproximado · '+fmt(b.Anticipadas,0)+' mapas primarios con árbol anticipado · '+fmt(b.Protegidas,0)+' imágenes protegidas · '+(b.RTX50?'Subgrupos RTX 50':'Shader portátil');
+}
+rows.forEach((r,i)=>{const t=document.createElement('button');t.textContent=r.Fuente.split(/\.20\d\d/)[0].replaceAll('.',' ')+' · '+new Date(r.Inicio*1000).toISOString().slice(11,19);t.onclick=()=>render(i);el('tabs').append(t)});render(0)
+</script></html>

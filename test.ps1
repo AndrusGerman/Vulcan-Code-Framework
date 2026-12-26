@@ -163,5 +163,9 @@ if(!$r.runs[0].ctu_dependencies.count -or ($f.fanout|Measure-Object -Sum).Sum -n
 if($LASTEXITCODE){throw 'Modo Escenas'}
 $scene=(Get-Content -Raw "$dir/scenes.json"|ConvertFrom-Json).runs[0]
 if(!$scene.field.pictures -or ($scene.field.scenes|Measure-Object -Sum).Sum -ne $scene.field.pictures -or !$scene.energy.cpu_seconds -or $scene.frames -ne 48){throw 'Politicas o telemetria'}
+if(!$scene.field.preplanned -or !$scene.field.tree_nodes -or $scene.field.rd_candidates -ne 9*$scene.gpu.blocks){throw 'Arboles o costes RD'}
+& "$root/banco-sostenido.ps1" -Video $src -Desde 0 -Destino "$dir/sostenido" -Segundos 1 -Hilos 4
+$pair529=Get-Content "$dir/sostenido/sostenido.json" -Raw|ConvertFrom-Json
+if($pair529.Frames -ne 24 -or !$pair529.Calidad.Elegido -or !$pair529.Vulkan.VMAF){throw 'Banco sostenido'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

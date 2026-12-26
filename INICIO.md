@@ -1,4 +1,14 @@
-# VulkanVVC Studio 5.23.0 · Windows x64
+# VulkanVVC Studio 5.29.0 · Windows x64
+
+**Banco de 60 segundos.** Desde PowerShell en la carpeta de Studio, usa un destino nuevo con las películas en el orden deseado.
+
+```powershell
+.\banco-sostenido.ps1 -Video .\primera.mkv,.\segunda.mkv -Desde 1920,1800 -Destino .\minutos
+```
+
+Abre minutos\sostenido.html. El banco codifica con SIMD y Escenas, alterna el orden por archivo y evalúa ambos vídeos. Guarda los dos y registra cuál pasa los límites. Por defecto acepta hasta 0,5 puntos VMAF de pérdida media y hasta 1,5 puntos en cada ventana de 24 imágenes. Ajusta -Limite y -LimiteVentana según la tolerancia deseada. Para repetir solo la medición, reutiliza exactamente las mismas fuentes, orden, inicios y destino con -SoloMedir. El control VMAF necesita la salida de referencia y solo se aplica en este banco. La interfaz gráfica usa protección por coste y textura, sin calcular VMAF en vivo.
+
+Consulta RENDIMIENTO-529.md para los resultados y Sostenido529.html para los gráficos del ZIP. Los informes 517 y 523 corresponden a versiones anteriores.
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
 
