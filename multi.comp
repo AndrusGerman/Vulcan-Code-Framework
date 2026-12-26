@@ -20,7 +20,11 @@ void main(){
         uint b=base(r==0u?0u:a[3u+r]);
         uint k=b+y*p.w+x;
         uvec2 t=uvec2(a[k],a[k+p.w/2u]);
-        a[b+p.w*p.h/2u+y*(p.w/2u)+x]=(t.x&65535u)+(t.x>>16u)+(t.y&65535u)+(t.y>>16u);
+        uint left=(t.x&65535u)+(t.y&65535u),right=(t.x>>16u)+(t.y>>16u);
+        // Two unnormalized Haar coefficients: LL and horizontal detail.
+        uint coeff=left+right;
+        if(p.tag==65530u)coeff|=(2048u+left-right)<<12;
+        a[b+p.w*p.h/2u+y*(p.w/2u)+x]=coeff;
         return;
     }
     uint id=gl_WorkGroupID.x+256u*gl_WorkGroupID.y;
@@ -47,8 +51,9 @@ void main(){
             if(pass==0){
                 for(int y=0;y<size.y;y+=size.y/4)for(int x=0;x<size.x;x+=size.x/4){
                     uint i=p.w*p.h/2u+uint(y/2)*(p.w/2u)+uint(x/2);
-                    cost+=uint(abs(int(a[64u+i+uint(org.y/2)*(p.w/2u)+uint(org.x/2)])-
-                                   int(a[b+i+uint(q.y/2)*(p.w/2u)+uint(q.x/2)])));
+                    uint u=a[64u+i+uint(org.y/2)*(p.w/2u)+uint(org.x/2)];
+                    uint v=a[b+i+uint(q.y/2)*(p.w/2u)+uint(q.x/2)];
+                    cost+=uint(abs(int(u&4095u)-int(v&4095u)))+(uint(abs(int(u>>12)-int(v>>12)))>>1);
                 }
             }else if(pass==2&&lane==4u)cost=best;
             else{

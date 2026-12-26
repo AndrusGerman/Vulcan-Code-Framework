@@ -126,6 +126,10 @@ bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
                 int aa=a*pitch+b,bb=aa+v*pitch+u;
                 int diff=org[aa]-ref[bb];
                 if(!pass)diff+=org[aa+1]+org[aa+pitch]+org[aa+pitch+1]-ref[bb+1]-ref[bb+pitch]-ref[bb+pitch+1];
+                if(autonomous&&!pass){
+                    auto detail=[&](const int16_t* p){return p[0]+p[pitch]-p[1]-p[pitch+1];};
+                    sad+=std::abs(detail(org+aa)-detail(ref+bb))/2;
+                }
                 sad+=std::abs(diff);
             }
             if(sad<best){best=sad;bx=u;by=v;}
