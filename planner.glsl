@@ -135,3 +135,20 @@ void choose7(uint id,int lambda){
     if(id==0u)mode7=int(win&63u);
     barrier();
 }
+// Separable 4x4 Walsh-Hadamard transform, quantized before leaving shared memory.
+shared int horizontal7[64],nonzero7[64];
+int sign7(int i,int j){return (bitCount(i&j)&1)==0?1:-1;}
+void transform7(uint id,int q){
+    int i=int(id),u=i&3,v=(i>>3)&3,a=0,b=0;
+    for(int j=0;j<4;j++)a+=residual7[i-u+j]*sign7(j,u);
+    horizontal7[i]=a;
+    barrier();
+    for(int j=0;j<4;j++)b+=horizontal7[i-8*v+8*j]*sign7(j,v);
+    nonzero7[i]=(abs(b)+q/2)/q;
+    barrier();
+    if(id==0u){
+        tx7=0;
+        for(int j=0;j<64;j++)tx7+=int(nonzero7[j]!=0);
+    }
+    barrier();
+}
