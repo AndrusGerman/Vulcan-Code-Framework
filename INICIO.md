@@ -1,10 +1,16 @@
-# VulkanVVC Studio 5.10.0 · Windows x64
+# VulkanVVC Studio 5.17.0 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
 
+**Banco automático de calidad.** Abre PowerShell en la carpeta de Studio y ejecuta el comando siguiente. El destino debe ser una carpeta nueva. Los resultados incluyen los vídeos, JSON, CSV y un informe HTML interactivo. Se usa el modelo VMAF 4K sobre valores de señal. En HDR hay que interpretar la puntuación con cautela.
+
+```powershell
+.\banco-calidad.ps1 -Video .\entrada.mkv -Destino .\prueba517 -Inicio 1920 -Segundos 15 -Hilos 8 -QP 30 -Rondas 2
+```
+
 **Comparar campo exacto** contrasta CPU SIMD con el motor de movimiento por fotograma. Hace dos rondas en orden inverso y verifica la igualdad del vídeo. **Campo Turbo (con pérdida)** usa los mapas para limitar búsquedas y descartar algunas particiones. Es experimental y el resultado puede variar entre pasadas. Empieza por una muestra.
 
-Para inspeccionar los vectores, abre Campo510.html del ZIP o campo.html del repositorio. Selecciona un informe JSON creado con --auditar-campo. El ZIP incluye un ejemplo 4K. Consulta RENDIMIENTO-510.md para repetir las pruebas.
+Para inspeccionar los vectores, abre Campo517.html del ZIP o campo.html del repositorio. Selecciona un informe JSON creado con --auditar-campo. El ZIP incluye un ejemplo 4K. Consulta RENDIMIENTO-517.md para repetir las pruebas.
 
 **Comparar inter denso** mide el planificador 5.9.2 frente a CPU SIMD. Usa los mismos ajustes de muestra que el comparador inter. Las pasadas alternan CPU, híbrido, híbrido y CPU. Los informes JSON registran los barridos anticipados, candidatos y lotes. El modo denso usa 20 barridos por imagen, un mínimo de 1.024 posiciones e intenta ejecutar siete octavos de las filas en GPU.
 

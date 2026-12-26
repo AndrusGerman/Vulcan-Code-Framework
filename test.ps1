@@ -152,5 +152,11 @@ if(!$pair.identical -or $pair.runs[0].sha256 -ne $r.runs[0].sha256 -or !$f.enabl
 if($LASTEXITCODE){throw 'Campo turbo'}
 $fast=(Get-Content -Raw "$dir/turbo.json"|ConvertFrom-Json).runs[0]
 if(!$fast.field.turbo -or !$fast.field.pictures -or $fast.frames -ne 48){throw 'Campo turbo incompleto'}
+if(($f.classes|Measure-Object -Sum).Sum -ne $f.checked -or $f.direct){throw 'Clasificacion o auditoria'}
+if($fast.field.direct -gt $fast.field.uploads -or ($fast.field.classes|Measure-Object -Sum).Sum -ne $fast.gpu.blocks){throw 'Contadores de campo'}
+& "$root/banco-calidad.ps1" -Video $src -Destino "$dir/quality" -Inicio 0 -Segundos 1 -Hilos 4 -Rondas 1
+if(!(Test-Path "$dir/quality/informe.html")){throw 'Informe de calidad'}
+$metrics=Get-Content -Raw "$dir/quality/calidad.json"|ConvertFrom-Json
+if($metrics.Count -ne 3 -or $metrics[0].SHA256 -ne $metrics[1].SHA256 -or !$metrics[2].VMAF -or !$metrics[2].SSIM){throw 'Banco de calidad'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

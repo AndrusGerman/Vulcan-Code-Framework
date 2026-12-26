@@ -2,12 +2,12 @@
 <style>
 *{box-sizing:border-box}body{max-width:1180px;margin:36px auto;background:#0c151c;color:#e6eff2;font:16px/1.45 system-ui;padding:0 4%}h1{font-size:clamp(28px,5vw,48px);letter-spacing:-.04em;margin:10px 0}p,label,small{color:#b9c9cf}header,strong{color:#81efd2}header{letter-spacing:.14em;font-weight:700;font-size:13px}nav,section{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}article{padding:16px;background:#172732;border-radius:12px;margin:18px 0}canvas{display:block;width:100%;cursor:crosshair;touch-action:pan-y;background:#081017}select,input::file-selector-button{border:1px solid #496473;background:#203646;color:white;padding:8px;border-radius:6px;font:inherit}input{max-width:100%}output{font-variant-numeric:tabular-nums;color:#ffcb87}#read{min-height:30px;padding-top:10px}input[type=range]{accent-color:#81efd2}b{font-size:20px}a{color:#81efd2}
 </style>
-<header>VULKANVVC &nbsp; / &nbsp; CAMPO &nbsp; / &nbsp; 5.10.0</header>
+<header>VULKANVVC &nbsp; / &nbsp; CAMPO &nbsp; / &nbsp; 5.17.0</header>
 <h1>Movimiento por bloques</h1>
 <p>Las flechas apuntan del bloque original a la posición que eligió la GPU en la referencia reconstruida. Se muestra el mapa con más vectores distintos de cero entre los procesados.</p>
 <nav><label>Abrir una auditoría JSON <input type=file id=file accept=".json"></label><select id=mode><option>Desplazamiento</option><option>Error de predicción</option><option>Reducción del error</option></select></nav>
 <article><section id=info></section><p id=legend></p><canvas id=view width=1920 height=1080></canvas><section><output id=read>Señala un bloque para inspeccionarlo.</output><label>Separación de flechas <input id=density type=range min=1 max=6 value=3></label></section></article>
-<small>Cada vector se calcula con 64 muestras de luminancia por bloque de 32 × 32. La búsqueda prueba 49, 25 y 9 posiciones en etapas sucesivas. El mapa es una estimación previa. VVenC puede elegir otro vector o modo al codificar.</small>
+<small>Cada vector se calcula con 64 muestras de luminancia por bloque de 32 × 32. En 5.17 la búsqueda evalúa 49, 25, 25 y 9 posiciones en cuatro etapas, con una predicción temporal opcional. El mapa es una estimación previa. VVenC puede elegir otro vector o modo al codificar.</small>
 <script>
 const el=id=>document.getElementById(id),canvas=el('view'),ctx=canvas.getContext('2d'),fmt=n=>n.toLocaleString('es-ES');
 let m=null;
@@ -22,7 +22,7 @@ function paint(){
  let mode=el('mode').selectedIndex,step=+el('density').value;
  el('legend').textContent=['Turquesa claro indica más desplazamiento. El azul oscuro indica reposo o movimiento pequeño.','Naranja indica mayor error absoluto medio tras buscar el vector.','Verde indica que el vector reduce el error respecto a dejar el bloque quieto.'][mode];
  m.vectors.forEach(([dx,dy,s,z],i)=>{
- let x=i%m.cols,y=Math.floor(i/m.cols),v=mode===0?Math.min(1,Math.hypot(dx,dy)/12):mode===1?Math.min(1,s/2048):z?Math.max(0,(z-s)/z):0;
+ let x=i%m.cols,y=Math.floor(i/m.cols),v=mode===0?Math.min(1,Math.hypot(dx,dy)/28):mode===1?Math.min(1,s/2048):z?Math.max(0,(z-s)/z):0;
  ctx.fillStyle=mode===1?'rgb('+(19+227*v)+','+(38+100*v)+',51)':'rgb(14,'+(35+160*v)+','+(54+(mode===0?130:55)*v)+')';
  ctx.fillRect(x*16,y*16,16,16)
  });

@@ -1,0 +1,30 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC · Calidad y velocidad</title><style>
+*{box-sizing:border-box}body{max-width:1080px;margin:4vw auto;padding:0 4vw 32px;background:#0c141e;color:#eff6fd;font:16px/1.5 system-ui}header{font-size:13px;letter-spacing:.14em;color:#89ead8}h1{font-size:clamp(28px,4vw,48px);margin:12px 0}p,small{color:#b7cadd}article{background:#152534;padding:20px;border-radius:16px;margin:18px 0}nav{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:right;border-bottom:1px solid #324552;padding:10px 6px;white-space:nowrap}td:first-child,th:first-child{text-align:left}div{overflow:auto}input,canvas{display:block;width:100%;accent-color:#87e2cf}canvas{height:230px;margin-top:12px;touch-action:pan-y}select{background:#203645;color:white;border:1px solid #4a6479;border-radius:8px;padding:8px;font:inherit}output,td{font-variant-numeric:tabular-nums}output{display:block;margin:14px 0}strong{color:#88e4d1}
+</style><header>VULKANVVC STUDIO &nbsp; / &nbsp; 5.17.0</header>
+<h1>Velocidad y calidad por fotograma</h1><p id=subtitle></p><article><strong>Medianas de las pasadas</strong><div id=med></div></article>
+<article><nav><strong>Calidad frente al original</strong><select id=metric><option>VMAF</option><option>PSNR</option><option>SSIM</option></select></nav>
+<canvas id=graph width=1400 height=360></canvas><input type=range min=0 value=0 id=pos aria-label="Fotograma"><output id=detail></output>
+<small>La curva verde reúne SIMD y exacto porque el vídeo coincide byte por byte. VMAF emplea el modelo 4K v0.6.1 sobre los valores de señal. En HDR sirve como referencia comparativa limitada y no representa una evaluación perceptual HDR validada.</small></article>
+<h2>Pasadas individuales</h2><div id=all></div><p>Los tiempos cubren entrada y codificación. Las métricas de calidad se calculan después de terminar todas las pasadas. Los bytes corresponden al flujo H.266.</p>
+<script>
+const data=__BENCH__,el=id=>document.getElementById(id),fmt=(v,n=3)=>Number(v).toFixed(n).replace('.',','),runs=data.runs,curves=data.curves,keys=Object.keys(curves).sort();
+const colors=['#80edd5','#ffaf6e','#b49cff','#ddea80','#ff83b5','#85baff'];
+const median=a=>{a.sort((x,y)=>x-y);return(a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2};
+el('subtitle').textContent=runs[0].Frames+' fotogramas por pasada · Inicio '+data.start+' s · QP '+data.qp+' · '+data.threads+' hilos';
+function table(rows){return '<table><tr><th>Motor</th><th>s</th><th>fps</th><th>Bytes</th><th>VMAF</th><th>PSNR dB</th><th>SSIM</th></tr>'+rows.map(r=>'<tr><td>'+r.Motor+(r.Ronda?' · '+r.Ronda:'')+'</td>'+['Segundos','FPS','Bytes','VMAF','PSNR','SSIM'].map((k,i)=>'<td>'+fmt(r[k],[3,2,0,3,3,6][i])+'</td>').join('')+'</tr>').join('')+'</table>'}
+el('all').innerHTML=table(runs);
+el('med').innerHTML=table(['SIMD','Exacto','Turbo'].map(Motor=>{let r={Motor};for(let k of ['Segundos','FPS','Bytes','VMAF','PSNR','SSIM'])r[k]=median(runs.filter(o=>o.Motor===Motor).map(o=>Number(o[k])));return r}));
+const g=el('graph'),c=g.getContext('2d'),p=el('pos');p.max=runs[0].Frames-1;
+function draw(){
+ let metric=el('metric').value,i=+p.value,lo=Infinity,hi=-Infinity;
+ for(let key of keys)for(let v of curves[key][metric])if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+ const x=j=>120+1260*j/Math.max(1,+p.max),y=v=>326-294*(v-lo)/(hi-lo||1);
+ c.clearRect(0,0,1400,360);c.font='21px system-ui';c.fillStyle='#b7cadd';
+ for(let n=0;n<4;n++){let v=lo+(hi-lo)*n/3;c.fillText(fmt(v,metric==='SSIM'?5:2),8,y(v)+7);c.strokeStyle='#385367';c.beginPath();c.moveTo(120,y(v));c.lineTo(1380,y(v));c.stroke()}
+ let text='Fotograma '+i+' &nbsp; ';
+ keys.forEach((key,k)=>{let a=curves[key][metric];c.strokeStyle=colors[k];c.lineWidth=2;c.beginPath();a.forEach((v,j)=>c.lineTo(x(j),y(v)));c.stroke();text+='<span style="color:'+colors[k]+'">'+(k?key:'SIMD / exacto')+' '+fmt(a[i],metric==='SSIM'?6:3)+'</span> &nbsp; '});
+ c.strokeStyle='#fff';c.beginPath();c.moveTo(x(i),8);c.lineTo(x(i),335);c.stroke();el('detail').innerHTML=text
+}
+g.onpointermove=e=>{let box=g.getBoundingClientRect();p.value=Math.round(((e.clientX-box.left)*1400/box.width-120)*p.max/1260);draw()};p.oninput=el('metric').onchange=draw;draw()
+</script></html>
