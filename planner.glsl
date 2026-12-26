@@ -74,6 +74,23 @@ void bilateral7(uint id,uint ref,uint other,ivec2 base,bool paired){
     if(id==0u)dm7=int(win>>6);
     barrier();
 }
+void intraSearch7(uint id,uint org,ivec2 base){
+    int i=int(id),cost=0;
+    if(i<8){
+        int dc=0;
+        for(int t=0;t<8;t++)dc+=readPel(org,base+ivec2(-1,t*4+2))+readPel(org,base+ivec2(t*4+2,-1));
+        for(int j=0;j<64;j++){
+            int x=(j&7)*4+2,y=(j>>3)*4+2;
+            int l=readPel(org,base+ivec2(-1,y+(i==4?x:i==5?-x:0)));
+            int t=readPel(org,base+ivec2(x+(i==6?y:i==7?-y:0),-1));
+            int v=i==0?(dc+8)/16:i==1?(l+t+1)/2:(i==2||i==4||i==5)?l:t;
+            cost+=abs(samples[j]-v);
+        }
+    }
+    uint win=best7(id,i<8?cost:1000000);
+    if(id==0u)intra7=int(win>>6);
+    barrier();
+}
 void rings7(uint id,uint ref,ivec2 base){
     // Four axial points at r=1 and two eight-point stars at r=2 and 4.
     int i=int(id)-1;
@@ -126,5 +143,22 @@ void bilateral7(uint id,uint ref,uint other,ivec2 base,bool paired){
     }
     uint win=best7(id,paired&&i<25?cost*4:1000000);
     if(id==0u)dm7=int(win>>6);
+    barrier();
+}
+void intraSearch7(uint id,uint org,ivec2 base){
+    int i=int(id),cost=0;
+    if(i<8){
+        int dc=0;
+        for(int t=0;t<8;t++)dc+=readPel(org,base+ivec2(-1,t*4+2))+readPel(org,base+ivec2(t*4+2,-1));
+        for(int j=0;j<64;j++){
+            int x=(j&7)*4+2,y=(j>>3)*4+2;
+            int l=readPel(org,base+ivec2(-1,y+(i==4?x:i==5?-x:0)));
+            int t=readPel(org,base+ivec2(x+(i==6?y:i==7?-y:0),-1));
+            int v=i==0?(dc+8)/16:i==1?(l+t+1)/2:(i==2||i==4||i==5)?l:t;
+            cost+=abs(samples[j]-v);
+        }
+    }
+    uint win=best7(id,i<8?cost:1000000);
+    if(id==0u)intra7=int(win>>6);
     barrier();
 }
