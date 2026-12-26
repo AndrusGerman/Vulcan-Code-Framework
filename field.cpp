@@ -40,7 +40,7 @@ struct State {
 std::unique_ptr<State> state;
 thread_local std::shared_ptr<Map> current;
 static_assert(sizeof(MV)==16);
-void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int16_t* b){
+void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int16_t* b,unsigned hint){
     int cols=(m.w+31)/32,ox=int(index%cols)*32+2,oy=int(index/cols)*32+2;
     auto at=[&](const int16_t* p,int x,int y){
         return int(p[std::clamp(y,0,int(m.h)-1)*m.w+std::clamp(x,0,int(m.w)-1)]);
@@ -63,8 +63,9 @@ void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int
         int radius=step==8?3:step==1?1:2;
         int cx=best.x,cy=best.y;
         best.sad=INT_MAX;
-        for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
+        for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius+(step==4&&dy==radius&&hint?1:0);dx++){
             int x=cx+dx*step,y=cy+dy*step,cost=0;
+            if(dx>radius){x=int8_t(hint&255);y=int8_t((hint>>8)&255);}
             if(step>=4){
                 for(int j=0;j<32;j+=step)for(int i=0;i<32;i+=step)
                     cost+=std::abs(low(a,ox-2+i,oy-2+j,step)-low(b,ox-2+i+x,oy-2+j+y,step));
@@ -95,6 +96,8 @@ void work(){
         v.gpu=engine.name;v.setup=engine.setupMs;
         s.stats.local=engine.input.local;
         std::unique_ptr<int16_t[]> shadow[slots];
+        std::shared_ptr<Map> history[8];
+        std::vector<unsigned> hints;
         for(;;){
             Job j;
             {
@@ -116,6 +119,32 @@ void work(){
                 s.stats.bytes+=bytes;++s.stats.uploads;
                 if(s.audit)shadow[id]=std::move(j.data[i]);
             }
+            // Last completed POC within a short window, same signed reference
+            // distance only. Re-evaluate the prior on the current image.
+            hints.assign(cols*rows*m.n,0);
+            for(unsigned l=0;l<m.n;l++){
+                int dist=m.ref[l]-m.poc,nearest=9;
+                const MV* previous=nullptr;
+                for(const auto& item:history){
+                    if(!item||item->w!=m.w||item->h!=m.h)continue;
+                    int gap=std::abs(m.poc-item->poc);
+                    if(!gap||gap>=nearest)continue;
+                    for(unsigned k=0;k<item->n;k++)if(item->ref[k]-item->poc==dist){
+                        previous=item->data.data()+k*cols*rows;nearest=gap;break;
+                    }
+                }
+                if(!previous)continue;
+                for(unsigned k=0;k<cols*rows;k++){
+                    auto& mv=previous[k];
+                    if(mv.sad>=mv.still||mv.sad>1280)continue;
+                    int x=std::clamp(mv.x/4,-8,8)*4,y=std::clamp(mv.y/4,-8,8)*4;
+                    if(!x&&!y)continue;
+                    hints[l*cols*rows+k]=65536u|unsigned(uint8_t(x))|(unsigned(uint8_t(y))<<8);
+                    ++s.stats.temporal;
+                }
+            }
+            std::memcpy(static_cast<uint32_t*>(engine.input.ptr)+33030144,hints.data(),hints.size()*4);
+            s.stats.bytes+=hints.size()*4;
             v.upload+=trace::elapsed(start);
             engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
             {
@@ -137,9 +166,10 @@ void work(){
                     stats.cols=cols;stats.rows=rows;stats.preview.assign(first,last);
                 }
                 for(unsigned k=0;k+1<cols*rows;k+=cols*rows<=512?1:127)
-                    verify(m,l,k,shadow[j.id[0]].get(),shadow[j.id[l+1]].get());
-                verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get());
+                    verify(m,l,k,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[l*cols*rows+k]);
+                verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[(l+1)*cols*rows-1]);
             }
+            history[s.stats.maps%8]=j.map;
             std::atomic_store(&s.maps[unsigned(m.poc)%32],std::move(j.map));
         }
     }catch(const std::exception& e){s.failed=true;std::fprintf(stderr,"Field: %s\n",e.what());}

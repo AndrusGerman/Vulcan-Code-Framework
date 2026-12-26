@@ -48,6 +48,9 @@ void main(){
     uint ref=(p.slots>>(4u+4u*gl_WorkGroupID.z))&15u;
     uint org=p.slots&15u;
     uint idx=(gl_WorkGroupID.z*gl_NumWorkGroups.y+tile.y)*gl_NumWorkGroups.x+tile.x;
+    uint hint=src[33030144u+idx];
+    ivec2 pred=ivec2(bitfieldExtract(int(hint),0,8),bitfieldExtract(int(hint),8,8));
+    bool prior=(hint&65536u)!=0u;
     if(lane==0u)center=ivec2(0);
     for(int level=0;level<4;level++){
         int side=level==0?4:8;
@@ -58,7 +61,9 @@ void main(){
         barrier();
         ivec2 mv=center+(ivec2(i%width,i/width)-r)*stepSize;
         uint sad=0;
-        if(i<width*width){
+        bool extra=level==1 && i==25 && prior;
+        if(extra)mv=pred;
+        if(extra||i<width*width){
             for(int j=0;j<n;j++){
                 ivec2 t=ivec2(j%side,j/side);
                 int v=level<2?low(ref,ivec2(tile)*side+t+mv/stepSize,side):readPel(ref,base+2+4*t+mv);
@@ -69,7 +74,7 @@ void main(){
             still=0;
             for(int j=0;j<64;j++)still+=abs(samples[j]-readPel(ref,base+2+4*ivec2(j%8,j/8)));
         }
-        scores[lane]=i<width*width?(sad<<7u)|(i==width*width/2?0u:64u)|lane:0xffffffffu;
+        scores[lane]=(extra||i<width*width)?(sad<<7u)|(i==width*width/2?0u:64u)|lane:0xffffffffu;
         barrier();
         for(uint s=32;s>0;s>>=1){
             if(lane<s)scores[lane]=min(scores[lane],scores[lane+s]);
@@ -77,7 +82,8 @@ void main(){
         }
         if(lane==0u){
             int best=int(scores[0]&63u);
-            center+=(ivec2(best%width,best/width)-r)*stepSize;
+            if(level==1&&best==25)center=pred;
+            else center+=(ivec2(best%width,best/width)-r)*stepSize;
         }
         barrier();
     }
