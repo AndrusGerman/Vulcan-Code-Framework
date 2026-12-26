@@ -16,12 +16,19 @@
               hinted=::multi13::predict(cu.slice->poc,cStruct.stableFrame->getPOC(),
                 pos.x,pos.y,int(org.width),int(org.height),dx,dy,verifiedSad);
               if(verifiedSad!=UINT32_MAX){
-                const auto o=cu.slice->pic->getOrigBuf(COMP_Y);
+                auto* pic=cu.slice->pic;
+                const auto o=pic->getFilteredOrigBuffer().valid()?pic->getFiltOrigBuf(COMP_Y):pic->getOrigBuf(COMP_Y);
                 const auto f=cStruct.stableFrame->getRecoBuf(COMP_Y);
-                if(m_cDistParam.subShift!=1||org.stride!=o.stride||org.buf!=o.buf+pos.y*o.stride+pos.x||
+                if(m_cDistParam.subShift!=1||
                    cStruct.iRefStride!=f.stride||cStruct.piRefY!=f.buf+pos.y*f.stride+pos.x||
                    dx<range.left||dx>range.right||dy<range.top||dy>lastRow||
                    (dx-range.left)%spacing||(dy-range.top)%spacing)verifiedSad=UINT32_MAX;
+                // VVenC copies or modifies the source CTU. Prove equality of
+                // every sampled row before borrowing a reconstructed cost.
+                if(verifiedSad!=UINT32_MAX)for(unsigned sy=0;sy<org.height;sy+=2)
+                  if(std::memcmp(org.buf+sy*org.stride,o.buf+(pos.y+sy)*o.stride+pos.x,org.width*sizeof(Pel))){
+                    verifiedSad=UINT32_MAX;break;
+                  }
               }
             }
           }else if(::resident12::active){

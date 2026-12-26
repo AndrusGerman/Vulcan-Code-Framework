@@ -1,5 +1,5 @@
   if(::multi13::active&&!cs.slice->isIntra()&&::multi13::claim(cs.slice->poc)){
-    const auto src=cs.picture->getOrigBuf(COMP_Y);
+    const auto src=cs.picture->getFilteredOrigBuffer().valid()?cs.picture->getFiltOrigBuf(COMP_Y):cs.picture->getOrigBuf(COMP_Y);
     ::multi13::Ref picks[32]{};
     int count=0;
     for(int l=0;l<2;l++)for(int k=0;k<cs.slice->numRefIdx[l]&&count<32;k++){

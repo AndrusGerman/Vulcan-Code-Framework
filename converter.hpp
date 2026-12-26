@@ -92,7 +92,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     regional::retain=regional::device&&opt.retainVk;
     regional::pixels=regional::active&&(opt.meter||opt.checkLimits);
     bounds::reset(regional::active&&opt.limits,regional::device&&opt.limits,regional::active&&opt.checkLimits);
-    resident12::Session persistent(gpu&&opt.persistent12,opt.verify12);
+    resident12::Session persistent(gpu&&opt.persistent12&&!opt.multi,opt.verify12);
     if(resident12::active)regional::audit=opt.verify12;
     regional::Schedule schedule;
     field::Session analysis(gpu&&!opt.persistent12&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
@@ -134,6 +134,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
+    multi13::Session multi(gpu&&opt.multi,opt.verify12,opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
+    if(multi13::active)regional::audit=opt.verify12;
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
     Encoded e;e.raw=raw;
@@ -196,7 +198,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         require(u.pts>=0&&u.pts<d.n&&!seen[u.pts]&&u.dts<=u.pts,"Orden VVC inesperado");
         seen[u.pts]=true;
     }
-    persistent.finish();
+    persistent.finish();multi.finish();
     auto& v=trace::vkdata;
     flowSession.finish();
     scheduler.finish();
@@ -275,6 +277,19 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
     if(regional::active){
+        if(multi13::active){
+            const auto& z=multi13::stats;
+            require(!z.failed&&!z.errors,"Error de busqueda multi");
+            if(opt.verify12)require(z.checked&&regional::hits&&regional::hits==regional::samples.load(),"Sin predicciones multi verificables");
+            e.report["multi"]={{"requested",opt.cache13},{"slots",z.slots},{"occupied",z.occupied},{"peak_slots",z.live},
+                {"buffer",z.allocated},{"readback",8388608},{"heap",z.heap},{"budget",z.budget},{"usage_before",z.usage},
+                {"local",z.local},{"bytes",z.bytes},{"built",z.uploads},{"reused",z.reuse},{"evicted",z.evicted},{"reloads",z.reloads},
+                {"submissions",z.batches},{"references",z.refs},{"peak_refs",z.peak},{"grids",z.grids},{"checked",z.checked},{"errors",z.errors},
+                {"used",regional::hits.load()},{"late",multi13::late.load()},{"missing",multi13::missing.load()},
+                {"dropped",multi13::drops.load()},{"queries",multi13::queries.load()},{"saved",multi13::saved.load()},
+                {"matched",multi13::exact.load()},{"small",multi13::hits[0].load()},{"large",multi13::hits[1].load()},{"rect",multi13::hits[2].load()}};
+            cout<<"Multi "<<z.slots<<" plazas, "<<z.batches<<" envios, "<<z.reuse<<" reutilizaciones, "<<regional::hits.load()<<" predicciones."<<endl;
+        }
         if(resident12::active){
             const auto& z=resident12::stats;
             require(!z.failed&&!z.errors,"Error de busqueda persistente");

@@ -1,4 +1,6 @@
-# VulkanVVC Studio 12.0.0 · Windows x64
+# VulkanVVC Studio 13.0.0 · Windows x64
+
+**Multi auto** selecciona la capacidad al crear el motor. Elige **Comparar multi auto** para contrastar con CPU SIMD o usa **Multi 4**, **Multi 6** y **Multi 8** para fijar un máximo. Consulta MULTI-1300.md y cache13.ps1 para medir el uso de memoria, la calidad y el tiempo de cada perfil.
 
 **Comparar persistente** y **Vulkan persistente** activan el preanálisis asíncrono por imagen. Consulta PERSISTENTE-1200.md y usa persistente.ps1 para reproducir las comparaciones.
 

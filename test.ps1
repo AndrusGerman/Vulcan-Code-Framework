@@ -308,5 +308,13 @@ $p=$v.persistent
 if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$p.checked -or !$p.used -or $p.errors -or
    $p.used -ne $v.regional.samples -or $p.submissions -ne $v.gpu.batches -or
    $p.built+$p.reused -ne $p.submissions -or $p.grids -ne $p.peak*$p.submissions){throw 'Mapas persistentes'}
+& $exe $src "$dir/multi.mkv" --modo comparar --verificar-multi --cache-vram 4 --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+if($LASTEXITCODE){throw 'Multi'}
+$r=Get-Content "$dir/multi.json" -Raw|ConvertFrom-Json
+$v=$r.runs[1]
+$p=$v.multi
+if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$p.checked -or !$p.used -or $p.errors -or $p.slots -ne 4 -or
+   $p.used -ne $v.regional.samples -or $p.submissions -ne $v.gpu.batches -or $p.built+$p.reused -ne $p.references -or
+   $p.occupied -gt $p.buffer -or $p.peak_slots -gt $p.slots -or $p.queries -ne $p.missing+$p.used+$p.late){throw 'Cache multi'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

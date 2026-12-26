@@ -20,7 +20,7 @@ $data=Get-Content -Raw $enc
 $at=$data.IndexOf('void EncCu::xCompressCtu(')
 if($at -lt 0){throw 'CTU layout'}
 $data=$data.Insert($data.IndexOf('{',$at)+1,"`n  ::raster::Region regionPlan(cs.slice->poc,ctuRsAddr);`n")
-$data=$data.Insert($data.IndexOf('{',$at)+1,(Get-Content field-ctu.inc -Raw)+"`n")
+$data=$data.Insert($data.IndexOf('{',$at)+1,"`n"+(Get-Content field-ctu.inc -Raw)+"`n")
 $me='if( xTryInterMeMode( cs, partitioner ) )'
 $idx=$data.IndexOf($me,$data.IndexOf('void EncCu::xCompressCU('))
 if($idx -lt 0){throw 'Inter RD layout'}
@@ -157,9 +157,13 @@ $avx='src/source/Lib/CommonLib/x86/RdCostX86.h'
 $srcAVX=Get-Content $avx -Raw
 $at=$srcAVX.IndexOf('static void xGetFourSads_AVX2(')
 $tpl=$srcAVX.LastIndexOf('template<int iWidth>', $at)
-$srcAVX=$srcAVX.Remove($tpl,'template<int iWidth>'.Length).Insert($tpl,'template<int iWidth,bool regionalScan=false>')
+$srcAVX=$srcAVX.Remove($tpl,'template<int iWidth>'.Length).Insert($tpl,'template<int iWidth,bool regionalScan=false,bool multiScan=false>')
 $srcAVX=$srcAVX.Replace('8 / rowsPerWidening','(regionalScan && iWidth>=64 ? 4 : 8) / rowsPerWidening')
 $srcAVX=$srcAVX.Replace('iWidth >= 64 && --blocksUntilCheck','(iWidth >= 64 || (regionalScan && iWidth==32)) && --blocksUntilCheck')
+$srcAVX=$srcAVX.Replace('const int    rowsPerWidening = 16 * 16 / iWidth;', 'const int    rowsPerWidening = multiScan ? (iWidth>=64 ? 2 : 128/iWidth) : 16 * 16 / iWidth;')
+$srcAVX=$srcAVX.Replace('(regionalScan && iWidth>=64 ? 4 : 8) / rowsPerWidening','multiScan ? 1 : (regionalScan && iWidth>=64 ? 4 : 8) / rowsPerWidening')
+$srcAVX=$srcAVX.Replace('(iWidth >= 64 || (regionalScan && iWidth==32))','(multiScan || iWidth >= 64 || (regionalScan && iWidth==32))')
+$srcAVX=$srcAVX.Replace('= xGetFourSads_AVX2<16>;', '= ::multi13::active ? &xGetFourSads_AVX2<16,true,true> : &xGetFourSads_AVX2<16>;')
 $exitLine='return;   // all four lose whatever the remaining rows add, and the caller only compares'
 $finishLine='  storeSums( sum32_0, sum32_1, sum32_2, sum32_3 );'
 $eightLine='  xStoreFourSads( _mm_hadd_epi32('
@@ -171,7 +175,7 @@ $srcAVX=$srcAVX.Replace($eightLine,"  ::regional::measured(8,rows,rows,rowStep);
 foreach($width in 32,64,128){
  $original="= xGetFourSads_AVX2<$width>;"
  if(!$srcAVX.Contains($original)){throw 'AVX2 four-position entry missing'}
- $srcAVX=$srcAVX.Replace($original,"= ::regional::active ? &xGetFourSads_AVX2<$width,true> : &xGetFourSads_AVX2<$width,false>;")
+ $srcAVX=$srcAVX.Replace($original,"= ::multi13::active ? &xGetFourSads_AVX2<$width,true,true> : ::regional::active ? &xGetFourSads_AVX2<$width,true> : &xGetFourSads_AVX2<$width,false>;")
 }
 [IO.File]::WriteAllText((Resolve-Path $avx),'#include "regional.hpp"'+"`n"+$srcAVX)
 Set-Content $file ('#include "field.hpp"'+"`n"+'#include "coop.hpp"'+"`n"+'#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)

@@ -107,7 +107,7 @@ void launch(){
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
     auto exe=root/L"vulkanvvc.exe";
-    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan"};
+    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan"};
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
@@ -118,6 +118,8 @@ void launch(){
     if(m!=8)args+=L" --sin-perfil";
     if(m>=8&&m<12)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
     else if(m==17)args+=L" --campo --repetir 2";
+    else if(m==32||m==33)args+=L" --multi";
+    else if(m>=34&&m<=36)args+=L" --multi --cache-vram "+to_wstring(4+2*(m-34));
     else if(m==30||m==31)args+=L" --persistente";
     else if(m==28||m==29)args+=L" --cotas";
     else if(m==25||m==27)args+=L" --regional";
@@ -177,13 +179,13 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
     label(L"VulkanVVC",28,16,264,45,title);
-    label(L"STUDIO     /     12.0.0",574,31,190,22,bold);
+    label(L"STUDIO     /     13.0.0",574,31,190,22,bold);
     label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
     dest=edit(30,191,560);button(L"Guardar en…",606,188,130,Save);
-    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional",L"CPU regional",L"Vulkan regional",L"Comparar cotas",L"Vulkan cotas",L"Comparar persistente",L"Vulkan persistente"},0,Mode);
+    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional",L"CPU regional",L"Vulkan regional",L"Comparar cotas",L"Vulkan cotas",L"Comparar persistente",L"Vulkan persistente",L"Comparar multi auto",L"Multi auto",L"Multi 4 · Ahorro",L"Multi 6 · Equilibrado",L"Multi 8 · Máximo"},0,Mode);
     decoder=choice(L"Decodificación",265,245,187,{L"NVIDIA NVDEC",L"CPU",L"Vulkan Video"});
     preset=choice(L"Preset",466,245,130,{L"faster",L"fast",L"medium",L"slow"});
     quality=choice(L"Calidad · QP",610,245,126,{L"22",L"26",L"28",L"30",L"32",L"35",L"38"},3);
@@ -262,7 +264,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 12.0.0",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 13.0.0",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
