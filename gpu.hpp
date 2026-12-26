@@ -69,8 +69,10 @@ struct Engine {
     vk::CommandBuffer cb;
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
+    uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
+    unsigned cacheSlots=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0){
         auto start=trace::Clock::now();
         auto prev=start;
         auto stamp=[&](unsigned phase){
@@ -79,7 +81,7 @@ struct Engine {
             prev=now;
         };
         vk::ApplicationInfo app;
-        if(raster||bw)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
+        if(raster||bw||slotBytes)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
         if(parent){
             borrowed=true;phys=parent->phys;family=parent->family;
             handle=parent->handle;queueLock=parent->queueLock;
@@ -143,7 +145,32 @@ struct Engine {
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
         stamp(3);
-        input.create(*dev,phys,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
+        storageBytes=raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20;
+        if(slotBytes){
+            auto props=phys.getMemoryProperties();
+            unsigned heap=0;
+            for(unsigned i=0;i<props.memoryHeapCount;i++)
+                if((props.memoryHeaps[i].flags&vk::MemoryHeapFlagBits::eDeviceLocal)&&props.memoryHeaps[i].size>heapBytes){
+                    heapBytes=props.memoryHeaps[i].size;heap=i;
+                }
+            if(app.apiVersion>=VK_API_VERSION_1_1&&phys.getProperties().apiVersion>=VK_API_VERSION_1_1){
+                for(auto& x:phys.enumerateDeviceExtensionProperties())if(!std::strcmp(x.extensionName.data(),VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)){
+                    vk::PhysicalDeviceMemoryBudgetPropertiesEXT b;
+                    vk::PhysicalDeviceMemoryProperties2 p2;
+                    p2.pNext=&b;phys.getMemoryProperties2(&p2);
+                    budgetBytes=b.heapBudget[heap];usageBytes=b.heapUsage[heap];break;
+                }
+            }
+            const auto available=budgetBytes?budgetBytes-std::min(budgetBytes,usageBytes):heapBytes/2;
+            cacheSlots=requested?requested:(available>=(2ull<<30)?8u:available>=(1ull<<30)?6u:4u);
+            while(cacheSlots>=4){
+                storageBytes=256+slotBytes*(cacheSlots+1);
+                if(storageBytes<=phys.getProperties().limits.maxStorageBufferRange&&storageBytes+OUT<=available/2)break;
+                cacheSlots-=2;
+            }
+            if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
+        }
+        input.create(*dev,phys,storageBytes);output.create(*dev,phys,OUT,raster||custom);
         stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
@@ -152,8 +179,8 @@ struct Engine {
         vk::DescriptorPoolSize ps(type,3);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20},{*output.buf,0,OUT},
-            {parent?*parent->input.buf:*input.buf,0,parent?(128u<<20):IN}};
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,storageBytes},{*output.buf,0,OUT},
+            {parent?*parent->input.buf:*input.buf,0,parent?(128u<<20):std::min<uint64_t>(IN,storageBytes)}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]},{ds,2,0,1,type,nullptr,&bi[2]}};
         dev->updateDescriptorSets(3,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));
@@ -251,6 +278,15 @@ struct Engine {
         if(timestamps){
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
+        }
+        if(p.block==65531){
+            const auto stage=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+            cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+            cb.dispatch((p.w/2+63)/64,p.h/2,nz+1);
+            cb.pipelineBarrier(stage,stage,{},1,&dep,0,nullptr,0,nullptr);
+            p.step=1;
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
         }
         if(p.block==65532){
             const auto stage=vk::PipelineStageFlagBits::eComputeShader;
