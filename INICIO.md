@@ -1,4 +1,6 @@
-# VulkanVVC Studio 7.1.0 · Windows x64
+# VulkanVVC Studio 7.2.0 · Windows x64
+
+**Comparar lotes** activa el reparto de TZ y DMVR entre CPU y GPU y la reanudación de SAO por CTU. Consulta LOTES-720.md para ver las mediciones y los comandos. CPU optimizada sigue siendo la opción recomendada para conversiones largas.
 
 **Comparar directo (512)** compara CPU SIMD y Vulkan con un máximo de 512 trabajos de cada tipo en la conversión. El motor usa la GPU para calcular el ganador de cuadrículas TZ, el ganador entero de DMVR y las cinco estadísticas SAO por bloque y componente. Para las llamadas restantes usa SIMD. La comparación exige igualdad del flujo elemental VVC. Esta opción sirve para probar equivalencia y medir el coste de los envíos.
 

@@ -3,7 +3,7 @@
   ::filters::Probe allProbe;
   auto& meter=::filters::meters[::filters::SaoAll];
   std::vector<int> gpuStats;
-  if(channelBitDepth==10&&width>=8&&height>=8&&width<=128&&height<=128&&allProbe.take(meter)){
+  if((!::filters::flow||::filters::capture)&&channelBitDepth==10&&width>=8&&height>=8&&width<=128&&height<=128&&allProbe.take(meter)){
     const int sx=isLeftAvail?0:1,sy=isAboveAvail?0:1;
     const int bx=width-(isRightAvail?skipLinesR:0),by=height-(isBelowAvail?skipLinesB:0);
     const int ex=isRightAvail?bx:width-1,ey=isBelowAvail?by:height-1;
@@ -22,9 +22,14 @@
     if(isAboveLeftAvail)halo[-pitch-1]=srcBlk[-srcStride-1];
     if(!isRightAvail&&isAboveRightAvail)halo[width-pitch]=srcBlk[width-srcStride];
     ::filters::pack(input,orgBlk,orgStride,width,height);
+    if(::filters::capture){
+      ::filters::capture->items.push_back({std::move(input),std::vector<int>(104),unsigned(width),unsigned(height),unsigned(compIdx)});
+      if(!::filters::audit)return;
+    }else{
     gpuStats.resize(104);
     if(!::filters::run(::filters::SaoAll,input,width,height,1,gpuStats))gpuStats.clear();
     allProbe.finish();
+    }
   }
   auto consumeStats=[&]{
     for(int mode=0;mode<5;mode++){

@@ -168,3 +168,5 @@ inline void pack(std::vector<int16_t>& data,const int16_t* p,ptrdiff_t pitch,int
     for(int i=0;i<h;i++)std::memcpy(data.data()+off+i*w,p+i*pitch,w*2);
 }
 }
+
+#include "flow.hpp"

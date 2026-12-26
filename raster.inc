@@ -139,11 +139,11 @@
     };
     const bool reuse=prepared && !ahead && spacing==predictedStep &&
       range.left==predictedRange.left && range.top==predictedRange.top && range.bottom==predictedRange.bottom && range.right==predictedRange.right;
-    if(!reuse && (!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc)))
+    if(!reuse && (!::raster::active || (::raster::overlap && (cols<8 || rows<8 || uint64_t(cols)*rows*org.width*(org.height>>m_cDistParam.subShift)<131072)) || !::raster::eligible(cols*rows,cu.slice->poc)))
       return ahead?false:scanCPU(range.bottom);
     // Start the suffix first. Resolve the prefix on this worker while the
     // queue is running. Strict comparison preserves the earlier winner.
-    unsigned prefix=::raster::inter && cols>=8 && rows>=8 ? (::raster::dense?rows/8:rows/2) : 0;
+    unsigned prefix=(::raster::inter||::raster::overlap) && cols>=8 && rows>=8 ? (::raster::dense?rows/8:rows/2) : 0;
     int gpuTop=range.top+int(prefix)*spacing;
     rows-=prefix;
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(gpuTop)*cStruct.iRefStride+range.left,
@@ -192,7 +192,7 @@
     }
     if(reuse)::raster::predicted(true);
     else if(!request.launch())return false;
-    if(prefix)scanCPU(gpuTop-spacing);
+    if(prefix){scanCPU(gpuTop-spacing);::raster::prefixWork+=prefix*cols;}
     if(::raster::audit){
       unsigned bad=0;
       // SIMD normally exits once all four candidates have lost. During audit

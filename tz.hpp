@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -40,6 +41,8 @@ struct Stats {
 };
 // Immutable while VVenC workers are alive.
 inline bool dense=false;
+inline bool overlap=false;
+inline std::atomic<uint64_t> prefixWork{0};
 inline bool fastRaster=false,inter=false,resident=false;
 inline bool hierarchical=false;
 inline bool active=false,audit=false;

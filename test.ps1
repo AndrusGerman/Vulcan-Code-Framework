@@ -192,5 +192,23 @@ foreach($variant in 'audit','live'){
         $hashDirect=$v.sha256
     }elseif($v.sha256 -ne $hashDirect -or $v.filters.sao_all.checked -or $v.filters.dmvr.checked -or $v.tz_gpu.checked){throw 'Ruta directa sin auditoria'}
 }
+foreach($variant in 'audit','live'){
+    $flags=@()
+    if($variant -eq 'audit'){$flags+='--auditar-directo'}
+    & $exe $src "$dir/lotes-$variant.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil --lotes 0 @flags
+    if($LASTEXITCODE){throw "Lotes $variant"}
+    $pair=Get-Content "$dir/lotes-$variant.json" -Raw|ConvertFrom-Json
+    $v=$pair.runs[1]
+    $o=$v.overlap
+    if(!$pair.identical -or $v.sha256 -ne $hashDirect -or !$o.sao_yield -or $o.sao_yield -ne $o.sao_resume -or
+       !$o.dmvr_prefix_blocks -or !$o.tz_prefix_candidates -or $o.peak_filter_jobs -gt 256 -or
+       ($o.sao_resume+$o.dmvr_packets) -ne ($o.merged_packets+$v.filters.sao_all.batches+$v.filters.dmvr.batches)){
+        throw 'Lotes pendientes, cobertura o hash'
+    }
+    if($variant -eq 'audit' -and ($v.direct.dmvr_verified -ne $v.filters.dmvr.jobs -or
+       $v.filters.sao_all.checked -ne $v.filters.sao_all.values -or $v.tz_gpu.checked -ne $v.tz_gpu.candidates)){
+        throw 'Auditoria de lotes'
+    }
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

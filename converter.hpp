@@ -119,6 +119,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
+    raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
+    filters::FlowSession flowSession(raster::overlap);
     raster::Session scheduler;
     std::future<void> filterInit;
     if(gpu&&(opt.direct||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
@@ -179,6 +181,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         seen[u.pts]=true;
     }
     auto& v=trace::vkdata;
+    flowSession.finish();
     scheduler.finish();
     analysis.finish();
     monitor.tick(true);
@@ -253,6 +256,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    if(opt.batched&&gpu){
+        const auto& p=filters::perf;
+        require(p.yielded==p.resumed,"SAO pendiente");
+        e.report["overlap"]={{"tz_prefix_candidates",raster::prefixWork.load()},{"sao_yield",p.yielded.load()},
+            {"sao_resume",p.resumed.load()},{"dmvr_prefix_blocks",p.host.load()},{"dmvr_ready",p.readyDmvr.load()},
+            {"dmvr_packets",p.dmvr},{"merged_packets",p.merged},{"peak_filter_jobs",p.peak}};
+    }
     if(opt.direct&&gpu)e.report["direct"]={{"dmvr_winners",filters::dmvrWinners.load()},{"dmvr_verified",filters::dmvrVerified.load()},{"unlimited",!opt.tzLimit}};
     for(int i=1;i<filters::Size;i++){
         auto& m=filters::meters[i];

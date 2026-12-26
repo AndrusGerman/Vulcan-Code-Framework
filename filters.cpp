@@ -191,3 +191,5 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     return success;
 }
 }
+
+#include "flow.inc"
