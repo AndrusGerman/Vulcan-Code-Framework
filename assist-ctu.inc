@@ -1,5 +1,5 @@
         ::coop::Scope cooperativeScope;
-        if(::coop::enabled){
+        if(::coop::enabled||::coop::sync15){
           ::coop::local={encSlice->m_threadPool,threadIdx,
             [](void* pool,int worker){
               return static_cast<NoMallocThreadPool*>(pool)->helpFilter(worker,EncSlice::xProcessCtuTask<false>,

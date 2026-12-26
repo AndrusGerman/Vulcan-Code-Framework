@@ -4,7 +4,8 @@
 #include <mutex>
 #include <unordered_map>
 namespace coop {
-inline bool enabled=false;
+inline bool enabled=false,sync15=false;
+inline std::atomic<uint64_t> suspended{0},resumed{0},blockedNs{0};
 inline unsigned budget=0,mask=15;
 inline bool adaptive=false;
 inline thread_local bool filterPhase=false;
@@ -34,6 +35,7 @@ inline std::atomic<uint64_t> tzHelp{0},dmvrHelp{0},tzPark{0},dmvrPark{0},cross{0
 inline void reset(bool on,unsigned n,bool tune,unsigned stages){
     adaptive=on&&tune;mask=stages;
     for(auto& c:control)c.reset(n);
+    suspended=resumed=blockedNs=0;
     queued=attempts=shared=bytes=regions=0;
     pictures.clear();enabled=on;budget=n;
     tzHelp=dmvrHelp=tzPark=dmvrPark=cross=lead=0;

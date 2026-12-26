@@ -444,7 +444,11 @@ bool Request::consume(){
     if(!pending)return valid;
     auto start=trace::Clock::now();
     std::unique_lock<std::mutex> lk(mu);
-    if(coop::enabled){
+    // Suspend the current TZ continuation on its stack. While the GPU
+    // owns the request, run dependency-ready filters only, never EncCu.
+    const bool parked=coop::sync15&&!done;
+    if(parked)++coop::suspended;
+    if(coop::enabled||parked){
         for(unsigned i=0;i<24&&!done;i++){
             lk.unlock();
             bool useful=coop::help(false);
@@ -453,7 +457,12 @@ bool Request::consume(){
         }
         if(!done)++coop::tzPark;
     }
+    auto blocked=trace::Clock::now();
     ready.wait(lk,[&]{return done;});
+    if(parked){
+        ++coop::resumed;
+        coop::blockedNs+=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-blocked).count());
+    }
     pending=false;--inflight;
     if(coop::adaptive)coop::control[0].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-start).count());
     const double waited=trace::elapsed(start);

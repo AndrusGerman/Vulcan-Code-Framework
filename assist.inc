@@ -21,7 +21,7 @@
   // Claim only a dependency-free deblocking phase. Never re-enter EncCu
   // or borrow a second CABAC context from the interrupted worker.
   bool helpFilter(int worker,TaskFunc func,bool (*accept)(void*)){
-    if(::coop::adaptive){
+    if(::coop::adaptive||::coop::sync15){
       for(unsigned i=0;i<6;i++){
         Slot* slot;
         {

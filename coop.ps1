@@ -7,7 +7,7 @@ $s=Get-Content $impl -Raw
 $j=$s.IndexOf('  const bool success = task.func(')
 $s=$s.Insert($j,"  ::coop::filterPhase=false;`n")
 $j=$s.IndexOf('    task.state = WAITING;', $j)
-$s=$s.Insert($j,"    if(::coop::adaptive && ::coop::filterPhase)publishFilter(task,!task.readyCheck||task.readyCheck(threadId,task.param));`n")
+$s=$s.Insert($j,"    if((::coop::adaptive||::coop::sync15) && ::coop::filterPhase)publishFilter(task,!task.readyCheck||task.readyCheck(threadId,task.param));`n")
 [IO.File]::WriteAllText((Resolve-Path $impl),$s)
 $path='src/source/Lib/EncoderLib/EncSlice.cpp'
 $code=Get-Content $path -Raw
