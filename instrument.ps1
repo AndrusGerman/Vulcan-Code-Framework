@@ -1,7 +1,7 @@
 $lib='src/source/Lib'
 $prof="$lib/CommonLib/TimeProfiler.h"
 $header=Get-Content -Raw $prof
-$names=@([regex]::Matches($header,'E_\( (P_\w+)\s*\)')|ForEach-Object {$_.Groups[1].Value}) + @('P_TZ_INTEGER','P_FULL_INTEGER','P_MERGE_RD','P_MCTF_COARSE','P_MCTF_REFINED','P_GPU_HOST','P_MOTION_COMP')
+$names=@([regex]::Matches($header,'E_\( (P_\w+)\s*\)')|ForEach-Object {$_.Groups[1].Value}) + @('P_TZ_INTEGER','P_FULL_INTEGER','P_MERGE_RD','P_MCTF_COARSE','P_MCTF_REFINED','P_GPU_HOST','P_MOTION_COMP','P_TZ_DIAMOND','P_TZ_GRID','P_TZ_STAR')
 if ($names.Count -lt 40){throw 'Stage list changed'}
 Set-Content stages.inc (($names -join ",\n").Replace('\n',"`n")+",")
 Set-Content labels.inc ('"'+($names -join '","')+'"')
@@ -30,5 +30,21 @@ Add-Measure 'EncoderLib/EncCu' 'void EncCu::xCheckRDCostUnifiedMerge(' 'P_MERGE_
 $path="$lib/CommonLib/MCTF.cpp"
 $code=Get-Content $path -Raw
 $code=$code.Replace('PROFILER_SCOPE_AND_STAGE( 1, _TPROF, P_MCTF_SEARCH );','::trace::Scope stageME(previous ? ::trace::P_MCTF_REFINED : ::trace::P_MCTF_COARSE);')
+Set-Content $path $code
+# Split the existing xTZSearch scope at phase boundaries without changing
+# lifetimes of VVenC's local variables. Scope restores the caller on return.
+$path="$lib/EncoderLib/InterSearch.cpp"
+$code=Get-Content $path -Raw
+$start=$code.IndexOf('void InterSearch::xTZSearch(')
+foreach($mark in @(
+    @('  // start search','P_TZ_DIAMOND'),
+    @('  // raster search if distance is too big','P_TZ_GRID'),
+    @('  // star refinement','P_TZ_STAR')
+)){
+    $pos=$code.IndexOf($mark[0],$start)
+    if($pos -lt 0){throw $mark[0]}
+    $code=$code.Insert($pos,"  if(::trace::active)::trace::enter(::trace::$($mark[1]));`n")
+    $start=$pos+1
+}
 Set-Content $path $code
 
