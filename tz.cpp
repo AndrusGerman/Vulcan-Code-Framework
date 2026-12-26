@@ -21,8 +21,10 @@ bool busy[2]{};
 Stats stats;
 std::unordered_set<int> frames;
 std::mutex budgetMutex;
-std::unordered_map<int,unsigned> pictureBudget;
+struct Budget {unsigned used=0,seen=0,large=0;};
+std::unordered_map<int,Budget> pictureBudget;
 uint64_t passId=0;
+
 std::atomic<unsigned> inflight{0},bypass{0};
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
@@ -131,15 +133,95 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     r.input+=size_t(pos)*2;if(hierarchical)r.input+=n*4;r.output=n*(hierarchical?12:8)+(audit?base*4:0);return r;
 }
 }
-void prepare(){
-    // Started in parallel with decoder setup. Claim each lane under the
-    // scheduler lock. An already running lane owns its own initialization.
-    std::lock_guard<std::mutex> lock(mu);
-    for(unsigned i=0;i<slots;++i)if(!busy[i]&&!pool[i]){
-        pool[i]=std::make_unique<Slot>();
-        trace::vkdata.setup+=pool[i]->engine.setupMs;
-    }
+namespace {
+bool stopping=false;
+std::condition_variable work;
+std::vector<std::thread> workers;
+void failQueue(){
+    stats.failed=true;
+    for(auto* j:queue)j->done=true;
+    queue.clear();
+    ready.notify_all();work.notify_all();
 }
+void runLane(unsigned slot){
+    // Each lane owns its Vulkan objects for the duration of the pass.
+    try{
+        if(!pool[slot]){
+            pool[slot]=std::make_unique<Slot>();
+            std::lock_guard<std::mutex> guard(mu);
+            trace::vkdata.setup+=pool[slot]->engine.setupMs;
+        }
+    }catch(const std::exception& ex){
+        std::lock_guard<std::mutex> guard(mu);
+        std::fprintf(stderr,"TZ init: %s\n",ex.what());failQueue();return;
+    }
+    std::unique_lock<std::mutex> lk(mu);
+    for(;;){
+        work.wait(lk,[]{return stopping||stats.failed||!queue.empty();});
+        if(stopping||stats.failed)return;
+        // Busy collect briefly, never wait for another CTU indefinitely.
+        const auto deadline=trace::Clock::now()+std::chrono::microseconds(52);
+        while(queue.size()<std::min(4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
+            lk.unlock();std::this_thread::yield();lk.lock();
+        }
+        if(queue.empty())continue;
+        busy[slot]=true;
+        if(busy[1-slot])++stats.parallel;
+        Job* group[capacity]{};
+        unsigned n=0;
+        // Each Y workgroup owns a distinct reference table, bound and result.
+        // Adjacent jobs may belong to different pictures or CTUs.
+        for(auto it=queue.begin();it!=queue.end() && n<std::min(capacity,batchLimit);){
+            frames.insert((*it)->g.poc);
+            group[n++]=*it;
+            it=queue.erase(it);
+        }
+        if(n>1){++stats.multi;stats.regions+=n;}
+        stats.frames=frames.size();
+        if(!queue.empty())work.notify_one();
+        lk.unlock();
+        bool success=true;
+        Result amount{};
+        try{amount=submit(group,n,slot);}
+        catch(const std::exception& e){
+            success=false;std::fprintf(stderr,"TZ Vulkan: %s\n",e.what());
+        }
+        lk.lock();
+        if(!success)failQueue();
+        auto& v=trace::vkdata;
+        auto& d=amount.gpu;
+        v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
+        v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.saved+=amount.saved;
+        stats.pruned+=amount.pruned;
+        stats.timeline=amount.timeline;stats.wave=amount.wave;
+        stats.cached=amount.cached;
+        stats.local=amount.local;stats.hits+=amount.hits;stats.misses+=amount.misses;
+        stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;
+        stats.peak=std::max<uint64_t>(n,stats.peak);
+        for(unsigned i=0;i<n;i++){
+            group[i]->done=true;group[i]->valid=success;
+            if(success){if(group[i]->g.seed!=UINT32_MAX)stats.guesses+=4;stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
+        }
+        busy[slot]=false;ready.notify_all();
+    }
+
+}
+}
+Session::Session(){
+    if(!active)return;
+    stopping=false;
+    try{for(unsigned i=0;i<slots;++i)workers.emplace_back(runLane,i);}
+    catch(...){finish();throw;}
+}
+void Session::finish(){
+    if(workers.empty())return;
+    {std::lock_guard<std::mutex> guard(mu);stopping=true;}
+    work.notify_all();
+    for(auto& w:workers)w.join();
+    workers.clear();
+}
+Session::~Session(){finish();}
 void reset(){
     inflight=0;bypass=0;
     ++passId;pictureBudget.clear();
@@ -167,9 +249,17 @@ bool eligible(unsigned count,int poc){
         thread_local int exhausted=0;
         if(lastPass==passId && exhausted==poc)return false;
         std::lock_guard<std::mutex> lock(budgetMutex);
-        auto& used=pictureBudget[poc];
-        if(used>=perPicture){lastPass=passId;exhausted=poc;return false;}
-        ++used;
+        auto& b=pictureBudget[poc];
+        if(b.used>=perPicture){lastPass=passId;exhausted=poc;return false;}
+        // Keep the first scan. In dense pictures let SIMD start the wavefront,
+        // then favour large scans once several independent CTUs are available.
+        ++b.seen;
+        if(count>=1024)++b.large;
+        if(perPicture>=32 && b.used && b.large){
+            if(b.seen<=256)return false;
+            if(b.large>=32 && count<1024 && b.seen<=1024)return false;
+        }
+        ++b.used;
     }
     return !limit||accepted.fetch_add(1)<limit;
 }
@@ -185,61 +275,8 @@ bool evaluate(const Grid& g,Answer& out){
     std::unique_lock<std::mutex> lk(mu);
     if(stats.failed)return false;
     queue.push_back(&me);
-    // The first caller submits immediately. Other workers join the next batch
-    // while the device is busy. Never wait for a minimum number of workers.
-    while(!me.done){
-        ready.wait(lk,[&]{return me.done||((!busy[0]||(slots==2&&!busy[1]))&&queue.front()==&me);});
-        if(me.done)break;
-        unsigned slot=busy[0]?1:0;
-        busy[slot]=true;
-        if(busy[1-slot])++stats.parallel;
-        // Bound the collection window even for a single encoder worker.
-        const auto until=start+std::chrono::microseconds(60);
-        while(queue.size()<std::min(4u,batchLimit)&&trace::Clock::now()<until){
-            lk.unlock();std::this_thread::yield();lk.lock();
-            if(me.done||stats.failed){busy[slot]=false;ready.notify_all();return false;}
-        }
-        Job* group[capacity]{};
-        unsigned n=0;
-        // Each Y workgroup owns a distinct reference table, bound and result.
-        // Adjacent jobs may belong to different pictures or CTUs.
-        for(auto it=queue.begin();it!=queue.end() && n<std::min(capacity,batchLimit);){
-            frames.insert((*it)->g.poc);
-            group[n++]=*it;
-            it=queue.erase(it);
-        }
-        if(n>1){++stats.multi;stats.regions+=n;}
-        stats.frames=frames.size();
-        lk.unlock();
-        bool success=true;
-        Result amount{};
-        try{amount=submit(group,n,slot);}
-        catch(const std::exception& e){
-            success=false;std::fprintf(stderr,"TZ Vulkan: %s\n",e.what());
-        }
-        lk.lock();
-        if(!success){
-            stats.failed=true;
-            for(auto* j:queue)j->done=true;
-            queue.clear();
-        }
-        auto& v=trace::vkdata;
-        auto& d=amount.gpu;
-        v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
-        v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
-        stats.saved+=amount.saved;
-        stats.pruned+=amount.pruned;
-        stats.timeline=amount.timeline;stats.wave=amount.wave;
-        stats.cached=amount.cached;
-        stats.local=amount.local;stats.hits+=amount.hits;stats.misses+=amount.misses;
-        stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;
-        stats.peak=std::max<uint64_t>(n,stats.peak);
-        for(unsigned i=0;i<n;i++){
-            group[i]->done=true;group[i]->valid=success;
-            if(success){if(group[i]->g.seed!=UINT32_MAX)stats.guesses+=4;stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
-        }
-        busy[slot]=false;ready.notify_all();
-    }
+    work.notify_one();
+    ready.wait(lk,[&]{return me.done;});
     stats.waitedMs+=trace::elapsed(start);
     return me.valid;
 }

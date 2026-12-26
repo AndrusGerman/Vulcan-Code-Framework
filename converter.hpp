@@ -99,8 +99,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
-    std::future<void> warm;
-    if(raster::active)warm=std::async(std::launch::async,raster::prepare);
+    raster::Session scheduler;
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -157,7 +156,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         seen[u.pts]=true;
     }
     auto& v=trace::vkdata;
-    if(warm.valid())warm.get();
+    scheduler.finish();
     auto tz=raster::snapshot();
     if(raster::active){
         cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<v.calls<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";

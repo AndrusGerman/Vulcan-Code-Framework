@@ -96,6 +96,15 @@ if($LASTEXITCODE){throw 'Presupuesto TZ'}
 $p=Get-Content -Raw "$dir/pictures.json"|ConvertFrom-Json
 $grid=$p.runs[1].tz_gpu
 if(!$p.identical -or $grid.pictures -lt 2 -or $grid.grids -gt 8*$grid.pictures -or $grid.checked -ne $grid.candidates -or $grid.errors){throw 'Distribucion por imagen'}
+if($grid.grids -ne ($p.runs[1].gpu.batches-$grid.multi_batches+$grid.grouped_regions) -or $grid.speculative_candidates%4 -or $grid.speculative_candidates -gt (4*$grid.grids)){throw 'Contadores de cola'}
+$oldFence=$env:VV_TZ_FENCE
+try {
+    $env:VV_TZ_FENCE='1'
+    & $exe $src "$dir/single.mkv" --modo vulkan --qp 30 --segundos 2 --inicio 0.5 --hilos 1 --tz-jerarquia --tz-min 16 --tz-limite 64 --auditar-tz
+    if($LASTEXITCODE){throw 'Cola individual'}
+    $single=(Get-Content -Raw "$dir/single.json"|ConvertFrom-Json).runs[0].tz_gpu
+    if($single.timeline -or $single.grids -ne 64 -or $single.checked -ne $single.candidates -or $single.errors){throw 'Fence'}
+} finally { $env:VV_TZ_FENCE=$oldFence }
 if(!($p.runs[0].stages.stage -contains 'P_TZ_GRID')){throw 'Fases de movimiento'}
 & $exe $src "$dir/rtx.mkv" --modo auto --ajustar-rtx --inicio 0.5 --segundos 2 --hilos 4 --repetir 1 --sin-cache
 if($LASTEXITCODE){throw 'Ajuste RTX'}

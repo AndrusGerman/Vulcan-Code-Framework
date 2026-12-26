@@ -77,6 +77,11 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
             if(!v["batches"].get<int>())f<<"<p>Sin barridos elegibles. Esta pasada se completó en CPU con SIMD.</p>";
             else f<<"<p><b>"<<(tz["subgroup32"].get<bool>()?"Subgrupos de 32":"Vulkan portable")
              <<"</b> · "<<tz["pictures"]<<" imágenes · "<<tz["simd_busy"]<<" barridos a SIMD por ocupación.</p>";
+            if(tz.contains("timeline")&&v["batches"].get<int>()){
+                f<<"<p>"<<(tz["timeline"].get<bool>()?"Timeline Semaphore":"Fence")<<" · "
+                 <<tz["multi_batches"]<<" lotes con varias regiones · "<<tz["grouped_regions"]<<" regiones agrupadas · "
+                 <<tz["reuse_bytes"].get<double>()/1e6<<" MB de copias evitadas · "<<tz["speculative_candidates"]<<" hipótesis SIMD.</p>";
+            }
             f<<"<p>Referencias reutilizadas · "<<tz["row_hits"]<<" filas. Lotes iniciados con otro activo · "
              <<tz["overlapping_batches"]<<". Candidatos descartados por cota · "<<tz["pruned"]<<".</p>";
             f<<"<p><b>Vulkan · búsqueda TZ</b> · "<<tz["grids"]<<" barridos · "<<tz["candidates"]

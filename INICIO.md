@@ -1,4 +1,4 @@
-# VulkanVVC Studio 2.0.0 · Windows x64
+# VulkanVVC Studio 3.0.0 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
 
@@ -8,11 +8,12 @@ Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del
 4. Pulsa **Convertir**. Al terminar puedes abrir la carpeta o el informe HTML. También se escriben JSON y CSV. Usa otro destino para cada prueba.
 5. Para convertir todo el archivo selecciona **Hasta el final** con inicio 0. **Cancelar** solicita el cierre seguro. El cierre puede demorarse mientras termina el trabajo en curso.
 
-## Novedades de la versión 2.0
+## Planificador de la versión 3.0
 
 - **Ajuste RTX** mide seis configuraciones en una muestra de hasta cuatro segundos. Se hacen dos rondas en orden inverso. El ajuste compara CPU, CPU SIMD, GPU híbrida, CPU con menos hilos y dos perfiles de búsqueda TZ. Elige por tiempo de conversión entre los que coinciden con el vídeo de referencia. Puede seleccionar CPU. Se guarda la decisión para reutilizarla con la misma entrada, equipo y opciones. Los perfiles de menos hilos se validan en la muestra. La coincidencia no se garantiza para el resto de una película.
 - **Perfil CPU y TZ** compara con la misma decodificación y activa la instrumentación detallada. En el informe HTML abre las pasadas para ver el tiempo acumulado por fase. Este modo sirve para diagnosticar. Para medir velocidad usa la consola con `--sin-perfil`.
-- **Vulkan TZ** reparte la búsqueda entera entre CPU SIMD y Vulkan. Intenta hasta 32 barridos de 128 candidatos o más por imagen. El resto se evalúa en CPU. Si no hay barridos elegibles, el informe indica que se usó CPU. Los envíos contienen solo búsquedas listas de una misma imagen. El refinamiento depende de ganadores anteriores y sigue en CPU.
+- **Vulkan TZ continuo** reparte la búsqueda entera entre CPU SIMD y Vulkan. Intenta hasta 32 barridos de 128 candidatos o más por imagen. El resto se evalúa en CPU. Si no hay barridos elegibles, el informe indica que se usó CPU. Cada cola tiene un trabajador que reúne durante un máximo previsto de 52 µs las regiones listas, incluso de distintas imágenes. En imágenes densas la CPU inicia el barrido mientras se abren más regiones independientes. El motor prioriza barridos grandes al asignar la GPU. El refinamiento depende de ganadores anteriores y sigue en CPU.
+- El informe de **Vulkan TZ continuo** muestra las regiones agrupadas, los bytes de referencia reutilizados y las hipótesis especulativas. En equipos compatibles la cola usa un semáforo de línea temporal. Para diagnosticar la alternativa con fences se puede definir VV_TZ_FENCE=1 en el entorno del proceso.
 - La codificación sigue a cargo de VVenC. NVDEC decodifica la entrada cuando se selecciona. Vulkan ejecuta shaders de cómputo. El motor no emplea NVENC para codificar H.266.
 
 ## Modos
@@ -35,4 +36,4 @@ El código fuente se conserva en el repositorio Git local y en el archivo bundle
 
 Elige **Banco CPU y GPU** en Codificación y pulsa **Convertir**. Reserva tiempo para ocho pasadas de cuatro segundos de vídeo. El banco fija la duración, los dos decodificadores y un solo segmento. Hace falta una fuente compatible con NVDEC y Vulkan disponible. Si falla la decodificación por hardware, usa **Comparar CPU y GPU** y elige CPU en Decodificación.
 
-Abre el informe HTML y compara las medianas. La primera fila es la referencia. Las dos filas híbridas usan el mismo motor con diferentes frecuencias de sondeo. El informe también indica si los flujos H.266 fueron idénticos. Consulta RENDIMIENTO-200.md para reproducir las mediciones de dos segundos.
+Abre el informe HTML y compara las medianas. La primera fila es la referencia. Las dos filas híbridas usan el mismo motor con diferentes frecuencias de sondeo. El informe también indica si los flujos H.266 fueron idénticos. Consulta RENDIMIENTO-300.md para reproducir las mediciones de dos segundos.
