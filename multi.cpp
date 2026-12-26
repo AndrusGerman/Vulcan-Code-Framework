@@ -36,7 +36,8 @@ std::atomic<unsigned> limit{4};
 std::deque<Image> recent;
 struct Cache {
     struct Slot {int poc=-1,w=0,h=0;unsigned last=0,uses=0;};
-    Slot slots[8];
+    Slot slots[32];
+    unsigned live=0;
     std::unordered_set<int> seen;
     void prepare(motionvk::Engine& e,const Job& j,Map& m){
         uint32_t head[64]{};
@@ -47,10 +48,10 @@ struct Cache {
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         std::memcpy(dest+64,j.org->data.data(),planeBytes);
         stats.bytes+=planeBytes+sizeof(head);
-        bool pinned[8]{};
+        bool pinned[32]{};
         unsigned ids[8]{};
         for(int i=0;i<m.n;i++){
-            ids[i]=8;
+            ids[i]=32;
             for(unsigned s=0;s<e.cacheSlots;s++)
                 if(slots[s].poc==m.refs[i]&&slots[s].w==m.w&&slots[s].h==m.h){
                     pinned[s]=true;ids[i]=s;break;
@@ -58,7 +59,7 @@ struct Cache {
         }
         for(int i=0;i<m.n;i++){
             auto id=ids[i];
-            if(id==8){
+            if(id==32){
                 uint64_t best=~uint64_t(0);
                 for(unsigned s=0;s<e.cacheSlots;s++)if(!pinned[s]){
                     auto& v=slots[s];
@@ -67,7 +68,8 @@ struct Cache {
                 }
                 if(id>=e.cacheSlots)throw std::runtime_error("cache capacity");
                 pinned[id]=true;
-                if(slots[id].poc>=0)++stats.evicted;else ++stats.live;
+                if(slots[id].poc>=0)++stats.evicted;else ++live;
+                stats.live=std::max(stats.live,live);
                 if(!seen.insert(m.refs[i]).second)++stats.reloads;
                 slots[id]={m.refs[i],m.w,m.h,0,0};
                 std::memcpy(dest+64+(id+1)*head[0],j.refs[i]->data.data(),planeBytes);
@@ -78,7 +80,7 @@ struct Cache {
             head[4+i]=id+1;
         }
         std::memcpy(dest,head,sizeof(head));
-        stats.occupied=std::max<uint64_t>(stats.occupied,(stats.live+1)*j.org->data.size()*3);
+        stats.occupied=std::max<uint64_t>(stats.occupied,(live+1)*j.org->data.size()*3);
     }
 };
 bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
@@ -242,7 +244,7 @@ void schedule(int poc,Plane org,Ref* refs,int n){
                 image=std::make_shared<Frame>(f.poc,f.image);
                 std::lock_guard<std::mutex> lock(mu);
                 recent.push_front(image);
-                while(recent.size()>cap)recent.pop_back();
+                while(recent.size()>std::min(8u,cap))recent.pop_back();
             }
             j.refs.push_back(image);
         }
