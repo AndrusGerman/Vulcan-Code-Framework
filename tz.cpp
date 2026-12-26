@@ -195,8 +195,8 @@ void runLane(unsigned slot){
         work.wait(lk,[]{return stopping||stats.failed||!queue.empty();});
         if(stopping||stats.failed)return;
         // Busy collect briefly, never wait for another CTU indefinitely.
-        const auto deadline=trace::Clock::now()+std::chrono::microseconds(inter?12:52);
-        while(queue.size()<std::min(4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
+        const auto deadline=trace::Clock::now()+std::chrono::microseconds(dense?165:inter?12:52);
+        while(queue.size()<std::min(dense?6u:4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
             lk.unlock();std::this_thread::yield();lk.lock();
         }
         if(queue.empty())continue;
@@ -300,7 +300,7 @@ void checked(unsigned n,unsigned wrong){
     stats.audited+=n;stats.mismatch+=wrong;
 }
 bool eligible(unsigned count,int poc){
-    ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
+    if(!dense||trace::active||audit)++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
     if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
     // Keep other VVenC workers productive while the GPU consumes a batch.
     if(!audit && inflight.load(std::memory_order_relaxed)>=slots*std::min(8u,batchLimit)){
@@ -318,7 +318,10 @@ bool eligible(unsigned count,int poc){
         // then favour large scans once several independent CTUs are available.
         ++b.seen;
         if(count>=1024)++b.large;
-        if(perPicture>=32 && b.used && b.large){
+        // Prefer bursts once the CTU wavefront is populated. Avoid isolated
+        // requests at picture start unless the caller requests a small sample.
+        if(dense && perPicture>=16 && b.seen<=128)return false;
+        if(!dense && perPicture>=32 && b.used && b.large){
             if(b.seen<=256)return false;
             if(b.large>=32 && count<1024 && b.seen<=1024)return false;
         }
