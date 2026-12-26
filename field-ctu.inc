@@ -1,4 +1,5 @@
-  if(::field::enabled){
+  if(::regional::device)::field::bind(cs.slice->poc);
+  else if(::field::enabled){
     int poc=cs.slice->poc;
     if((!::coop::adaptive||!::coop::budget||poc%4==0)&&!cs.slice->isIntra() && !(ctuRsAddr%64) && ::field::wanted(poc)){
       auto src=cs.picture->getOrigBuf(COMP_Y);

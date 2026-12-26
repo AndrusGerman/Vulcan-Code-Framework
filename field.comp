@@ -122,6 +122,27 @@ void main(){
         }
         barrier();
     }
+    // One workgroup refines four 16x16 children without a second upload.
+    // Sixteen offsets per child, scored with a uniform 4x4 sample grid.
+    if((p.slots&0x20000000u)!=0u && (p.slots&0x80000000u)==0u){
+        uint q=lane/16u, k=lane%16u;
+        ivec2 corner=base+16*ivec2(q%2u,q/2u);
+        ivec2 delta=ivec2(k%4u,k/4u)-2;
+        uint cost=0u;
+        for(int j=0;j<16;j++){
+            ivec2 a=corner+2+ivec2(j%4,j/4)*4;
+            cost+=uint(abs(readPel(org,a)-readPel(ref,a+center+delta)));
+        }
+        barrier();
+        samples[lane]=int(cost*32u+k+(k==10u?0u:16u));
+        barrier();
+        if(k==0u){
+            int key=samples[lane];
+            for(uint j=1;j<16u;j++)key=min(key,samples[lane+j]);
+            int winner=key&15;
+            outMV[50000u+idx*4u+q]=ivec4(center+ivec2(winner%4,winner/4)-2,key>>5,winner);
+        }
+    }
     if((p.slots&0x80000000u)!=0u&&gl_WorkGroupID.z==0u)plan7(lane,org,ref,base,idx);
     if(lane==0u)outMV[idx]=ivec4((center.x&65535)|int(min(prices[0],65535u)<<16),center.y,int(scores[0]>>7),still|((textureSum/112)<<16));
 }

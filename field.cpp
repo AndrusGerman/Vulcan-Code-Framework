@@ -14,6 +14,8 @@ struct Map {
     unsigned w,h,n,mode=1;
     int poc,ref[4];
     std::vector<MV> data;
+    struct Child {int16_t x,y;};
+    std::vector<Child> children;
     std::shared_ptr<Partition> tree;
 };
 struct Job {
@@ -29,7 +31,7 @@ struct State {
     std::condition_variable ready;
     std::thread worker;
     std::deque<Job> queue;
-    std::shared_ptr<Map> maps[32];
+    std::shared_ptr<Map> maps[256];
     std::shared_ptr<Partition> plans[256];
     std::atomic<int> latest{-1};
     Key keys[slots];
@@ -191,7 +193,13 @@ void work(){
                 s.stats.bytes+=j.chroma.size()*4;
             }
             v.upload+=trace::elapsed(start);
+            if(regional::device)packed|=0x20000000u;
+            auto submitted=regional::Clock::now();
             engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
+            if(regional::device){
+                regional::dispatch+=regional::ns(submitted);
+                regional::peak=std::max<uint64_t>(regional::peak.load(),uint64_t(cols)*rows*m.n*64);
+            }
             {
                 std::lock_guard<std::mutex> lock(s.mu);
                 for(unsigned i=0;i<=m.n;i++)--s.pins[j.id[i]];
@@ -203,6 +211,34 @@ void work(){
                 const auto a=packedData[i];
                 m.data[i]={int(int16_t(a.x&65535)),a.y,a.sad,int(a.meta&65535u),int(a.meta>>16),int(unsigned(a.x)>>16)};
                 ++s.stats.classes[m.data[i].category()];
+            }
+            if(regional::device){
+                m.children.reserve(m.data.size()*4);
+                for(unsigned i=0;i<m.data.size()*4;i++){
+                    const auto& p=packedData[50000+i];
+                    if(std::abs(p.x)>64||std::abs(p.y)>64||unsigned(p.meta)>15||unsigned(p.sad)>16368)
+                        throw std::runtime_error("Regional winner out of range");
+                    m.children.push_back({int16_t(p.x),int16_t(p.y)});
+                    if(!s.audit)continue;
+                    const unsigned tile=i/4,q=i%4;
+                    const auto& parent=m.data[tile];
+                    int best=INT_MAX;
+                    for(int k=0;k<16;k++){
+                        int sum=0;
+                        auto at=[&](int slot,int x,int y){
+                            return int(shadow[slot][std::clamp(y,0,int(m.h)-1)*m.w+std::clamp(x,0,int(m.w)-1)]);
+                        };
+                        for(int b=0;b<16;b++){
+                            int x=(tile%cols)*32+(q%2)*16+2+4*(b%4);
+                            int y=(tile/cols)*32+(q/2)*16+2+4*(b/4);
+                            sum+=std::abs(at(j.id[0],x,y)-at(j.id[1],x+parent.x+k%4-2,y+parent.y+k/4-2));
+                        }
+                        best=std::min(best,sum*32+k+(k==10?0:16));
+                    }
+                    ++s.stats.validated;
+                    int k=best&15;
+                    if(p.sad!=(best>>5)||p.meta!=unsigned(k)||p.x!=parent.x+k%4-2||p.y!=parent.y+k/4-2)++s.stats.wrong;
+                }
             }
             if(planner)for(unsigned i=0;i<cols*rows;i++){
                 auto q=packedData[50000+i];
@@ -260,7 +296,7 @@ void work(){
                 verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[(l+1)*cols*rows-1]);
             }
             history[next++%8]=j.map;
-            std::atomic_store(&s.maps[unsigned(m.poc)%32],std::move(j.map));
+            std::atomic_store(&s.maps[unsigned(m.poc)%(regional::device?256:32)],std::move(j.map));
         }
     }catch(const std::exception& e){{std::lock_guard<std::mutex> lock(s.mu);s.failed=true;}
     s.ready.notify_all();std::fprintf(stderr,"Field: %s\n",e.what());}
@@ -375,7 +411,24 @@ void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride)
     std::atomic_store(&state->plans[unsigned(poc)%256],std::move(plan));
     state->latest=poc;
 }
-void bind(int poc){current=std::atomic_load(&state->maps[unsigned(poc)%32]);}
+void bind(int poc){
+    if(!regional::device){current=std::atomic_load(&state->maps[unsigned(poc)%32]);return;}
+    current.reset();
+    // Only adjacent input pairs are submitted, with second POC = 1 mod 4.
+    for(int i=poc-((poc+3)&3);i>=1&&poc-i<12;i-=4){
+        auto m=std::atomic_load(&state->maps[unsigned(i)%256]);
+        if(m&&m->poc==i){current=std::move(m);break;}
+    }
+}
+bool project(int poc,int ref,int x,int y,int& dx,int& dy){
+    auto m=current.get();
+    if(!m||m->children.empty()||unsigned(x)>=m->w||unsigned(y)>=m->h||
+       unsigned(poc-m->poc)>=12||std::abs(poc-ref)>8)return false;
+    unsigned tile=(y/32)*((m->w+31)/32)+x/32;
+    auto p=m->children[tile*4+((y/16)&1)*2+((x/16)&1)];
+    dx=p.x*(poc-ref);dy=p.y*(poc-ref);
+    return true;
+}
 const MV* lookup(int poc,int ref,int x,int y){
     auto m=current.get();
     if(!m||m->poc!=poc||unsigned(x)>=m->w||unsigned(y)>=m->h)return nullptr;

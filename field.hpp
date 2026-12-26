@@ -1,5 +1,6 @@
 #pragma once
 #include "coop.hpp"
+#include "regional.hpp"
 namespace motionvk {struct Engine;}
 #include <cstdint>
 #include <cstddef>
@@ -59,6 +60,7 @@ bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
 void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride);
 void bind(int poc);
+bool project(int poc,int ref,int x,int y,int& dx,int& dy);
 const MV* lookup(int poc,int ref,int x,int y);
 int policy(int poc);
 bool flat(int poc,int x,int y,unsigned w,unsigned h);

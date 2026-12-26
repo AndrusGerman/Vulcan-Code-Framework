@@ -36,6 +36,7 @@
       // The bit price is separable before applying lambda. Keep the original
       // row-major order, including candidates tied across row boundaries.
       if(cols<8 || rows<4)return false;
+#include "region-scan.inc"
       // A coarse field is only a hint. Re-price four legal grid points on
       // the actual VVenC buffers (including weighting and subsampling).
       Distortion ceiling=cStruct.uiBestSad;

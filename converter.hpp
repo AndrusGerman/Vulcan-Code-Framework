@@ -87,6 +87,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     field::adaptive=gpu&&opt.scenes;
     field::planner=gpu&&opt.planner;field::planQP=opt.qp;
     coop::reset(gpu&&opt.continuous,opt.pictureQuota,opt.adaptive9,opt.stagesMask);
+    regional::reset((gpu&&opt.regional10)||opt.regionalCpu,gpu&&opt.regional10,opt.fieldAudit);
+    regional::Schedule schedule;
     field::Session analysis(gpu&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous);
@@ -150,6 +152,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pipe)input=pipe->get();
             else if((!goal||fed<goal)&&d.next(enc.buf))input=enc.buf;
             drain=input==nullptr;
+            if(input&&regional::device){
+                const auto& p=input->planes[0];
+                schedule.feed(fed,p,[&](const int16_t* prev){
+                    field::Plane ref{prev,p.width,fed-1};
+                    field::submit(p.width,p.height,{p.ptr,p.stride,fed},&ref,1);
+                });
+            }
             if(input)++fed;
         }
         waitInput+=elapsed(started);
@@ -257,6 +266,17 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    if(regional::active){
+        require(!regional::pairedErrors,"Discrepancia en busqueda regional");
+        if(opt.fieldAudit)require(fsME.validated==fsME.blocks*4&&fsME.blocks,"Auditoria de regiones incompleta");
+        e.report["regional"]={{"device",regional::device},{"pairs",regional::snapshots.load()},
+            {"regions",fsME.blocks*4},{"candidates",fsME.blocks*64},{"peak",regional::peak.load()},
+            {"checked",fsME.validated},{"hits",regional::hits.load()},{"misses",regional::misses.load()},
+            {"tighter",regional::bound.load()},{"samples",regional::samples.load()},{"wins",regional::wins.load()},
+            {"errors",regional::pairedErrors.load()},{"plain_ms",regional::plain.load()/1e6},
+            {"seeded_ms",regional::seeded.load()/1e6},{"host_ms",regional::host.load()/1e6},
+            {"dispatch_ms",regional::dispatch.load()/1e6},{"interval",regional::period},{"changes",regional::changes}};
+    }
     if(coop::adaptive){
         auto& a=e.report["adaptive"];
         a={{"mask",coop::mask},{"filter_hints",coop::queued.load()},{"queue_pops",coop::attempts.load()},
