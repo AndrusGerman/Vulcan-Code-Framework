@@ -76,5 +76,15 @@ if($LASTEXITCODE){throw 'Calibracion'}
 $tuned=Get-Content -Raw "$dir/tuned.json"|ConvertFrom-Json
 $best=$tuned.tuning.candidates | Where-Object {$_.median_ms -gt 0} | Sort-Object median_ms | Select-Object -First 1
 if(!$best -or $best.name -ne $tuned.tuning.selected -or $tuned.runs[0].sha256 -ne $r.runs[0].sha256){throw 'Seleccion incorrecta'}
+& $exe $src "$dir/reuse.mkv" --modo auto --segundos 2 --inicio 0.5 --hilos 4 --dinamico --repetir 1
+if($LASTEXITCODE){throw 'Perfil persistente'}
+$cache=Get-Content -Raw "$dir/reuse.json"|ConvertFrom-Json
+if(!$cache.tuning.cache_hit -or $cache.runs[0].sha256 -ne $r.runs[0].sha256){throw 'Cache'}
+& $exe $src "$dir/parts.mkv" --modo cpu --segundos 0 --hilos 4 --qp 30 --segmentos 3 --flujo
+if($LASTEXITCODE){throw 'Segmentos'}
+$s=(& $fp -v error -count_frames -show_streams -of json "$dir/parts.mkv"|ConvertFrom-Json).streams
+if($s[0].nb_read_frames -ne 72 -or $s[1].codec_name -ne 'flac'){throw 'Union de segmentos'}
+& $ff -v error -xerror -i "$dir/parts.mkv" -map 0:v -f null -
+if($LASTEXITCODE){throw 'Decodificacion de segmentos'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

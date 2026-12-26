@@ -1,4 +1,10 @@
-# VulkanVVC · C++17 para Windows x64
+# VulkanVVC Studio 1.0 · C++17 para Windows x64
+
+Consulta [la guía de uso](INICIO.md). En la carpeta del proyecto abre **Abrir Studio.cmd**. La aplicación no inicia trabajos al abrirse.
+
+## Versión 1.0.0
+
+La interfaz Win32 llama al mismo motor que convertir.cmd. --segmentos 2, 3 o 4 activa el modo paralelo con --modo cpu o vulkan y --qp fijo. --vk-decode es la alternativa a --nvdec. Para medir el transporte de fotogramas en el proyecto ejecuta .\interop.ps1 -Video archivo.mkv -Inicio 0 en PowerShell 7. --piramide N envía hasta N imágenes a la pirámide Vulkan de MCTF y --auditar-filtros valida sus niveles frente a VVenC. El modo auto reutiliza perfiles salvo con --recalibrar o --sin-cache. El JSON indica cache_hit y muestra el tiempo de calibración de esta ejecución.
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 

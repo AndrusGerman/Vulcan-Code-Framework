@@ -1,0 +1,25 @@
+# VulkanVVC Studio 1.0 · Windows x64
+
+Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
+
+1. Arrastra un vídeo a la ventana o pulsa **Elegir vídeo**. Studio propone un MKV nuevo en la misma carpeta.
+2. Prueba primero **Muestra de 4 s**. Para saltar al minuto 32 escribe 1920 como inicio. No se modifica el archivo de entrada.
+3. Para el equipo probado, empieza por **CPU optimizada**, **NVIDIA NVDEC**, 8 hilos y QP 30. Si el decodificador no admite el archivo, cambia la decodificación a CPU.
+4. Pulsa **Convertir**. Al terminar puedes abrir la carpeta o el informe HTML. También se escriben JSON y CSV. Usa otro destino para cada prueba.
+5. Para convertir todo el archivo selecciona **Hasta el final** con inicio 0. **Cancelar** solicita el cierre seguro. El cierre puede demorarse mientras termina el trabajo en curso.
+
+## Modos
+
+- **Automática** compara dos veces CPU, CPU con SIMD y la ruta híbrida en hasta cuatro segundos. Guarda el perfil en bin/profiles junto al motor, si se puede escribir. En el paquete portátil es la subcarpeta profiles. La segunda ejecución compatible omite la calibración. La clave depende del archivo, fecha, inicio, ajustes, equipo y ejecutable. En consola usa --recalibrar para actualizar el perfil o --sin-cache para ignorarlo.
+- **Vulkan híbrido** utiliza shaders de cómputo y el selector por coste. El motor puede reservar operaciones para CPU. **Comparar** exige que los flujos de vídeo coincidan.
+- **Vulkan + pirámide** deriva niveles a 1/2, 1/4 y, cuando VVenC lo necesita, 1/8 de resolución en un envío por imagen. Admite planos internos con ambas dimensiones múltiplo de 16 y hasta 12 millones de píxeles. La interfaz fija un límite de 32 imágenes. **Vulkan + VRAM** usa referencias completas de luminancia y agrupa filas del mismo fotograma. Ambos son experimentales y dependen de que el tramo active el filtro temporal.
+- **Vulkan Video** decodifica en la GPU NVIDIA y descarga a RAM para VVenC. La conexión directa CUDA–Vulkan no funcionó en este controlador. No se usa NVENC para H.266.
+- **Segmentos** admite entre 1 y 4 procesos con QP fijo y modos CPU o Vulkan. Reparte los hilos, reinicia la predicción en cada corte y reúne las pistas originales una sola vez. Puede aumentar el tamaño o cambiar la calidad frente a una pasada continua. Para comparar o calibrar se utiliza un segmento. Deja espacio temporal para las partes y el archivo combinado.
+
+## Alcance y validación
+
+Probado en este equipo con vídeo sintético y cortes de Shang-Chi 4K HDR, sin conversión de la película completa. Requiere Windows x64, controlador Vulkan, bibliotecas de ejecución de Visual C++ y las DLL incluidas. El paquete es local, sin firma ni instalación global. Trabaja con frecuencia constante, vídeo SDR o HDR10 compatible, y pistas compatibles con MKV. No conserva todas las características de autoría como menús, capítulos o Dolby Vision.
+
+En 96 fotogramas 4K la pirámide pasó 43.545.600 comprobaciones y la interpolación otras 15.728.640 sin diferencias. La agrupación por imagen redujo de 128 a 80 los envíos de filas en una ejecución. El número varía con la concurrencia. La prueba de dos segmentos produjo un MKV de 24 pistas con 96 fotogramas VVC Main 10 y audio E-AC-3. No se garantiza una aceleración para otros vídeos.
+
+El código fuente se conserva en el repositorio Git local y en el archivo bundle. Las bibliotecas de FFmpeg son compartidas y se pueden sustituir por compilaciones compatibles. Consulta LICENSE-FFmpeg.txt y LICENSE-VVenC.txt.

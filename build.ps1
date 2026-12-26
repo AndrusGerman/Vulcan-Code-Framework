@@ -36,7 +36,7 @@ cmake -G Ninja -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OF
 if($LASTEXITCODE){throw 'CMake'}
 # Rebuild every translation unit. Localized MSVC include diagnostics can leave
 # Ninja's dependency graph incomplete when shared profiler structures change.
-cmake --build build --clean-first --target vulkanvvc -j 12
+cmake --build build --clean-first --target vulkanvvc vulkanvvc_studio -j 12
 if($LASTEXITCODE){throw 'Build'}
 } finally {
     Pop-Location
