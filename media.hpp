@@ -35,6 +35,7 @@ struct Options{
     int threads=16,kbps=4700,repeat=1,qp=30;
     double start=0,seconds=4;
     unsigned pyramid=0;
+    bool narrow=false;
     unsigned stripes=0,subpel=0,frac=0,dmvr=0,transform=0,sao=0;
     unsigned transform16=0,transform32=0;
     unsigned alf=0,offset=0;

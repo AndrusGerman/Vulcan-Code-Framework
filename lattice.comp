@@ -5,7 +5,13 @@ layout(local_size_x=128) in;
 layout(binding=0,std430) buffer Windows { uint data[]; };
 layout(binding=1,std430) writeonly buffer Results { int dst[]; };
 layout(push_constant) uniform Params { uint nx,ny,kind,phase; } pc;
-shared int tmp[32*37];
+#ifdef NARROW
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#define SAMPLE int16_t
+#else
+#define SAMPLE int
+#endif
+shared SAMPLE tmp[32*37];
 shared int sums[128];
 int pel(int i){return bitfieldExtract(int(data[i>>1]),(i&1)*16,16);}
 int sample10(int p,int i){
@@ -49,13 +55,13 @@ void main(){
     for(int i=lane;i<w*(h+t-1);i+=128){
         int sum=32,idx=base+(i/w)*stride+i%w;
         for(int j=0;j<t;++j)sum+=pel(fx+j)*sample10(p,idx+j);
-        tmp[i]=clamp(sum>>6,0,1023);
+        tmp[i]=SAMPLE(clamp(sum>>6,0,1023));
     }
     barrier();
     int cost=0;
     for(int i=lane;i<w*h;i+=128){
         int sum=32;
-        for(int j=0;j<t;++j)sum+=pel(fy+j)*tmp[i+j*w];
+        for(int j=0;j<t;++j)sum+=pel(fy+j)*int(tmp[i+j*w]);
         int d=clamp(sum>>6,0,1023)-sample10(p,i);
         cost+=d*d;
     }

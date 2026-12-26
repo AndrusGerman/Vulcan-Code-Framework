@@ -10,6 +10,7 @@
 /wave.inc
 /filters.inc
 /lattice.inc
+/lattice16.inc
 /labels.inc
 /stages.inc
 *.mkv

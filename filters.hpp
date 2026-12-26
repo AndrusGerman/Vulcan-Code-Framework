@@ -15,6 +15,7 @@ struct StripeStats {
     bool local=false;
     double dispatchMs=0;
 };
+inline bool narrowStripe=false;
 inline StripeStats stripes;
 inline std::atomic<unsigned> stripeLimit{0},stripeIssued{0},stripeErrors{0};
 inline std::atomic<uint64_t> stripeChecked{0};

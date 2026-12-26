@@ -6,6 +6,8 @@ tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
 glslc -O -mfmt=c motion.comp -o motion.inc
 if($LASTEXITCODE){throw 'GLSL'}
+glslc -O -DNARROW -mfmt=c lattice.comp -o lattice16.inc
+if($LASTEXITCODE){throw 'GLSL lattice16'}
 glslc -O -mfmt=c lattice.comp -o lattice.inc
 if($LASTEXITCODE){throw 'GLSL lattice'}
 glslc -O -mfmt=c filters.comp -o filters.inc

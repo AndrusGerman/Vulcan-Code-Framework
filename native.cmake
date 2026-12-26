@@ -1,7 +1,7 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
 target_sources(vvenc PRIVATE "${LAB}/filters.cpp" "${LAB}/tz.cpp")
 set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/wave.inc;${LAB}/tz.hpp;${LAB}/gpu.hpp")
-set_property(SOURCE "${LAB}/filters.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/filters.inc;${LAB}/lattice.inc;${LAB}/gpu.hpp")
+set_property(SOURCE "${LAB}/filters.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/filters.inc;${LAB}/lattice.inc;${LAB}/lattice16.inc;${LAB}/gpu.hpp")
 add_executable(vulkanvvc "${LAB}/main.cpp")
 # Keep incremental builds correct on localized MSVC installations.
 file(GLOB FRONT_HEADERS "${LAB}/*.hpp")

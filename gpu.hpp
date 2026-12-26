@@ -63,7 +63,7 @@ struct Engine {
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false){
         auto start=trace::Clock::now();
         vk::ApplicationInfo app;
         if(raster)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
@@ -82,6 +82,11 @@ struct Engine {
         float priority=0.5f;
         vk::DeviceQueueCreateInfo qi({},family,1,&priority);
         vk::DeviceCreateInfo info({},1,&qi);
+        vk::PhysicalDeviceFeatures enabled;
+        if(narrow){
+            if(!phys.getFeatures().shaderInt16)throw std::runtime_error("shaderInt16 unavailable");
+            enabled.shaderInt16=true;info.pEnabledFeatures=&enabled;
+        }
         vk::PhysicalDeviceTimelineSemaphoreFeatures feature;
         if(raster && app.apiVersion>=VK_API_VERSION_1_2 && phys.getProperties().apiVersion>=VK_API_VERSION_1_2 && !std::getenv("VV_TZ_FENCE")){
             vk::PhysicalDeviceFeatures2 supported;

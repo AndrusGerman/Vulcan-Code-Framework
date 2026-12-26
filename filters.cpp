@@ -95,7 +95,14 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
         static const uint32_t program[]=
 #include "lattice.inc"
         ;
-        static motionvk::Engine engine(false,program,sizeof(program));
+        static const uint32_t narrowProgram[]=
+#include "lattice16.inc"
+        ;
+        static std::unique_ptr<motionvk::Engine> instances[2];
+        auto& slot=instances[narrowStripe?1:0];
+        if(!slot)slot=std::make_unique<motionvk::Engine>(false,narrowStripe?narrowProgram:program,
+            narrowStripe?sizeof(narrowProgram):sizeof(program),narrowStripe);
+        auto& engine=*slot;
         if(!engine.input.local||count>64||input.size()*2>(1u<<20))throw std::runtime_error("lattice VRAM");
         unsigned first=input[5],t=input[2],w=input[0],h=input[1];
         // Keep signed FIR coefficients and the full integer error. Only the
@@ -104,7 +111,7 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
         const unsigned header=4+8*t,record=input[6];
         const unsigned pixels=w*h+(w+t+1)*(h+t+1),words=(pixels+2)/3;
         std::memcpy(mapped,input.data(),header*4);
-        mapped[3]=(mapped[3]&0xffff0000u)|(2*(words+2));
+        mapped[3]=(uint32_t(input[7])<<16)|(2*(words+2));
         for(unsigned b=0;b<count;++b){
             const int16_t* src=input.data()+2*header+record*b;
             auto* dst=mapped+header+(2+words)*b;

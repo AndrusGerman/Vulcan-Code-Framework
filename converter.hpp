@@ -86,6 +86,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
+    filters::narrowStripe=opt.narrow;
     filters::stripeIssued=0;filters::stripeErrors=0;filters::stripeChecked=0;
     filters::stripes={};filters::stripeLimit=gpu?opt.stripes:0;
     filters::beginPass();filters::classic=opt.classic;
@@ -195,7 +196,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         cout<<"Franjas "<<stripe.batches<<" bloques "<<stripe.blocks<<" candidatos "<<stripe.candidates<<" errores "<<filters::stripeErrors.load()<<endl;
         require(!filters::stripeErrors&&(!opt.filterAudit||(stripe.batches&&filters::stripeChecked==stripe.candidates)),"Error en franjas MCTF");
     }
-    e.report["stripes"]={{"batches",stripe.batches},{"blocks",stripe.blocks},{"candidates",stripe.candidates},{"peak",stripe.peak},
+    e.report["stripes"]={{"temporary_bits",opt.narrow?16:32},{"batches",stripe.batches},{"blocks",stripe.blocks},{"candidates",stripe.candidates},{"peak",stripe.peak},
         {"local",stripe.local},{"upload_bytes",stripe.uploaded},{"read_bytes",stripe.read},{"legacy_input_bytes",stripe.legacy},
         {"dispatch_ms",stripe.dispatchMs},{"checked",filters::stripeChecked.load()},{"errors",filters::stripeErrors.load()}};
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
