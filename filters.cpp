@@ -91,7 +91,7 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     unsigned n=1;
     pending.pop_front();
     if(k!=Fraction){
-        for(auto it=pending.begin();it!=pending.end()&&n<(k==Sao?15u:capacity);){
+        for(auto it=pending.begin();it!=pending.end()&&n<(k==Sao||k==Offset?15u:capacity);){
             if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
             else ++it;
         }

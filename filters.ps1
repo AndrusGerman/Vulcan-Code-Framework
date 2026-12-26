@@ -120,3 +120,62 @@ $t=$t.Replace($needle,@'
         if(!used)calcSaoStatisticsBo(width,endX,endY,srcLine,orgLine,srcStride,orgStride,channelBitDepth,count,diff);
 '@)
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
+$m='src/source/Lib/EncoderLib/EncAdaptiveLoopFilter.cpp'
+$t=Get-Content $m -Raw
+$needle='          m_filter5x5Blk[nonLinAlfChroma]( m_classifier, recBuf, recExtBufCTU, blk, blkSrc, compID, m_chromaCoeffFinal[alt_num], m_chromaClippFinal[alt_num], clpRngs[compIdx], cs, m_alfVBChmaCTUHeight, m_alfVBChmaPos );'
+if(!$t.Contains($needle)){throw 'ALF layout'}
+$t=$t.Replace($needle,@'
+          auto& am=::filters::meters[::filters::Alf];
+          std::vector<int> av;
+          int aw=blk.width,ah=blk.height;
+          if(clpRngs[compIdx].bd==10 && aw<=64 && ah<=64 && am.take()){
+            auto plane=recExtBufCTU.get(compID);
+            std::vector<int16_t> data{int16_t(blk.y),int16_t(m_alfVBChmaCTUHeight),int16_t(m_alfVBChmaPos)};
+            for(int j=0;j<6;j++)data.push_back(m_chromaCoeffFinal[alt_num][j]);
+            for(int j=0;j<6;j++)data.push_back(m_chromaClippFinal[alt_num][j]);
+            ::filters::pack(data,plane.buf-2*plane.stride-2,plane.stride,aw+4,ah+4);
+            av.resize(aw*ah);
+            if(!::filters::run(::filters::Alf,data,aw,ah,1,av))av.clear();
+          }
+          if(av.empty()||::filters::audit)
+            m_filter5x5Blk[nonLinAlfChroma]( m_classifier, recBuf, recExtBufCTU, blk, blkSrc, compID, m_chromaCoeffFinal[alt_num], m_chromaClippFinal[alt_num], clpRngs[compIdx], cs, m_alfVBChmaCTUHeight, m_alfVBChmaPos );
+          if(!av.empty()){
+            auto plane=recBuf.get(compID);
+            for(int y=0;y<ah;y++)for(int x=0;x<aw;x++){
+              auto& value=plane.buf[(blk.y+y)*plane.stride+blk.x+x];
+              if(::filters::audit)am.check(av[y*aw+x],value);
+              value=Pel(av[y*aw+x]);
+            }
+          }
+'@)
+Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
+$m='src/source/Lib/CommonLib/SampleAdaptiveOffset.cpp'
+$t=Get-Content $m -Raw
+$i=$t.IndexOf('      offsetBlock( cs.sps->bitDepths')
+$end='m_signLineBuf1, m_signLineBuf2 );'
+$j=$t.IndexOf($end,$i)
+if($i -lt 0 -or $j -lt 0){throw 'SAO application layout'}
+$t=$t.Insert($j+$end.Length,@'
+
+      if(!adjusted.empty()){
+        for(int y=0;y<bh;y++)for(int x=0;x<bw;x++){
+          if(::filters::audit)sm.check(adjusted[y*bw+x],resBlk[y*resStride+x]);
+          resBlk[y*resStride+x]=Pel(adjusted[y*bw+x]);
+        }
+      }
+'@)
+$t=$t.Insert($i,@'
+      auto& sm=::filters::meters[::filters::Offset];
+      std::vector<int> adjusted;
+      int bw=compArea.width,bh=compArea.height;
+      if(ctbOffset.typeIdc==SAO_TYPE_BO && cs.slice->clpRngs[compID].bd==10 && bw<=128 && bh<=128 && sm.take()){
+        std::vector<int16_t> data;
+        for(int k=0;k<32;k++)data.push_back(int16_t(ctbOffset.offset[k]));
+        ::filters::pack(data,srcBlk,srcStride,bw,bh);
+        adjusted.resize(bw*bh);
+        if(!::filters::run(::filters::Offset,data,bw,bh,1,adjusted))adjusted.clear();
+      }
+      if(adjusted.empty()||::filters::audit)
+
+'@)
+Set-Content $m ('#include "filters.hpp"'+"`n"+$t)

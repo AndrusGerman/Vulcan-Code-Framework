@@ -70,4 +70,26 @@ void main(){
         barrier();
         if(lane<64)dst[outBase+lane]=tmp[lane];
     }
+    if(pc.kind==7){
+        int stride=w+4;
+        for(int q=lane;q<w*h;q+=128){
+            int pos=15+(q/w+2)*stride+q%w+2;
+            int y=(pel(0)+q/w)&(pel(1)-1),vb=pel(2);
+            int dist=y<vb?vb-y-1:y-vb;
+            int a=min(1,dist)*stride,b=min(2,dist)*stride;
+            int offsets[6]=int[6](b,a+1,a,a-1,2,1);
+            int cur=pel(pos),shift=dist==0?10:7,sum=1<<(shift-1);
+            for(int k=0;k<6;k++){
+                int r=pel(9+k),off=offsets[k];
+                sum+=pel(3+k)*(clamp(pel(pos+off)-cur,-r,r)+clamp(pel(pos-off)-cur,-r,r));
+            }
+            dst[outBase+q]=clamp(cur+(sum>>shift),0,1023);
+        }
+    }
+    if(pc.kind==8){
+        for(int q=lane;q<w*h;q+=128){
+            int val=pel(32+q);
+            dst[outBase+q]=clamp(val+pel(val>>5),0,1023);
+        }
+    }
 }

@@ -51,7 +51,7 @@ foreach($case in 'compact','hierarchy'){
 if($LASTEXITCODE){throw 'Prueba de flujo'}
 $flow=Get-Content -Raw "$dir/flow.json" | ConvertFrom-Json
 if(!$flow.identical -or $flow.runs[0].pipeline -or !$flow.runs[1].pipeline -or !$flow.runs[1].raster_simd -or $flow.runs[0].raster_simd -or $flow.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Paridad de flujo'}
-& $exe $src "$dir/filters.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --tr8 128 --sao 128 --auditar-filtros
+& $exe $src "$dir/filters.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --tr8 128 --sao 128 --tr16 128 --tr32 128 --sao-bo 128 --alf 128 --auditar-filtros
 if($LASTEXITCODE){throw 'Filtros GPU'}
 $filter=Get-Content -Raw "$dir/filters.json" | ConvertFrom-Json
 if(!$filter.identical -or $filter.runs[1].filters.dmvr.checked -ne (24*128)){throw 'DMVR'}
@@ -59,7 +59,11 @@ foreach($key in 'transform8','sao'){
     $metric=$filter.runs[1].filters.$key
     if($metric.checked -ne (128*64) -or $metric.errors -ne 0){throw "Auditoria $key"}
 }
-& $exe $src "$dir/noaudit.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --tr8 128 --sao 128
+foreach($key in 'transform16','transform32','offset','alf'){
+    $metric=$filter.runs[1].filters.$key
+    if(!$metric.checked -or $metric.checked -ne $metric.values -or $metric.errors){throw "Auditoria $key"}
+}
+& $exe $src "$dir/noaudit.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dmvr 128 --tr8 128 --sao 128 --tr16 128 --tr32 128 --sao-bo 128 --alf 128
 if($LASTEXITCODE){throw 'Filtros sin auditoria'}
 $plain=Get-Content -Raw "$dir/noaudit.json"|ConvertFrom-Json
 if(!$plain.identical -or $plain.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Paridad de filtros'}
