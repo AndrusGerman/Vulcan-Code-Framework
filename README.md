@@ -2,9 +2,29 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
+## Versión 0.9.1 · rutas automáticas
+
+Ejemplos desde la carpeta VulkanVVC con nombres de salida nuevos.
+
+```powershell
+$video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'
+.\convertir.cmd $video seleccion.mkv --modo auto --dinamico --inicio 1920 --segundos 4 --qp 30 --hilos 8 --nvdec --sin-perfil
+.\convertir.cmd $video verificar.mkv --modo comparar --flujo --raster-simd --dinamico --vram --auditar-filtros --inicio 1920 --segundos 4 --qp 30 --hilos 8 --nvdec --sin-perfil
+```
+
+**0.9.0**. --modo auto prueba CPU convencional, CPU con flujo paralelo y búsqueda SIMD, y Vulkan con preparación paralela sobre los primeros cuatro segundos solicitados o el tramo completo si es menor. Usa tres rondas por defecto. --repetir indica rondas de calibración. Mantiene los hilos, el decodificador y el preset. Requiere QP fijo, por defecto 30. Rechaza una ruta si falla o si cambia el flujo de referencia. Elige la mediana más baja. Si se midió todo el tramo reutiliza el archivo de la opción ganadora. Para una conversión más larga solo se verifica la igualdad del prefijo y luego se codifica con el perfil seleccionado. La calibración consume tiempo adicional y se repite al iniciar cada conversión. El JSON contiene los tiempos en tuning.
+
+**0.9.1**. --dinamico activa muestreo por operación en la ruta híbrida. Sin límites explícitos admite hasta 256 filas de interpolación y 512 tareas de cada otro tipo. Si se indican límites individuales, solo participan los filtros solicitados. Cada muestra calcula ambas rutas y verifica el resultado. Tras ocho muestras por operación, se prefiere Vulkan si reduce la latencia estimada al menos un 5 %. Se excluye la primera muestra de la estimación y se da un peso del 25 % a cada nueva medida tras el arranque. Se vuelve a sondear cada 128 filas de interpolación o 32.768 tareas elegibles de los demás tipos, mientras quede presupuesto. Los trabajadores en vuelo pueden superar ocho muestras iniciales. El control por coste abarca los ocho filtros adicionales. MCTF grueso o TZ se eligen por separado. El tiempo de GPU por muestra incluye preparación, cola y lectura. El tiempo CPU corresponde al cálculo de referencia. Son estimaciones de latencia por tarea y no deben sumarse para estimar el tiempo total.
+
+## Ampliaciones de 0.8
+
+- **0.8.2**. --vram con --frac N o --dinamico mantiene los planos completos de luminancia de MCTF de una generación en memoria local del dispositivo. Reserva 127 MiB para hasta ocho planos y 1 MiB para comandos y datos de trabajo. Las coordenadas se limitan en los bordes. No almacena el croma ni sustituye la caché TZ. El JSON informa de los bytes cargados acumulados y las filas que reutilizaron las referencias. Si ninguna carga es posible se rechaza esta ruta.
+- **0.8.3**. --tr16 N y --tr32 N agregan transformadas directas cuadradas sin recorte con las matrices de VVenC. Los bloques con recorte y las transformadas inversas siguen en CPU.
+- **0.8.4**. --alf N activa ALF de crominancia 5×5 para CTU sin división por fronteras especiales. --sao-bo N aplica la corrección de bandas SAO. ALF de luminancia y los modos de borde SAO permanecen en CPU.
+
 ## Versión 0.8.1 · transformadas y SAO experimentales
 
---tr8 N lleva a Vulkan hasta N transformadas directas de 8×8 sin recorte. Usa las matrices y los desplazamientos enteros de VVenC para DCT-II, DCT-VIII y DST-VII según los tipos seleccionados por el codificador. --sao N calcula los recuentos y las diferencias de las 32 bandas de SAO en un máximo de N bloques de diez bits. La selección de modos, la aplicación de los offsets y ALF siguen en CPU. La interpolación devuelve dos muestras por palabra de 32 bits.
+--tr8 N lleva a Vulkan hasta N transformadas directas de 8×8 sin recorte. Usa las matrices y los desplazamientos enteros de VVenC para DCT-II, DCT-VIII y DST-VII según los tipos seleccionados por el codificador. --sao N calcula los recuentos y las diferencias de las 32 bandas de SAO en un máximo de N bloques de diez bits. La selección de modos sigue en CPU. La interpolación devuelve dos muestras por palabra de 32 bits.
 
 ```powershell
 $video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'

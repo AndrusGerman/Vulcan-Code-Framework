@@ -67,5 +67,14 @@ foreach($key in 'transform16','transform32','offset','alf'){
 if($LASTEXITCODE){throw 'Filtros sin auditoria'}
 $plain=Get-Content -Raw "$dir/noaudit.json"|ConvertFrom-Json
 if(!$plain.identical -or $plain.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Paridad de filtros'}
+& $exe $src "$dir/adaptive.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --dinamico
+if($LASTEXITCODE){throw 'Prueba dinamica'}
+$adaptive=Get-Content -Raw "$dir/adaptive.json"|ConvertFrom-Json
+if(!$adaptive.identical -or $adaptive.runs[1].filters.transform8.samples -lt 8){throw 'Muestreo incompleto'}
+& $exe $src "$dir/tuned.mkv" --modo auto --segundos 2 --inicio 0.5 --hilos 4 --dinamico --repetir 1
+if($LASTEXITCODE){throw 'Calibracion'}
+$tuned=Get-Content -Raw "$dir/tuned.json"|ConvertFrom-Json
+$best=$tuned.tuning.candidates | Where-Object {$_.median_ms -gt 0} | Sort-Object median_ms | Select-Object -First 1
+if(!$best -or $best.name -ne $tuned.tuning.selected -or $tuned.runs[0].sha256 -ne $r.runs[0].sha256){throw 'Seleccion incorrecta'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

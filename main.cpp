@@ -29,7 +29,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -38,6 +38,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool qp=false,repeatExplicit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
+        if(key=="--dinamico"){o.dynamicMode=true;continue;}
         if(key=="--vram"){o.resident=true;continue;}
         if(key=="--auditar-filtros"){o.filterAudit=true;continue;}
         if(key=="--raster-simd"){o.fastRaster=true;continue;}
@@ -66,6 +67,9 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--qp"){qp=true;o.qp=stoi(value);}
         else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
         else throw runtime_error("Opcion desconocida "+key);
+    }
+    if(o.dynamicMode && !(o.alf||o.offset||o.transform16||o.transform32||o.transform||o.sao||o.frac||o.dmvr)){
+        o.frac=256;o.dmvr=o.transform=o.transform16=o.transform32=o.sao=o.offset=o.alf=512;
     }
     bool automatic=o.mode=="auto";
     if(automatic&&!repeatExplicit)o.repeat=3;

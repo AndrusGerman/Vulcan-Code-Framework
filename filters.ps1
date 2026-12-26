@@ -17,7 +17,7 @@ $t=$t.Insert($j,@'
           }
           if(!filtered.empty()){
             const int* predicted=filtered.data()+(xBlkAddr*numRefs+i)*w*h/2;
-            if(::filters::audit){
+            if(probe.compare()){
               unsigned bad=0;
               for(int q=0;q<w*h;q++)bad+=((predicted[q/2]>>((q%2)*16))&1023)!=dst[q];
               fracMeter.checked+=w*h;fracMeter.errors+=bad;
@@ -26,7 +26,7 @@ $t=$t.Insert($j,@'
           }
 
 '@)
-$t=$t.Insert($i,"          if(filtered.empty()||::filters::audit){`n")
+$t=$t.Insert($i,"          if(filtered.empty()||probe.compare()){ ::filters::CpuTime vkTimer(probe);`n")
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
 $m='src/source/Lib/CommonLib/InterPrediction.cpp'
 $t=Get-Content $m -Raw
@@ -34,24 +34,25 @@ $j=$t.IndexOf('          for( int ver = -2; ver <= 2; ver++ )',$t.IndexOf('void 
 if($j -lt 0){throw 'dmvr'}
 $t=$t.Insert($j,@'
           std::vector<int> costsVk;
+          ::filters::Probe probe;
           auto& dm=::filters::meters[::filters::Dmvr];
-          if(bd==10 && dx<=16 && dy<=16 && distParam.subShift==1 && dm.take()){
+          if(bd==10 && dx<=16 && dy<=16 && distParam.subShift==1 && probe.take(dm)){
             std::vector<int16_t> input;
             for(const auto* ptr:{addrL0,addrL1})
               ::filters::pack(input,ptr-2*bilinearBufStride-2,bilinearBufStride,dx+4,dy+4);
             costsVk.resize(25);
-            if(!::filters::run(::filters::Dmvr,input,dx,dy,1,costsVk))costsVk.clear();
+            if(!::filters::run(::filters::Dmvr,input,dx,dy,1,costsVk))costsVk.clear();probe.finish();
           }
 
 '@)
 $needle='            distParam.dmvrSadX5( distParam, pSADsArray, ver != 0 );'
 if(!$t.Contains($needle)){throw 'dmvr sad'}
 $t=$t.Replace($needle,@'
-            if(costsVk.empty()||::filters::audit)distParam.dmvrSadX5(distParam,pSADsArray,ver!=0);
+            if(costsVk.empty()||probe.compare()){::filters::CpuTime vkTimer(probe);distParam.dmvrSadX5(distParam,pSADsArray,ver!=0);}
             if(!costsVk.empty())for(int col=0;col<5;++col){
               if(ver==0 && col==2)continue;
               int v=costsVk[(ver+2)*5+col];
-              if(::filters::audit)dm.check(v,int(pSADsArray[col]));
+              if(probe.compare())dm.check(v,int(pSADsArray[col]));
               pSADsArray[col]=v;
             }
 '@)
@@ -65,7 +66,7 @@ if($j -lt 0 -or $k -lt 0){throw 'Transform layout'}
 $t=$t.Insert($k,@'
     }
     if(!coeffVk.empty())for(int q=0;q<width*height;q++){
-      if(::filters::audit)tmeter.check(coeffVk[q],dstCoeff.buf[q]);
+      if(probe.compare())tmeter.check(coeffVk[q],dstCoeff.buf[q]);
       dstCoeff.buf[q]=coeffVk[q];
     }
 
@@ -73,9 +74,10 @@ $t=$t.Insert($k,@'
 $t=$t.Insert($j,@'
     std::vector<int> coeffVk;
     auto transformKind=width==8?::filters::Transform:(width==16?::filters::Tr16 : ::filters::Tr32);
+    ::filters::Probe probe;
     auto& tmeter=::filters::meters[transformKind];
     if((width==8||width==16||width==32) && height==width && !skipWidth && !skipHeight && bitDepth==10 &&
-       shift_1st>0 && shift_2nd>0 && trTypeHor>=0 && trTypeHor<=2 && trTypeVer>=0 && trTypeVer<=2 && tmeter.take()){
+       shift_1st>0 && shift_2nd>0 && trTypeHor>=0 && trTypeHor<=2 && trTypeVer>=0 && trTypeVer<=2 && probe.take(tmeter)){
       std::vector<int16_t> data;
       ::filters::pack(data,resiBuf,resiStride,width,height);
       for(int type:{trTypeHor,trTypeVer}){
@@ -89,9 +91,10 @@ $t=$t.Insert($j,@'
         if(width==32)appendMatrix(g_trCoreDCT2P32,g_trCoreDST7P32,g_trCoreDCT8P32);
       }
       coeffVk.resize(width*height);
-      if(!::filters::run(transformKind,data,shift_1st,shift_2nd,1,coeffVk))coeffVk.clear();
+      if(!::filters::run(transformKind,data,shift_1st,shift_2nd,1,coeffVk))coeffVk.clear();probe.finish();
     }
-    if(coeffVk.empty()||::filters::audit){
+    if(coeffVk.empty()||probe.compare()){
+      ::filters::CpuTime vkTimer(probe);
 
 '@)
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)
@@ -100,18 +103,20 @@ $t=Get-Content $m -Raw
 $needle='        calcSaoStatisticsBo(width,endX,endY,srcLine,orgLine,srcStride,orgStride,channelBitDepth,count,diff);'
 if(!$t.Contains($needle)){throw 'SAO layout'}
 $t=$t.Replace($needle,@'
+        ::filters::Probe probe;
         auto& sm=::filters::meters[::filters::Sao];
         bool used=false;
-        if(channelBitDepth==10 && endX>0 && endY>0 && endX<=128 && endY<=128 && sm.take()){
+        if(channelBitDepth==10 && endX>0 && endY>0 && endX<=128 && endY<=128 && probe.take(sm)){
           std::vector<int16_t> input;
           ::filters::pack(input,srcLine,srcStride,endX,endY);
           ::filters::pack(input,orgLine,orgStride,endX,endY);
           std::vector<int> bands(64);
           used=::filters::run(::filters::Sao,input,endX,endY,1,bands);
+          probe.finish();
           if(used){
-            if(::filters::audit){
+            if(probe.compare()){
               int64_t cnt[32]{},delta[32]{};
-              calcSaoStatisticsBo(width,endX,endY,srcLine,orgLine,srcStride,orgStride,channelBitDepth,cnt,delta);
+              {::filters::CpuTime vkTimer(probe);calcSaoStatisticsBo(width,endX,endY,srcLine,orgLine,srcStride,orgStride,channelBitDepth,cnt,delta);}
               for(int k=0;k<32;k++){sm.check(bands[k],int(cnt[k]));sm.check(bands[32+k],int(delta[k]));}
             }
             for(int k=0;k<32;k++){count[k]+=bands[k];diff[k]+=bands[32+k];}
@@ -125,25 +130,27 @@ $t=Get-Content $m -Raw
 $needle='          m_filter5x5Blk[nonLinAlfChroma]( m_classifier, recBuf, recExtBufCTU, blk, blkSrc, compID, m_chromaCoeffFinal[alt_num], m_chromaClippFinal[alt_num], clpRngs[compIdx], cs, m_alfVBChmaCTUHeight, m_alfVBChmaPos );'
 if(!$t.Contains($needle)){throw 'ALF layout'}
 $t=$t.Replace($needle,@'
+          ::filters::Probe probe;
           auto& am=::filters::meters[::filters::Alf];
           std::vector<int> av;
           int aw=blk.width,ah=blk.height;
-          if(clpRngs[compIdx].bd==10 && aw<=64 && ah<=64 && am.take()){
+          if(clpRngs[compIdx].bd==10 && aw<=64 && ah<=64 && probe.take(am)){
             auto plane=recExtBufCTU.get(compID);
             std::vector<int16_t> data{int16_t(blk.y),int16_t(m_alfVBChmaCTUHeight),int16_t(m_alfVBChmaPos)};
             for(int j=0;j<6;j++)data.push_back(m_chromaCoeffFinal[alt_num][j]);
             for(int j=0;j<6;j++)data.push_back(m_chromaClippFinal[alt_num][j]);
             ::filters::pack(data,plane.buf-2*plane.stride-2,plane.stride,aw+4,ah+4);
             av.resize(aw*ah);
-            if(!::filters::run(::filters::Alf,data,aw,ah,1,av))av.clear();
+            if(!::filters::run(::filters::Alf,data,aw,ah,1,av))av.clear();probe.finish();
           }
-          if(av.empty()||::filters::audit)
+          if(av.empty()||probe.compare()){::filters::CpuTime vkTimer(probe);
             m_filter5x5Blk[nonLinAlfChroma]( m_classifier, recBuf, recExtBufCTU, blk, blkSrc, compID, m_chromaCoeffFinal[alt_num], m_chromaClippFinal[alt_num], clpRngs[compIdx], cs, m_alfVBChmaCTUHeight, m_alfVBChmaPos );
+          }
           if(!av.empty()){
             auto plane=recBuf.get(compID);
             for(int y=0;y<ah;y++)for(int x=0;x<aw;x++){
               auto& value=plane.buf[(blk.y+y)*plane.stride+blk.x+x];
-              if(::filters::audit)am.check(av[y*aw+x],value);
+              if(probe.compare())am.check(av[y*aw+x],value);
               value=Pel(av[y*aw+x]);
             }
           }
@@ -157,25 +164,27 @@ $j=$t.IndexOf($end,$i)
 if($i -lt 0 -or $j -lt 0){throw 'SAO application layout'}
 $t=$t.Insert($j+$end.Length,@'
 
+      }
       if(!adjusted.empty()){
         for(int y=0;y<bh;y++)for(int x=0;x<bw;x++){
-          if(::filters::audit)sm.check(adjusted[y*bw+x],resBlk[y*resStride+x]);
+          if(probe.compare())sm.check(adjusted[y*bw+x],resBlk[y*resStride+x]);
           resBlk[y*resStride+x]=Pel(adjusted[y*bw+x]);
         }
       }
 '@)
 $t=$t.Insert($i,@'
+      ::filters::Probe probe;
       auto& sm=::filters::meters[::filters::Offset];
       std::vector<int> adjusted;
       int bw=compArea.width,bh=compArea.height;
-      if(ctbOffset.typeIdc==SAO_TYPE_BO && cs.slice->clpRngs[compID].bd==10 && bw<=128 && bh<=128 && sm.take()){
+      if(ctbOffset.typeIdc==SAO_TYPE_BO && cs.slice->clpRngs[compID].bd==10 && bw<=128 && bh<=128 && probe.take(sm)){
         std::vector<int16_t> data;
         for(int k=0;k<32;k++)data.push_back(int16_t(ctbOffset.offset[k]));
         ::filters::pack(data,srcBlk,srcStride,bw,bh);
         adjusted.resize(bw*bh);
-        if(!::filters::run(::filters::Offset,data,bw,bh,1,adjusted))adjusted.clear();
+        if(!::filters::run(::filters::Offset,data,bw,bh,1,adjusted))adjusted.clear();probe.finish();
       }
-      if(adjusted.empty()||::filters::audit)
+      if(adjusted.empty()||probe.compare()){::filters::CpuTime vkTimer(probe);
 
 '@)
 Set-Content $m ('#include "filters.hpp"'+"`n"+$t)

@@ -75,6 +75,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
+    filters::dynamicMode=gpu&&opt.dynamicMode;
+    filters::meters[filters::Fraction].period=128;
     filters::resident=gpu&&opt.resident;
     filters::uploaded=filters::reused=0;
     filters::audit=opt.filterAudit;
@@ -166,9 +168,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         auto& m=filters::meters[i];
         if(!m.limit)continue;
         cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
+        if(opt.dynamicMode&&!m.values&&!m.errors&&!opt.filterAudit)continue;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
-            {"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
+            {"eligible",m.eligible.load()},{"samples",m.samples.load()},
+            {"decision",!opt.dynamicMode?"fixed":m.samples<8?"sampling":m.preferGpu?"gpu":"cpu"},
+            {"cpu_us",m.cpuNs/1000},{"gpu_us",m.gpuNs/1000},{"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
     }
     e.report["references"]={{"bytes",filters::uploaded},{"rows_reused",filters::reused}};
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");

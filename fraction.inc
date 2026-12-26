@@ -1,7 +1,8 @@
       std::vector<int> filtered;
+      ::filters::Probe probe;
       auto& fracMeter=::filters::meters[::filters::Fraction];
       if(c==0 && numRefs>0 && blkSizeX<=32 && h<=32 && blkSizeX%2==0 && width%blkSizeX==0 &&
-         m_encCfg->m_internalBitDepth[CH_L]==10 && size_t(width)*h*numRefs<=(3u<<18) && fracMeter.take()){
+         m_encCfg->m_internalBitDepth[CH_L]==10 && size_t(width)*h*numRefs<=(3u<<18) && probe.take(fracMeter)){
         int taps=m_lowResFltApply?4:6,margin=taps/2-1;
         std::vector<int16_t> packed{int16_t(taps)};
         ::filters::Planes planes;
@@ -35,4 +36,5 @@
         }
         filtered.resize(size_t(width)*h*numRefs/2);
         if(!::filters::run(::filters::Fraction,packed,blkSizeX,h,(width/blkSizeX)*numRefs,filtered,whole?&planes:nullptr))filtered.clear();
+        probe.finish();
       }
