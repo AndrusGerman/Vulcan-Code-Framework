@@ -21,6 +21,7 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
          <<a["calibration_ms"].get<double>()/1000<<" s</p>";
         for(auto& c:a["candidates"]){
             f<<"<p>"<<c["name"].get<string>()<<" · ";
+            if(c.contains("buffers"))f<<c["threads"]<<" hilos · "<<c["buffers"]<<" búferes · lote máximo "<<c["batch_limit"]<<" · ";
             if(c.contains("median_ms"))f<<c["median_ms"].get<double>()/1000<<" s de mediana";
             else f<<"descartado (ver JSON)";
             f<<"</p>";
@@ -73,6 +74,9 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         auto& v=r["gpu"];
         auto& tz=r["tz_gpu"];
         if(tz["enabled"].get<bool>()){
+            if(!v["batches"].get<int>())f<<"<p>Sin barridos elegibles. Esta pasada se completó en CPU con SIMD.</p>";
+            else f<<"<p><b>"<<(tz["subgroup32"].get<bool>()?"Subgrupos de 32":"Vulkan portable")
+             <<"</b> · "<<tz["pictures"]<<" imágenes · "<<tz["simd_busy"]<<" barridos a SIMD por ocupación.</p>";
             f<<"<p>Referencias reutilizadas · "<<tz["row_hits"]<<" filas. Lotes iniciados con otro activo · "
              <<tz["overlapping_batches"]<<". Candidatos descartados por cota · "<<tz["pruned"]<<".</p>";
             f<<"<p><b>Vulkan · búsqueda TZ</b> · "<<tz["grids"]<<" barridos · "<<tz["candidates"]

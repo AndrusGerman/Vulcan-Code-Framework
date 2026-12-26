@@ -8,7 +8,7 @@
     unsigned rows=unsigned((range.bottom-range.top)/spacing+1);
     if(cols>768 || rows>768)return false;
     // Dispatch large grids only. Preserve the SIMD path for every skipped grid.
-    if(!::raster::active || !::raster::eligible(cols*rows)){
+    if(!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc)){
       // The bit price is separable before applying lambda. Keep the original
       // row-major order, including candidates tied across row boundaries.
       if(cols<8 || rows<4)return false;

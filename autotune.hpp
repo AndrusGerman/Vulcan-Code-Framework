@@ -32,10 +32,10 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         grid.frac=grid.dmvr=grid.transform=grid.transform16=grid.transform32=0;
         grid.alf=grid.sao=grid.offset=grid.pyramid=0;
         grid.resident=false;
-        grid.tzMin=1024;grid.tzLimit=1024;
+        grid.tzMin=128;grid.tzLimit=0;grid.perPicture=32;
         grid.buffers=2;grid.batch=2;
         c.push_back({"tz-compact",grid,true});
-        grid.buffers=4;grid.slots=2;grid.batch=4;
+        grid.tzMin=1024;grid.buffers=4;grid.slots=2;grid.batch=4;
         c.push_back({"tz-dual",grid,true});
     }
     int choices=int(c.size());
@@ -50,7 +50,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         json key={o.src.u8string(),fs::file_size(o.src),stamp(o.src),stamp(o.app),
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
             env("VV_TZ_PORTABLE"),o.tuneRTX,o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
-            o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
+            o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.perPicture,o.tzLimit,o.slots,o.hierarchy,o.audit,
             o.pyramid,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();
         unique_ptr<AVSHA,decltype(&av_free)> h(av_sha_alloc(),av_free);
@@ -100,7 +100,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     for(int i=0;i<choices;i++){
         auto& a=c[i];
         json row={{"name",a.name},{"threads",a.opt.threads},{"buffers",a.opt.pipeline?a.opt.buffers:0},
-                  {"batch_limit",a.opt.tz?a.opt.batch:0},{"slots",a.opt.tz?a.opt.slots:0},{"times_ms",a.times},{"rejected",a.rejected}};
+                  {"min_grid",a.opt.tz?a.opt.tzMin:0},{"batch_limit",a.opt.tz?a.opt.batch:0},{"slots",a.opt.tz?a.opt.slots:0},{"times_ms",a.times},{"rejected",a.rejected}};
         if(a.rejected.empty()&&a.times.size()==size_t(request.repeat)){
             auto t=a.times;
             sort(t.begin(),t.end());

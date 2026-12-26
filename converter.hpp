@@ -79,6 +79,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
+    raster::perPicture=opt.perPicture;
     raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
@@ -163,13 +164,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         for(auto x:tz.histogram)cout<<" "<<x;
         cout<<endl;
         require(!tz.failed&&!tz.mismatch&&(!opt.audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
-        require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
+        if(!v.calls&&!opt.audit&&opt.mode!="auto")cout<<"Sin barridos elegibles, se uso SIMD."<<endl;
+        else require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
     }else if(gpu)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
     uint8_t digest[32];av_sha_final(hash.get(),digest);
     ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
-    e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+    e.report={{"mode",gpu?(opt.tz&&!v.calls?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
@@ -198,7 +200,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");
     auto counts=trace::counts();
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
-        {"subgroup32",tz.wave},{"simd_busy",tz.bypass},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
+        {"subgroup32",tz.wave},{"simd_busy",tz.bypass},{"per_picture",opt.perPicture},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
         {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
         {"hierarchy",opt.hierarchy},{"pruned",tz.pruned},{"slots",opt.slots},{"overlapping_batches",tz.parallel},{"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};
     e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};

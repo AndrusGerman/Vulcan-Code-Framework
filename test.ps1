@@ -91,5 +91,15 @@ $s=(& $fp -v error -count_frames -show_streams -of json "$dir/parts.mkv"|Convert
 if($s[0].nb_read_frames -ne 72 -or $s[1].codec_name -ne 'flac'){throw 'Union de segmentos'}
 & $ff -v error -xerror -i "$dir/parts.mkv" -map 0:v -f null -
 if($LASTEXITCODE){throw 'Decodificacion de segmentos'}
+& $exe $src "$dir/pictures.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --tz-jerarquia --tz-min 16 --tz-imagen 8 --tz-limite 0 --auditar-tz
+if($LASTEXITCODE){throw 'Presupuesto TZ'}
+$p=Get-Content -Raw "$dir/pictures.json"|ConvertFrom-Json
+$grid=$p.runs[1].tz_gpu
+if(!$p.identical -or $grid.pictures -lt 2 -or $grid.grids -gt 8*$grid.pictures -or $grid.checked -ne $grid.candidates -or $grid.errors){throw 'Distribucion por imagen'}
+if(!($p.runs[0].stages.stage -contains 'P_TZ_GRID')){throw 'Fases de movimiento'}
+& $exe $src "$dir/rtx.mkv" --modo auto --ajustar-rtx --inicio 0.5 --segundos 2 --hilos 4 --repetir 1 --sin-cache
+if($LASTEXITCODE){throw 'Ajuste RTX'}
+$rx=Get-Content -Raw "$dir/rtx.json"|ConvertFrom-Json
+if($rx.tuning.candidates.Count -ne 6 -or $rx.tuning.reference_sha256 -ne $rx.runs[0].sha256 -or $rx.threads -ne $rx.runs[0].threads){throw 'Ajuste incompatible'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <deque>
 #include <unordered_set>
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 namespace raster {
@@ -18,6 +19,9 @@ std::deque<Job*> queue;
 bool busy[2]{};
 Stats stats;
 std::unordered_set<int> frames;
+std::mutex budgetMutex;
+std::unordered_map<int,unsigned> pictureBudget;
+uint64_t passId=0;
 std::atomic<unsigned> inflight{0},bypass{0};
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
@@ -28,12 +32,12 @@ struct Result{size_t pruned=0,input=0,output=0,hits=0,misses=0;bool wave=false,l
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
     struct Entry {uint64_t epoch=0;unsigned width=0;int16_t pixels[768];};
-    std::vector<Entry> entries=std::vector<Entry>(65536);
+    std::vector<Entry> entries=std::vector<Entry>(16384);
     uint64_t epoch=0;
     unsigned put(const int16_t* p,unsigned w,int16_t* data,Result& r){
         uint64_t h=uintptr_t(p)*0x9e3779b97f4a7c15ULL;
-        unsigned slot=unsigned(h>>48);
-        for(;;slot=(slot+1)&65535){
+        unsigned slot=unsigned(h>>50);
+        for(;;slot=(slot+1)&16383){
             auto& e=entries[slot];
             unsigned offset=(8u<<19)+slot*768;
             if(e.width==w && !std::memcmp(e.pixels,p,w*2)){
@@ -118,6 +122,7 @@ void prepare(){
 }
 void reset(){
     inflight=0;bypass=0;
+    ++passId;pictureBudget.clear();
     frames.clear();stats={};accepted=0;for(auto& i:distribution)i=0;
 }
 Stats snapshot(){
@@ -129,12 +134,22 @@ void checked(unsigned n,unsigned wrong){
     std::lock_guard<std::mutex> lk(mu);
     stats.audited+=n;stats.mismatch+=wrong;
 }
-bool eligible(unsigned count){
+bool eligible(unsigned count,int poc){
     ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
     if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
     // Keep other VVenC workers productive while the GPU consumes a batch.
     if(!audit && inflight.load(std::memory_order_relaxed)>=slots+1){
         ++bypass;return false;
+    }
+    if(perPicture){
+        // A fixed whole-file budget would be spent on the first inter picture.
+        thread_local uint64_t lastPass=0;
+        thread_local int exhausted=0;
+        if(lastPass==passId && exhausted==poc)return false;
+        std::lock_guard<std::mutex> lock(budgetMutex);
+        auto& used=pictureBudget[poc];
+        if(used>=perPicture){lastPass=passId;exhausted=poc;return false;}
+        ++used;
     }
     return !limit||accepted.fetch_add(1)<limit;
 }

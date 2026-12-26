@@ -58,7 +58,7 @@ struct Engine {
     double period=0;
     std::string name;
     vk::CommandBuffer cb;
-    static constexpr size_t IN=112u<<20,OUT=8u<<20;
+    static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     double ms=0;
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0){

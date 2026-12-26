@@ -1,8 +1,11 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
 target_sources(vvenc PRIVATE "${LAB}/filters.cpp" "${LAB}/tz.cpp")
-set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/gpu.hpp")
+set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/wave.inc;${LAB}/tz.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/filters.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/filters.inc;${LAB}/gpu.hpp")
 add_executable(vulkanvvc "${LAB}/main.cpp")
+# Keep incremental builds correct on localized MSVC installations.
+file(GLOB FRONT_HEADERS "${LAB}/*.hpp")
+set_property(SOURCE "${LAB}/main.cpp" APPEND PROPERTY OBJECT_DEPENDS "${FRONT_HEADERS};${LAB}/labels.inc;${LAB}/stages.inc")
 target_include_directories(vulkanvvc PRIVATE "${LAB}" "${LAB}/ffmpeg/include" "${CMAKE_SOURCE_DIR}/thirdparty/nlohmann_json/single_include")
 target_link_directories(vulkanvvc PRIVATE "${LAB}/ffmpeg/lib")
 target_link_libraries(vulkanvvc PRIVATE vvenc avcodec avformat avutil swscale)

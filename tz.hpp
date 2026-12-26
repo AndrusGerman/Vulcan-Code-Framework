@@ -32,7 +32,8 @@ void reset();
 void prepare();
 Stats snapshot();
 struct Answer {unsigned index=0,sad=0; std::vector<uint32_t> costs;};
-bool eligible(unsigned count);
+inline unsigned perPicture=0;
+bool eligible(unsigned count,int poc);
 bool evaluate(const Grid&,Answer&);
 void checked(unsigned n,unsigned wrong);
 }

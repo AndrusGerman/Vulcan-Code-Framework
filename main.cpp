@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
+              "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -64,6 +64,7 @@ int wmain(int argc,wchar_t** argv)try{
             if(key=="--frac")o.frac=n;else if(key=="--dmvr")o.dmvr=n;else if(key=="--tr8")o.transform=n;else if(key=="--tr16")o.transform16=n;else if(key=="--tr32")o.transform32=n;else if(key=="--alf")o.alf=n;else if(key=="--sao-bo")o.offset=n;else o.sao=n;
         }
         else if(key=="--tz-lotes"){o.slots=stoi(value);o.tz=true;}
+        else if(key=="--tz-imagen"){o.perPicture=stoi(value);o.tz=true;}
         else if(key=="--tz-min"){o.tzMin=stoi(value);o.tz=true;}
         else if(key=="--tz-limite"){o.tzLimit=stoi(value);o.tz=true;}
         else if(key=="--piramide"){int n=stoi(value);require(n>0&&n<=1000000,"Limite de piramide");o.pyramid=n;}
@@ -98,7 +99,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(!o.filterAudit||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
     require(!o.fastRaster||!o.tz,"Elige raster SIMD o TZ Vulkan");
     require(!o.serialControl||(cmp&&o.pipeline),"--control-serie requiere --flujo --modo comparar");
-    require(!o.tz||(o.mode!="cpu"&&o.slots>=1&&o.slots<=2&&o.tzMin>=1&&o.tzMin<=32768&&o.tzLimit>=0),"Parametros TZ incorrectos");
+    require(!o.tz||(o.mode!="cpu"&&o.slots>=1&&o.slots<=2&&o.tzMin>=1&&o.tzMin<=32768&&o.tzLimit>=0&&o.perPicture>=0&&o.perPicture<=65536),"Parametros TZ incorrectos");
     require(automatic||cmp||o.mode=="cpu"||o.mode=="vulkan","Modo incorrecto");
     require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");
     require(!(o.bitrate&&(automatic||cmp||qp)),"Usa QP fijo al comparar");
@@ -113,7 +114,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","2.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
