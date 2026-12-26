@@ -18,6 +18,7 @@ std::deque<Job*> queue;
 bool busy[2]{};
 Stats stats;
 std::unordered_set<int> frames;
+std::atomic<unsigned> inflight{0},bypass{0};
 std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
@@ -105,11 +106,21 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     r.input+=size_t(pos)*2;if(hierarchical)r.input+=n*4;r.output=n*(hierarchical?12:8)+(audit?base*4:0);return r;
 }
 }
+void prepare(){
+    // Started in parallel with decoder setup. Claim each lane under the
+    // scheduler lock. An already running lane owns its own initialization.
+    std::lock_guard<std::mutex> lock(mu);
+    for(unsigned i=0;i<slots;++i)if(!busy[i]&&!pool[i]){
+        pool[i]=std::make_unique<Slot>();
+        trace::vkdata.setup+=pool[i]->engine.setupMs;
+    }
+}
 void reset(){
+    inflight=0;bypass=0;
     frames.clear();stats={};accepted=0;for(auto& i:distribution)i=0;
 }
 Stats snapshot(){
-    Stats s=stats;
+    Stats s=stats;s.bypass=bypass.load();
     for(size_t i=0;i<s.histogram.size();i++)s.histogram[i]=distribution[i].load();
     return s;
 }
@@ -119,7 +130,12 @@ void checked(unsigned n,unsigned wrong){
 }
 bool eligible(unsigned count){
     ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
-    return count>=threshold && count<=32768 && (!limit||accepted.fetch_add(1)<limit);
+    if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
+    // Keep other VVenC workers productive while the GPU consumes a batch.
+    if(!audit && inflight.load(std::memory_order_relaxed)>=slots+1){
+        ++bypass;return false;
+    }
+    return !limit||accepted.fetch_add(1)<limit;
 }
 bool evaluate(const Grid& g,Answer& out){
     const unsigned count=g.columns*g.lines;
@@ -129,6 +145,7 @@ bool evaluate(const Grid& g,Answer& out){
     auto start=trace::Clock::now();
     if(audit)out.costs.resize(count);
     Job me{g,&out};
+    struct Ticket { Ticket(){++inflight;} ~Ticket(){--inflight;} } ticket;
     std::unique_lock<std::mutex> lk(mu);
     if(stats.failed)return false;
     queue.push_back(&me);

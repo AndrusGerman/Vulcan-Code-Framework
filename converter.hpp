@@ -3,6 +3,7 @@
 #include "filters.hpp"
 #include "candidates.hpp"
 #include "tz.hpp"
+#include <future>
 #include <sstream>
 inline void checkCancel(){
     static const wchar_t* file=_wgetenv(L"VULKANVVC_CANCEL");
@@ -96,6 +97,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
+    std::future<void> warm;
+    if(raster::active)warm=std::async(std::launch::async,raster::prepare);
     Decoder d(opt);
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -152,6 +155,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         seen[u.pts]=true;
     }
     auto& v=trace::vkdata;
+    if(warm.valid())warm.get();
     auto tz=raster::snapshot();
     if(raster::active){
         cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<v.calls<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";
@@ -192,7 +196,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");
     auto counts=trace::counts();
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
-        {"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
+        {"simd_busy",tz.bypass},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
         {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
         {"hierarchy",opt.hierarchy},{"pruned",tz.pruned},{"slots",opt.slots},{"overlapping_batches",tz.parallel},{"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};
     e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};
