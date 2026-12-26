@@ -88,7 +88,7 @@ int wmain(int argc,wchar_t** argv)try{
         o.pipeline=o.fastRaster=o.dynamicMode=true;
         if(!repeatExplicit)o.repeat=2;
     }
-    if(o.dynamicMode && !(o.alf||o.offset||o.transform16||o.transform32||o.transform||o.sao||o.frac||o.dmvr)){
+    if(o.dynamicMode && !(o.subpel||o.alf||o.offset||o.transform16||o.transform32||o.transform||o.sao||o.frac||o.dmvr)){
         o.frac=256;o.dmvr=o.transform=o.transform16=o.transform32=o.sao=o.offset=o.alf=512;
     }
     require(!(o.nvdec&&o.vkdecode),"Selecciona un solo decodificador");
@@ -118,7 +118,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","3.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","4.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);

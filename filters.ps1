@@ -134,7 +134,7 @@ $j=$t.IndexOf('  CoeffBuf tempCoeff(',$i)
 if($j -lt 0){throw 'Quant transform hook'}
 $t=$t.Insert($j,@'
   ::filters::QuantScope fusion;
-  if(::filters::fuse && !loadTr && !tu.cu->lfnstIdx && uiWidth==uiHeight && tu.mtsIdx[compID]!=MTS_SKIP){
+  if(::filters::fuse && (tu.cs->picture->useSelectiveRdoq || ::filters::audit || !::filters::dynamicMode) && !loadTr && !tu.cu->lfnstIdx && uiWidth==uiHeight && tu.mtsIdx[compID]!=MTS_SKIP){
     const auto& sps=*tu.cs->sps;
     const bool dq=tu.cs->slice->depQuantEnabled;
     const int qp=cQP.Qp(false)+int(dq);

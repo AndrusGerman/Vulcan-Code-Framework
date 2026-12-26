@@ -128,6 +128,7 @@ inline unsigned pyramidLimit=0;
 inline std::atomic<unsigned> pyramidJobs{0},pyramidFailures{0};
 inline std::atomic<uint64_t> pyramidValues{0},pyramidChecks{0};
 inline uint64_t uploaded=0,reused=0;
+void prepareFilters();
 bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs=nullptr);
 inline void pack(std::vector<int16_t>& data,const int16_t* p,ptrdiff_t pitch,int w,int h){
     auto off=data.size();data.resize(off+w*h);

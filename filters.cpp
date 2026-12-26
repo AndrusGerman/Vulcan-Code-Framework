@@ -20,16 +20,20 @@ std::mutex mu;
 std::condition_variable ready;
 std::deque<Job*> pending;
 bool busy=false;
+motionvk::Engine& filterEngine(){
+    static const uint32_t shader[]=
+#include "filters.inc"
+    ;
+    static motionvk::Engine engine(false,shader,sizeof(shader));
+    return engine;
+}
 bool submit(Job** batch,unsigned n){
     auto t=trace::Clock::now();
     auto& first=*batch[0];
     Kind k=first.k;
     auto& m=meters[k];
     try{
-        static const uint32_t shader[]=
-#include "filters.inc"
-        ;
-        static motionvk::Engine engine(false,shader,sizeof(shader));
+        auto& engine=filterEngine();
         bool row=k==Fraction||k==Subpel;
         // The submitter owns this mapped range until its fence signals.
         // Separate it from the first MiB used by per-row metadata.
@@ -54,6 +58,7 @@ bool submit(Job** batch,unsigned n){
         auto* ptr=static_cast<uint32_t*>(engine.input.ptr);
         for(unsigned i=0;i<n;++i){
             auto& j=*batch[i];
+            if(k==Subpel)groups=std::max(groups,j.groups);
             size_t bytes=j.input.size()*2,words=(bytes+3)/4;
             if((pos+words)*4>filterSpace(first.refs!=nullptr)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
                 throw std::runtime_error("filter bounds");
@@ -83,6 +88,7 @@ bool submit(Job** batch,unsigned n){
     }
 }
 }
+void prepareFilters(){(void)filterEngine();}
 bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs){
     Job me{k,src,x,y,groups,dst,refs};
     std::unique_lock<std::mutex> lk(mu);
@@ -95,7 +101,13 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     Job* batch[capacity]={&me};
     unsigned n=1;
     pending.pop_front();
-    if(k==Fraction||k==Subpel){
+    if(k==Subpel){
+        // Rows can have different dimensions and candidate counts.
+        for(auto it=pending.begin();it!=pending.end()&&n<capacity;){
+            if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
+            else ++it;
+        }
+    }else if(k==Fraction){
         // Resident rows require a common generation. Packed rows are independent.
         unsigned maxRows=unsigned(std::min<size_t>(capacity,std::min<size_t>(
             (motionvk::Engine::OUT/4)/dst.size(),filterSpace(refs!=nullptr)/(16+4*((src.size()+1)/2)))));

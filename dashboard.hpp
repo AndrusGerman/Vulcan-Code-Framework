@@ -73,6 +73,12 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         }
         auto& v=r["gpu"];
         auto& tz=r["tz_gpu"];
+        if(r.contains("fusion")){
+            auto& q=r["fusion"];
+            f<<"<p>Imágenes en paralelo · máximo configurado "<<r["max_parallel_frames"]<<" · pico observado en CTU "<<tz["concurrent_pictures"]
+             <<" · CTU planificadas "<<tz["ctu_planned"]<<" · con búsqueda TZ en GPU "<<tz["ctu_selected"]<<"</p>";
+            if(q["levels"].get<uint64_t>())f<<"<p>Transformada y precuantización · "<<q["levels"]<<" niveles · decisiones selectivas reutilizadas "<<q["used"]<<" · errores "<<q["errors"]<<"</p>";
+        }
         if(tz["enabled"].get<bool>()){
             if(!v["batches"].get<int>())f<<"<p>Sin barridos elegibles. Esta pasada se completó en CPU con SIMD.</p>";
             else f<<"<p><b>"<<(tz["subgroup32"].get<bool>()?"Subgrupos de 32":"Vulkan portable")

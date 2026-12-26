@@ -109,6 +109,11 @@ if(!($p.runs[0].stages.stage -contains 'P_TZ_GRID')){throw 'Fases de movimiento'
 & $exe $src "$dir/rtx.mkv" --modo auto --ajustar-rtx --inicio 0.5 --segundos 2 --hilos 4 --repetir 1 --sin-cache
 if($LASTEXITCODE){throw 'Ajuste RTX'}
 $rx=Get-Content -Raw "$dir/rtx.json"|ConvertFrom-Json
-if($rx.tuning.candidates.Count -ne 6 -or $rx.tuning.reference_sha256 -ne $rx.runs[0].sha256 -or $rx.threads -ne $rx.runs[0].threads){throw 'Ajuste incompatible'}
+if($rx.tuning.candidates.Count -ne 7 -or $rx.tuning.reference_sha256 -ne $rx.runs[0].sha256 -or $rx.threads -ne $rx.runs[0].threads){throw 'Ajuste incompatible'}
+& $exe $src "$dir/ctu.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --cuadros 4 --flujo --tz-jerarquia --tz-min 16 --tz-imagen 32 --tz-limite 0 --subpel 128 --fusion --tr8 128 --tr16 128 --auditar-tz --auditar-filtros
+if($LASTEXITCODE){throw 'CTU + MCTF'}
+$ctu=Get-Content -Raw "$dir/ctu.json"|ConvertFrom-Json
+$g=$ctu.runs[1]
+if(!$ctu.identical -or $g.tz_gpu.ctu_selected -lt 1 -or $g.tz_gpu.checked -ne $g.tz_gpu.candidates -or $g.fusion.errors -or !$g.fusion.levels -or !$g.filters.subpel.checked -or $g.filters.subpel.checked -ne $g.filters.subpel.values -or $g.max_parallel_frames -ne 4){throw 'Auditoria de CTU'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

@@ -2,8 +2,8 @@
   auto& vkMeter=::filters::meters[::filters::Subpel];
   if(w>0 && h>0 && w<=32 && h<=32 && num>0 && m_encCfg->m_internalBitDepth[CH_L]==10 && vkProbe.take(vkMeter)){
     const int taps=m_lowResFltSearch?4:6,margin=taps/2-1;
-    std::vector<int16_t> data{int16_t(taps)};
-    data.reserve(1+w*h+num*(2*taps+(w+taps-1)*(h+taps-1)));
+    std::vector<int16_t> data{int16_t(taps),int16_t(num)};
+    data.reserve(2+w*h+num*(2*taps+(w+taps-1)*(h+taps-1)));
     ::filters::pack(data,orig.Y().buf+x+y*orig.Y().stride,orig.Y().stride,w,h);
     for(int i=0;i<num;i++){
       for(int phase:{dx[i]&15,dy[i]&15}){

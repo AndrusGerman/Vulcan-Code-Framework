@@ -13,6 +13,10 @@ void main(){
     if(pc.kind==1||pc.kind==9){
         int row=int(gl_WorkGroupID.y)*4;
         origin=int(src[row+2]);outBase=int(src[row+3]);
+        if(pc.kind==9){
+            w=int(src[row]);h=int(src[row+1]);
+            if(g>=pel(1))return;
+        }
     }else{
         w=int(src[g*4]);h=int(src[g*4+1]);
         origin=int(src[g*4+2]);outBase=int(src[g*4+3]);
@@ -42,7 +46,7 @@ void main(){
     if(pc.kind==9){
         // One displacement per workgroup. Search clips both passes at 10 bits.
         int taps=pel(0),stride=w+taps-1;
-        int p=1+w*h+g*(2*taps+stride*(h+taps-1));
+        int p=2+w*h+g*(2*taps+stride*(h+taps-1));
         for(int i=lane;i<w*(h+taps-1);i+=128){
             int sum=32,off=p+2*taps+(i/w)*stride+i%w;
             for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
@@ -53,7 +57,7 @@ void main(){
         for(int i=lane;i<w*h;i+=128){
             int sum=32;
             for(int k=0;k<taps;k++)sum+=pel(p+taps+k)*tmp[i+k*w];
-            int d=clamp(sum>>6,0,1023)-pel(1+i);
+            int d=clamp(sum>>6,0,1023)-pel(2+i);
             cost+=d*d;
         }
         barrier();

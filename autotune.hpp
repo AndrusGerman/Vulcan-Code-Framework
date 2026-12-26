@@ -31,12 +31,18 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         grid.fastRaster=grid.dynamicMode=false;
         grid.frac=grid.dmvr=grid.transform=grid.transform16=grid.transform32=0;
         grid.alf=grid.sao=grid.offset=grid.pyramid=0;
+        grid.fuse=false;grid.subpel=0;
         grid.resident=false;
         grid.tzMin=128;grid.tzLimit=0;grid.perPicture=32;
         grid.buffers=2;grid.batch=2;
         c.push_back({"tz-compact",grid,true});
         grid.tzMin=1024;grid.buffers=4;grid.slots=2;grid.batch=4;
         c.push_back({"tz-dual",grid,true});
+        grid.slots=1;grid.tzMin=128;grid.batch=16;grid.buffers=3;
+        grid.frameLimit=request.frameLimit?request.frameLimit:min(4,request.threads);
+        grid.fuse=grid.dynamicMode=true;
+        grid.subpel=grid.transform=grid.transform16=128;
+        c.push_back({"ctu-mctf",grid,true});
     }
     int choices=int(c.size());
     // Store the winning preset only. Never load paths or commands from a profile.
