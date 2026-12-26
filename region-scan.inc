@@ -7,10 +7,24 @@
           bits[i]=m_pcRdCost->getBitsOfVectorHor(range.left+int(i)*spacing,cStruct.imvShift);
         int dx=0,dy=0,parentX=0,parentY=0;
         unsigned age=0;
+        uint32_t verifiedSad=UINT32_MAX;
         bool hinted=false;
         if(::regional::device && cols*rows>=256 && org.width>=16){
           const auto pos=cu.lumaPos();
-          if(::resident12::active){
+          if(::multi13::active){
+            if(cStruct.stableFrame){
+              hinted=::multi13::predict(cu.slice->poc,cStruct.stableFrame->getPOC(),
+                pos.x,pos.y,int(org.width),int(org.height),dx,dy,verifiedSad);
+              if(verifiedSad!=UINT32_MAX){
+                const auto o=cu.slice->pic->getOrigBuf(COMP_Y);
+                const auto f=cStruct.stableFrame->getRecoBuf(COMP_Y);
+                if(m_cDistParam.subShift!=1||org.stride!=o.stride||org.buf!=o.buf+pos.y*o.stride+pos.x||
+                   cStruct.iRefStride!=f.stride||cStruct.piRefY!=f.buf+pos.y*f.stride+pos.x||
+                   dx<range.left||dx>range.right||dy<range.top||dy>lastRow||
+                   (dx-range.left)%spacing||(dy-range.top)%spacing)verifiedSad=UINT32_MAX;
+              }
+            }
+          }else if(::resident12::active){
             if(cStruct.stableFrame){
               const auto f=cStruct.stableFrame->getRecoBuf(COMP_Y);
               const auto o=cu.slice->pic->getOrigBuf(COMP_Y);
@@ -50,17 +64,31 @@
           Distortion ceiling=std::min<Distortion>(startCost,ideal);
           const Pel* refs[4];
           Distortion sad[4],price[4];
-          if(seed){
+          Distortion memo[4]{};
+          int memoY=0;
+          unsigned memoX=UINT32_MAX;
+          if(seed&&verifiedSad!=UINT32_MAX){
+            Distortion s=(verifiedSad<<1)>>DISTORTION_PRECISION_ADJUSTMENT(param.bitDepth);
+            ceiling=std::min<Distortion>(ceiling,s+m_pcRdCost->getCostOfVectorWithPredictor(px,py,cStruct.imvShift));
+            out.tighter=ceiling<startCost;
+            ++::multi13::exact;
+          }else if(seed){
             const int ix=std::clamp((px-range.left)/spacing,0,int(cols)-2);
             const int iy=std::clamp((py-range.top)/spacing,0,int(rows)-2);
+            if(::multi13::active){
+              memoX=std::min(unsigned(ix)/4,cols/4-1)*4;
+              memoY=range.top+iy*spacing;
+            }
             for(int k=0;k<4;k++){
               int x=range.left+(ix+(k&1))*spacing,y=range.top+(iy+(k>>1))*spacing;
+              if(::multi13::active){x=range.left+int(memoX+k)*spacing;y=memoY;}
               refs[k]=cStruct.piRefY+ptrdiff_t(y)*cStruct.iRefStride+x;
               price[k]=m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
             }
             param.maximumDistortionForEarlyExit=MAX_DISTORTION;
             if(::regional::study)++out.groups;
             param.sadFourPositions(param,refs,sad);
+            if(::multi13::active)std::copy_n(sad,4,memo);
             for(int k=0;k<4;k++)ceiling=std::min(ceiling,sad[k]+price[k]);
             out.tighter=ceiling<startCost;
           }
@@ -91,7 +119,9 @@
               param.maximumDistortionForEarlyExit=std::min(ceiling,out.total)-low;
               ::trace::sad(true);
               if(::regional::study)++out.groups;
-              param.sadFourPositions(param,refs,sad);
+              if(i==memoX&&y==memoY){
+                std::copy_n(memo,4,sad);++::multi13::saved;
+              }else param.sadFourPositions(param,refs,sad);
               for(unsigned k=0;k<n;k++){
                 const auto cost=sad[k]+price[k];
                 if(cost<=ceiling&&cost<out.total){
@@ -108,7 +138,7 @@
         if(pass!=::regional::epoch){pass=::regional::epoch;sequence=0;}
         if(hinted)++sequence;
         Result best{};
-        if(::bounds::enabled||::regional::pixels||(::resident12::active&&!::resident12::audit)){
+        if(::bounds::enabled||::regional::pixels||(::multi13::active&&!::multi13::audit)||(::resident12::active&&!::resident12::audit)){
           best=evaluate(hinted,dx,dy,startCost);
           if(::regional::pixels)::regional::actual.add(counted);
           if(prune){::bounds::skip+=skipped;::bounds::skippedLanes+=lanes;}
