@@ -274,8 +274,11 @@ void runLane(unsigned slot){
         work.wait(lk,[]{return stopping||stats.failed||!queue.empty();});
         if(stopping||stats.failed)return;
         // Busy collect briefly, never wait for another CTU indefinitely.
-        const auto deadline=trace::Clock::now()+std::chrono::microseconds(coop::enabled?0:dense?165:inter?12:52);
-        while(queue.size()<std::min(dense?6u:4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
+        const auto deadline=trace::Clock::now()+std::chrono::microseconds(multi13::shared15?38:coop::enabled?0:dense?165:inter?12:52);
+        if(multi13::shared15&&queue.size()==1)
+            work.wait_until(lk,deadline,[]{return stopping||stats.failed||queue.size()>=2;});
+        if(stopping||stats.failed)return;
+        while(!multi13::shared15&&queue.size()<std::min(dense?6u:4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
             lk.unlock();std::this_thread::yield();lk.lock();
         }
         if(queue.empty())continue;
@@ -356,7 +359,7 @@ Region::Region(int poc,unsigned address):picture(poc){
     stats.parallelPictures=std::max<uint64_t>(stats.parallelPictures,activePictures);
     // Leave capacity for following CTUs when only the start of a wave is ready.
     regionTaken=0;
-    regionLimit=perPicture>=32 && address<4 && b.open<3 ? 4u : 0u;
+    regionLimit=multi13::shared15?1u:perPicture>=32 && address<4 && b.open<3 ? 4u : 0u;
 }
 Region::~Region(){
     if(!active)return;
@@ -389,6 +392,7 @@ void checked(unsigned n,unsigned wrong){
 }
 bool eligible(unsigned count,int poc){
     if(!dense||trace::active||audit)++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
+    if(multi13::shared15&&!multi13::laneReady.load())return false;
     if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
     // Keep other VVenC workers productive while the GPU consumes a batch.
     if(!audit && inflight.load(std::memory_order_relaxed)>=slots*std::min(8u,batchLimit)){
@@ -407,6 +411,7 @@ bool eligible(unsigned count,int poc){
         // then favour large scans once several independent CTUs are available.
         ++b.seen;
         if(count>=1024)++b.large;
+        if(multi13::shared15&&b.open<2&&b.seen<96)return false;
         // Prefer bursts once the CTU wavefront is populated. Avoid isolated
         // requests at picture start unless the caller requests a small sample.
         if(dense && perPicture>=16 && b.seen<=128)return false;
