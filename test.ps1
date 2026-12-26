@@ -21,7 +21,12 @@ $control=Get-Content -Raw "$dir/control.json" | ConvertFrom-Json
 if($control.runs[0].sha256 -ne $r.runs[0].sha256 -or $control.runs[0].stages.Count -ne 0){throw 'El perfil cambia el flujo'}
 $before=(Get-FileHash $dest).Hash
 $PSNativeCommandUseErrorActionPreference=$false
-$rejection=& $exe $src $dest --modo cpu 2>&1
+$ErrorActionPreference='Continue'
+try {
+    $rejection=& $exe $src $dest --modo cpu 2>&1
+} finally {
+    $ErrorActionPreference='Stop'
+}
 if($LASTEXITCODE -ne 1 -or "$rejection" -notmatch 'ya existe|nombre MKV nuevo' -or (Get-FileHash $dest).Hash -ne $before){throw 'Proteccion de salida'}
 Write-Output 'Sobrescritura rechazada correctamente'
 $tzFile=Join-Path $dir 'tz-test.mkv'
