@@ -82,7 +82,7 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
-        input.create(*dev,phys,raster?IN:32u<<20);output.create(*dev,phys,OUT,raster||custom);
+        input.create(*dev,phys,raster?IN:(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -90,7 +90,7 @@ struct Engine {
         vk::DescriptorPoolSize ps(type,2);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?IN:32u<<20},{*output.buf,0,OUT}};
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,raster?IN:(custom?128u:32u)<<20},{*output.buf,0,OUT}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]}};
         dev->updateDescriptorSets(2,writes,0,nullptr);
         vk::PushConstantRange pc(stage,0,sizeof(Params));

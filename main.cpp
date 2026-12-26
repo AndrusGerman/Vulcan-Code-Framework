@@ -28,7 +28,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--tr8 N] [--sao N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--tr8 N] [--sao N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -37,6 +37,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool qp=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
+        if(key=="--vram"){o.resident=true;continue;}
         if(key=="--auditar-filtros"){o.filterAudit=true;continue;}
         if(key=="--raster-simd"){o.fastRaster=true;continue;}
         if(key=="--flujo"){o.pipeline=true;continue;}
@@ -67,6 +68,7 @@ int wmain(int argc,wchar_t** argv)try{
     }
     bool cmp=o.mode=="comparar";
     require(!(o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
+    require(!o.resident||o.frac,"--vram requiere --frac N");
     require(!o.filterAudit||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
     require(!o.fastRaster||!o.tz,"Elige raster SIMD o TZ Vulkan");
     require(!o.serialControl||(cmp&&o.pipeline),"--control-serie requiere --flujo --modo comparar");

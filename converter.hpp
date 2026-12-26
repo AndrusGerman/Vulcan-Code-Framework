@@ -75,6 +75,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
+    filters::resident=gpu&&opt.resident;
+    filters::uploaded=filters::reused=0;
     filters::audit=opt.filterAudit;
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::meters[filters::Dmvr].reset(gpu?opt.dmvr:0);
@@ -164,6 +166,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
             {"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
     }
+    e.report["references"]={{"bytes",filters::uploaded},{"rows_reused",filters::reused}};
+    if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");
     auto counts=trace::counts();
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
         {"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},

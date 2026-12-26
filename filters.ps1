@@ -1,5 +1,11 @@
+$h='src/source/Lib/CommonLib/MCTF.h'
+$z=Get-Content $h -Raw
+if(!$z.Contains('  TemporalFilterSourcePicInfo()')){throw 'reference layout'}
+Set-Content $h ($z.Replace('  TemporalFilterSourcePicInfo()', "  uint64_t vkGeneration=0;`n  TemporalFilterSourcePicInfo()"))
 $m='src/source/Lib/CommonLib/MCTF.cpp'
 $t=Get-Content $m -Raw
+$start=$t.IndexOf('void MCTF::bilateralFilter(')
+$t=$t.Insert($t.IndexOf('{',$start)+1,"`n  if(!srcFrameInfo.empty())srcFrameInfo.front().vkGeneration=++::filters::serial;`n")
 $i=$t.IndexOf('void MCTF::xFinalizeBlkLine(')
 $j=$t.IndexOf('      for( int bx = 0, xBlkAddr = 0;', $i)
 if($j -lt 0){throw 'fraction row'}

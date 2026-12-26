@@ -10,6 +10,7 @@ struct Job{
     const std::vector<int16_t>& input;
     unsigned x,y,groups;
     std::vector<int>& output;
+    const Planes* refs;
     bool done=false,ok=false;
 };
 std::mutex mu;
@@ -27,13 +28,30 @@ bool submit(Job** batch,unsigned n){
         ;
         static motionvk::Engine engine(false,shader,sizeof(shader));
         bool row=k==Fraction;
+        // The submitter owns this mapped range until its fence signals.
+        // Separate it from the first MiB used by per-row metadata.
+        static uint64_t generation=0;
+        if(first.refs){
+            const auto& r=*first.refs;
+            if(!engine.input.local || !r.generation || r.count>8 || uint64_t(r.w)*r.h*r.count*2>(127u<<20))
+                throw std::runtime_error("VRAM reference capacity");
+            if(generation!=r.generation){
+                auto* p=static_cast<int16_t*>(engine.input.ptr)+(1<<19);
+                for(unsigned i=0;i<r.count;i++)for(unsigned y=0;y<r.h;y++){
+                    std::memcpy(p,r.data[i]+y*r.stride[i],2*r.w);
+                    p+=r.w;
+                }
+                uploaded+=uint64_t(r.w)*r.h*r.count*2;
+                generation=r.generation;
+            }else ++reused;
+        }
         unsigned groups=row?first.groups:n;
         size_t pos=row?0:4*n,out=0;
         auto* ptr=static_cast<uint32_t*>(engine.input.ptr);
         for(unsigned i=0;i<n;++i){
             auto& j=*batch[i];
             size_t bytes=j.input.size()*2,words=(bytes+3)/4;
-            if((pos+words)*4>(32u<<20)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
+            if((pos+words)*4>(1u<<20)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
                 throw std::runtime_error("filter bounds");
             if(!row){
                 uint32_t header[4]={j.x,j.y,uint32_t(pos*2),uint32_t(out)};
@@ -60,8 +78,8 @@ bool submit(Job** batch,unsigned n){
     }
 }
 }
-bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst){
-    Job me{k,src,x,y,groups,dst};
+bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs){
+    Job me{k,src,x,y,groups,dst,refs};
     std::unique_lock<std::mutex> lk(mu);
     pending.push_back(&me);
     // No quota or timeout: the queue head immediately takes all compatible
@@ -73,7 +91,7 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     unsigned n=1;
     pending.pop_front();
     if(k!=Fraction){
-        for(auto it=pending.begin();it!=pending.end()&&n<capacity;){
+        for(auto it=pending.begin();it!=pending.end()&&n<(k==Sao?15u:capacity);){
             if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
             else ++it;
         }

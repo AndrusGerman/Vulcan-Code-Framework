@@ -15,11 +15,17 @@ void main(){
         origin=int(src[g*4+2]);outBase=int(src[g*4+3]);
     }
     if(pc.kind==1){
-        int taps=pel(0),stride=w+taps-1;
-        int p=1+g*(2*taps+stride*(h+taps-1));
+        bool resident=pel(0)<0;
+        int taps=abs(pel(0)),stride=w+taps-1;
+        int p=resident?3+g*(2*taps+3):1+g*(2*taps+stride*(h+taps-1));
         for(int i=lane;i<w*(h+taps-1);i+=128){
             int sum=32,off=p+2*taps+(i/w)*stride+i%w;
-            for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
+            if(resident){
+                int desc=p+2*taps,fw=pel(1),fh=pel(2);
+                int x=pel(desc+1)+i%w,y=clamp(pel(desc+2)+i/w,0,fh-1);
+                off=524288+(pel(desc)*fh+y)*fw;
+                for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+clamp(x+k,0,fw-1));
+            }else for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
             tmp[i]=sum>>6;
         }
         barrier();

@@ -17,7 +17,16 @@ struct Meter {
 inline Meter meters[Size];
 inline bool audit=false;
 inline unsigned dispatches[Size]{};
-bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst);
+struct Planes {
+    const int16_t* data[8]{};
+    ptrdiff_t stride[8]{};
+    unsigned count=0,w=0,h=0;
+    uint64_t generation=0;
+};
+inline std::atomic<uint64_t> serial{0};
+inline bool resident=false;
+inline uint64_t uploaded=0,reused=0;
+bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs=nullptr);
 inline void pack(std::vector<int16_t>& data,const int16_t* p,ptrdiff_t pitch,int w,int h){
     auto off=data.size();data.resize(off+w*h);
     for(int i=0;i<h;i++)std::memcpy(data.data()+off+i*w,p+i*pitch,w*2);
