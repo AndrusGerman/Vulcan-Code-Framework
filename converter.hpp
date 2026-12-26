@@ -79,6 +79,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
+    raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
     filters::beginPass();filters::classic=opt.classic;
@@ -113,7 +114,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto tick=Clock::now();
     d.fastInput=opt.pipeline && (gpu||!opt.serialControl);
     unique_ptr<FramePipe> pipe;
-    if(d.fastInput)pipe=make_unique<FramePipe>(d,goal);
+    if(d.fastInput)pipe=make_unique<FramePipe>(d,goal,opt.buffers);
     int fed=0;
     double waitInput=0;
     while(!done){
@@ -169,6 +170,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
     e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+        {"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},

@@ -26,7 +26,7 @@ struct Stats {
 inline bool fastRaster=false;
 inline bool hierarchical=false;
 inline bool active=false,audit=false;
-inline unsigned slots=1;
+inline unsigned slots=1,batchLimit=16;
 inline unsigned threshold=512,limit=4096;
 void reset();
 void prepare();

@@ -2,7 +2,7 @@
 #include "converter.hpp"
 
 // Measure complete conversions of the same bounded prefix. Changing VVenC
-// thread count can change the stream, so all candidates use the supplied count.
+// thread count may change the stream. Require identical sample hashes.
 inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     auto start=Clock::now();
     auto sample=request;
@@ -19,7 +19,26 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     baseline.pipeline=baseline.fastRaster=false;
     auto fast=sample;
     fast.pipeline=true;fast.fastRaster=!sample.tz;
-    Choice c[]={{"cpu",baseline,false},{"cpu-simd",fast,false},{"vulkan",fast,true}};
+    vector<Choice> c={{"cpu",baseline,false},{"cpu-simd",fast,false},{"vulkan",fast,true}};
+    if(request.tuneRTX){
+        // Compare bounded memory and scheduling profiles on the real input.
+        auto compact=fast;
+        compact.buffers=2;
+        compact.threads=max(1,min(8,fast.threads/2));
+        c.push_back({"cpu-compact",compact,false});
+        auto grid=fast;
+        grid.tz=grid.hierarchy=true;
+        grid.fastRaster=grid.dynamicMode=false;
+        grid.frac=grid.dmvr=grid.transform=grid.transform16=grid.transform32=0;
+        grid.alf=grid.sao=grid.offset=grid.pyramid=0;
+        grid.resident=false;
+        grid.tzMin=1024;grid.tzLimit=1024;
+        grid.buffers=2;grid.batch=2;
+        c.push_back({"tz-compact",grid,true});
+        grid.buffers=4;grid.slots=2;grid.batch=4;
+        c.push_back({"tz-dual",grid,true});
+    }
+    int choices=int(c.size());
     // Store the winning preset only. Never load paths or commands from a profile.
     fs::path cache;
     if(!request.noCache)try{
@@ -30,7 +49,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         auto env=[](const char* key){const char* v=getenv(key);return string(v?v:"");};
         json key={o.src.u8string(),fs::file_size(o.src),stamp(o.src),stamp(o.app),
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
-            o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
+            env("VV_TZ_PORTABLE"),o.tuneRTX,o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
             o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
             o.pyramid,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();
@@ -57,8 +76,8 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     string expected;
     json rows=json::array();
     for(int r=0;r<request.repeat;r++){
-        for(int pos=0;pos<3;pos++){
-            int i=r%2?2-pos:pos;
+        for(int pos=0;pos<choices;pos++){
+            int i=r%2?choices-1-pos:pos;
             auto& a=c[i];
             if(!a.rejected.empty())continue;
             cout<<"Auto "<<a.name<<" "<<r+1<<endl;
@@ -78,9 +97,10 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
     }
     int best=0;
     double lowest=1e100;
-    for(int i=0;i<3;i++){
+    for(int i=0;i<choices;i++){
         auto& a=c[i];
-        json row={{"name",a.name},{"times_ms",a.times},{"rejected",a.rejected}};
+        json row={{"name",a.name},{"threads",a.opt.threads},{"buffers",a.opt.pipeline?a.opt.buffers:0},
+                  {"batch_limit",a.opt.tz?a.opt.batch:0},{"slots",a.opt.tz?a.opt.slots:0},{"times_ms",a.times},{"rejected",a.rejected}};
         if(a.rejected.empty()&&a.times.size()==size_t(request.repeat)){
             auto t=a.times;
             sort(t.begin(),t.end());

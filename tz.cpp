@@ -162,7 +162,7 @@ bool evaluate(const Grid& g,Answer& out){
         unsigned n=0;
         // Never wait for a complete picture: refinements consume the winner
         // immediately. Drain every ready scan of the oldest picture first.
-        for(auto it=queue.begin();it!=queue.end() && n<capacity;){
+        for(auto it=queue.begin();it!=queue.end() && n<std::min(capacity,batchLimit);){
             if((*it)->g.poc!=me.g.poc){++it;continue;}
             group[n++]=*it;
             it=queue.erase(it);

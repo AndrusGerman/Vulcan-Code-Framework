@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
+              "  [--ajustar-rtx] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -52,6 +52,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--vk-decode"){o.vkdecode=true;continue;}
         if(key=="--nvdec"){o.nvdec=true;continue;}
         if(key=="--tz-jerarquia"){o.tz=o.hierarchy=true;continue;}
+        if(key=="--ajustar-rtx"){o.tuneRTX=true;continue;}
         if(key=="--tz"){o.tz=true;continue;}
         if(key=="--auditar-tz"){o.tz=o.audit=true;continue;}
         if(key=="--sin-perfil"){o.profile=false;continue;}
@@ -89,6 +90,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(!(o.nvdec&&o.vkdecode),"Selecciona un solo decodificador");
     bool automatic=o.mode=="auto";
     require(!(o.refresh||o.noCache)||(automatic&&!(o.refresh&&o.noCache)),"Cache solo para auto");
+    require(!o.tuneRTX||(automatic&&!o.tz&&!o.audit&&!o.filterAudit),"--ajustar-rtx requiere --modo auto sin auditoria ni TZ manual");
     if(automatic&&!repeatExplicit)o.repeat=3;
     bool cmp=bench||o.mode=="comparar";
     require(!(o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
@@ -117,6 +119,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
     else if(automatic){
         last=tune(o,temp.root,report);
+        report["threads"]=last.report.at("threads");
         report["runs"].push_back(last.report);
     }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(bench?4:cmp?2:1);k++){
         int route=bench?(r%2?3-k:k):0;

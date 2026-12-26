@@ -8,7 +8,9 @@ class FramePipe {
     struct Slot {
         vvencYUVBuffer* y=vvenc_YUVBuffer_alloc();
         ~Slot(){if(y)vvenc_YUVBuffer_free(y,true);}
-    } slots[3];
+    };
+    std::unique_ptr<Slot[]> slots;
+    const int depth;
     mutex lock;
     condition_variable changed;
     thread producer;
@@ -16,9 +18,10 @@ class FramePipe {
     bool stop=false,end=false;
     exception_ptr error;
 public:
-    FramePipe(Decoder& d,int limit){
+    FramePipe(Decoder& d,int limit,int size):slots(new Slot[size]),depth(size){
         auto* v=d.in.v->codecpar;
-        for(auto& s:slots){
+        for(int i=0;i<depth;++i){
+            auto& s=slots[i];
             require(s.y!=nullptr,"Buffer de entrada");
             vvenc_YUVBuffer_alloc_buffer(s.y,VVENC_CHROMA_420,v->width,v->height);
             for(auto& plane:s.y->planes)require(plane.ptr!=nullptr,"Plano de entrada");
@@ -27,9 +30,9 @@ public:
             try{
                 unique_lock<mutex> g(lock);
                 while(!limit||tail<limit){
-                    changed.wait(g,[&]{return stop||tail-head<3;});
+                    changed.wait(g,[&]{return stop||tail-head<depth;});
                     if(stop)return;
-                    auto* p=slots[tail%3].y;
+                    auto* p=slots[tail%depth].y;
                     g.unlock();
                     bool ok=d.next(p);
                     g.lock();
@@ -49,7 +52,7 @@ public:
         unique_lock<mutex> g(lock);
         changed.wait(g,[&]{return error||head<tail||end;});
         if(error)rethrow_exception(error);
-        return head==tail?nullptr:slots[head%3].y;
+        return head==tail?nullptr:slots[head%depth].y;
     }
     void release(){
         lock_guard<mutex> g(lock);
