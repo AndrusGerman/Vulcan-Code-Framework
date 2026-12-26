@@ -152,3 +152,29 @@ void transform7(uint id,int q){
     }
     barrier();
 }
+// Estimate edge-offset and filter benefit on predicted luma. Chroma entries
+// are signed differences of co-located original and reference samples.
+shared int filter7;
+void filterStats7(uint id,uint tileIndex){
+    if(id==0u){
+        int count[5]=int[5](0,0,0,0,0),sum[5]=int[5](0,0,0,0,0);
+        int energy=0,cov=0,cb=0,cr=0;
+        for(int i=0;i<64;i++){
+            int a=max(i-1,i&~7),b=min(i+1,i|7);
+            int x=samples[i]-residual7[i];
+            int l=samples[a]-residual7[a],r=samples[b]-residual7[b];
+            int edge=2+sign(x-l)+sign(x-r);
+            sum[edge]+=residual7[i];count[edge]++;
+            int g=clamp(l+r-2*x,-64,64);
+            energy+=g*g;cov+=g*residual7[i];
+            if((i&9)==0){
+                int c=int(src[33100000u+16u*tileIndex+uint((i>>4)*4+((i&7)>>1))]);
+                cb+=g*bitfieldExtract(c,0,16);cr+=g*bitfieldExtract(c,16,16);
+            }
+        }
+        int gain=0;
+        for(int i=0;i<5;i++)gain+=abs(sum[i]/max(1,count[i]))*count[i];
+        filter7=int(gain>640)|(int(abs(cov)>energy/2+4096)<<1)|(int(abs(cb)+abs(cr)>8192)<<2);
+    }
+    barrier();
+}
