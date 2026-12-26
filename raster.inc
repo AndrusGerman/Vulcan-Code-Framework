@@ -58,7 +58,10 @@
           auto full=m_cDistParam;full.maximumDistortionForEarlyExit=MAX_DISTORTION;
           Distortion sad[4];full.sadFourPositions(full,four,sad);
           for(int k=0;k<4;k++)ceiling=std::min(ceiling,sad[k]+nearMV[k].mvCost);
-          if(::field::turbo && mv->sad<=1024 && org.width<=32 && org.height<=32){
+          const auto kind=mv->category();
+          if(::field::turbo && (kind==0 || kind==1 ||
+             (kind==2 && mv->sad<=384 && mv->sad*2<mv->still) ||
+             (kind==3 && mv->sad<=768)) && org.width<=32 && org.height<=32){
             for(int k=0;k<4;k++)xTZAcceptIfBetter(cStruct,nearMV[k],sad[k]);
             ++::field::reduced;return true;
           }

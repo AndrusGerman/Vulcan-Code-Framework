@@ -11,7 +11,7 @@ $data=$data.Insert($splitPos,@'
   // Turbo only. Never suppress mandatory splits, chroma or the sole valid mode.
   if(::field::turbo && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==CH_L &&
      (split==CU_QUAD_SPLIT||split==CU_TRIH_SPLIT||split==CU_TRIV_SPLIT||split==CU_HORZ_SPLIT||split==CU_VERT_SPLIT) &&
-     bestCS && bestCS->cost!=MAX_DOUBLE && bestCS->cus.size()==1 && bestCU && !bestCU->rootCbf && !slice.isIntra() &&
+     bestCS && bestCS->cost!=MAX_DOUBLE && bestCS->cus.size()==1 && bestCU && (!bestCU->rootCbf || (width<=16 && split!=CU_QUAD_SPLIT)) && !slice.isIntra() &&
      (m_pcEncCfg->m_qtbttSpeedUp<=1 || cuECtx.doMoreSplits)){
     auto pos=partitioner.currArea().lumaPos();
     if(::field::quiet(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height)){

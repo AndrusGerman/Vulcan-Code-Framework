@@ -256,6 +256,6 @@ const MV* lookup(int poc,int ref,int x,int y){
 bool quiet(int poc,int x,int y,unsigned w,unsigned h){
     if(w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
     auto p=lookup(poc,INT_MIN,x,y);
-    return p&&p->sad<=512&&p->still<=768;
+    return p&&p->category()==0&&p->sad<=640;
 }
 }
