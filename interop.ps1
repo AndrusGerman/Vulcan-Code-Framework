@@ -11,9 +11,13 @@ function Measure-VideoRoute([string]$Route,[string]$Chain,[bool]$Native){
 }
 $results=@(
     Measure-VideoRoute 'NVDEC' 'hwdownload,format=p010le' $false
+    Measure-VideoRoute 'CUDA-Vulkan-direct' 'hwmap=derive_device=vulkan:mode=read+direct,hflip_vulkan,hflip_vulkan,hwdownload,format=p010le' $false
     Measure-VideoRoute 'CUDA-Vulkan' 'hwupload,hflip_vulkan,hflip_vulkan,hwdownload,format=p010le' $false
     Measure-VideoRoute 'CUDA-RAM-Vulkan' 'hwdownload,format=p010le,hwupload,hflip_vulkan,hflip_vulkan,hwdownload,format=p010le' $false
     Measure-VideoRoute 'Vulkan Video' 'hwdownload,format=p010le' $true
 )
+foreach($r in $results){
+    $r|Add-Member -NotePropertyName matchesNVDEC -NotePropertyValue ($r.ok -and $r.result -eq $results[0].result)
+}
 $results|ConvertTo-Json
 if(!$results[0].ok -or ($results|Where-Object {$_.ok -and $_.result -ne $results[0].result})){throw 'Referencia ausente o muestras distintas'}
