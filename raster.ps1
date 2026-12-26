@@ -26,6 +26,18 @@ $text=$text.Insert($stop,@'
 
 '@)
 $at=$text.IndexOf('  // raster search if distance is too big')
+foreach($kind in 0,1){
+    $fn=if($kind){'xTZ8PointDiamondSearch ( cStruct, iStartX, iStartY, iDist, bStarRefinementCornersForDiamondDist1 );'}else{'xTZ8PointDiamondSearch( cStruct, iStartX, iStartY, iDist, bFirstCornersForDiamondDist1 );'}
+    $index=$text.IndexOf($fn,$before)
+    if($index -lt 0){throw 'Diamond probe layout'}
+    $text=$text.Remove($index,$fn.Length).Insert($index,@"
+int px=0,py=0;
+      bool probed=::raster::dense && ::raster::audit && iDist==1 && crossProbe(iStartX,iStartY,px,py);
+      $fn
+      if(probed)::raster::sample($kind,px!=iStartX||py!=iStartY,px==cStruct.iBestX&&py==cStruct.iBestY);
+"@)
+}
+$at=$text.IndexOf('  // raster search if distance is too big')
 foreach($r in 'localsr','sr'){
     $d=if($r -eq 'localsr'){'iWindowSize'}else{'iRaster'}
     $begin=$text.IndexOf("for( iStartY = $r.top;",$at)

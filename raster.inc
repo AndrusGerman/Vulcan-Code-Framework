@@ -1,5 +1,26 @@
   // Only fixed rectangular scans may be parallelized. The diamond and star
   // refinements still depend on the best candidate of the previous round.
+  // Shadow probe only. Compare the four axial predictions with the actual
+  // VVenC winner after radius one. Never modify the live search or its bound.
+  auto crossProbe=[&](int cx,int cy,int& x,int& y){
+    if(!m_cDistParam.sadFourPositions || cx<=sr.left || cx>=sr.right ||
+       cy<=sr.top || cy>=sr.bottom)return false;
+    auto full=m_cDistParam;
+    full.maximumDistortionForEarlyExit=MAX_DISTORTION;
+    const auto stride=cStruct.iRefStride;
+    const auto* p=cStruct.piRefY+ptrdiff_t(cy)*stride+cx;
+    const Pel* refs[4]={p-stride,p-1,p+1,p+stride};
+    const int dx[4]={0,-1,1,0},dy[4]={-1,0,0,1};
+    Distortion sad[4],best=cStruct.uiBestSad;
+    full.sadFourPositions(full,refs,sad);
+    x=cx;y=cy;
+    for(int j=0;j<4;++j){
+      const int a=cx+dx[j],b=cy+dy[j];
+      auto cost=sad[j]+m_pcRdCost->getCostOfVectorWithPredictor(a,b,cStruct.imvShift);
+      if(cost<best){best=cost;x=a;y=b;}
+    }
+    return true;
+  };
   std::unique_ptr<::raster::Plan> prepared;
   auto tryRaster = [&](const SearchRange& range, int spacing, bool ahead=false) {
     if((!::raster::active && !::raster::fastRaster) || !m_cDistParam.sadFourPositions || m_tzQueued ||

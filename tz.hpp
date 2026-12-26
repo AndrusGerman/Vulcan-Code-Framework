@@ -25,6 +25,7 @@ struct Grid {
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    std::array<uint64_t,2> probes{},better{},correct{};
     uint64_t ahead=0,usedAhead=0;
     uint64_t uploads=0,residentGrids=0;
     uint64_t distinctBatches=0,paddedSaved=0;
@@ -67,6 +68,7 @@ struct Plan {
     Request request;
     explicit Plan(const Grid& in):job(in),request(job,answer){}
 };
+void sample(unsigned kind,bool better,bool correct);
 void predicted(bool used);
 void checked(unsigned n,unsigned wrong);
 }
