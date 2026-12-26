@@ -1,0 +1,80 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) buffer Cache {uint a[];};
+layout(std430,binding=1) writeonly buffer Maps {uvec2 maps[];};
+layout(push_constant) uniform Params {uint w,h,tag,phase;} p;
+const ivec2 shapes[]=ivec2[](ivec2(16),ivec2(32),ivec2(64),ivec2(32,16),ivec2(16,32));
+uint base(uint id){return 64u+a[0]*id;}
+uint pel(uint b,uint i){return bitfieldExtract(a[b+i/2u],int(i%2u)*16,16);}
+uint pos(ivec2 v){return uint(v.y)*p.w+uint(v.x);}
+shared uint costs[64];
+shared ivec2 vector;
+shared uint best;
+// One group per block. Search downsampled luma, refine to two and one pixel.
+void main(){
+    uint r=gl_WorkGroupID.z;
+    if(p.phase==0u){
+        if(r>0u&&a[11u+r]==0u)return;
+        uint x=gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
+        if(x>=p.w/2u)return;
+        uint b=base(r==0u?0u:a[3u+r]);
+        uint k=b+y*p.w+x;
+        uvec2 t=uvec2(a[k],a[k+p.w/2u]);
+        a[b+p.w*p.h/2u+y*(p.w/2u)+x]=(t.x&65535u)+(t.x>>16u)+(t.y&65535u)+(t.y>>16u);
+        return;
+    }
+    uint id=gl_WorkGroupID.x+256u*gl_WorkGroupID.y;
+    if(id>=a[1])return;
+    int shape=0;
+    while(shape<4&&id>=a[25+shape])shape++;
+    ivec2 size=shapes[shape];
+    uint sub=id-a[24+shape],cols=p.w/uint(size.x);
+    ivec2 org=ivec2(sub%cols,sub/cols)*size;
+    uint b=base(a[4+r]),lane=gl_LocalInvocationID.x;
+    if(lane==0u){vector=ivec2(0);best=0xffffffffu;}
+    barrier();
+    for(int pass=0;pass<3;pass++){
+        int side=pass==2?3:5,stepPx=pass==0?8:pass==1?2:1;
+        ivec2 delta=(ivec2(int(lane)%side,int(lane)/side)-side/2)*stepPx;
+        ivec2 q=org+vector+delta;
+        uint cost=0xffffffffu;
+        if(lane<uint(side*side)&&all(greaterThanEqual(q,ivec2(0)))&&all(lessThanEqual(q+size,ivec2(p.w,p.h)))){
+            cost=0u;
+            if(pass==0){
+                for(int y=0;y<size.y;y+=size.y/4)for(int x=0;x<size.x;x+=size.x/4){
+                    uint i=p.w*p.h/2u+uint(y/2)*(p.w/2u)+uint(x/2);
+                    cost+=uint(abs(int(a[64u+i+uint(org.y/2)*(p.w/2u)+uint(org.x/2)])-
+                                   int(a[b+i+uint(q.y/2)*(p.w/2u)+uint(q.x/2)])));
+                }
+            }else if(pass==2&&lane==4u)cost=best;
+            else{
+                for(int y=0;y<size.y;y+=size.y/8)for(int x=0;x<size.x;x+=size.x/8){
+                    uint i=uint(y)*p.w+uint(x);
+                    cost+=uint(abs(int(pel(64u,pos(org)+i))-int(pel(b,pos(q)+i))));
+                }
+            }
+        }
+        costs[lane]=cost;
+        barrier();
+        if(lane==0u){
+            int j=0;
+            for(int k=1;k<side*side;k++)if(costs[k]<costs[j])j=k;
+            vector+=(ivec2(j%side,j/side)-side/2)*stepPx;
+            best=costs[j];
+        }
+        barrier();
+    }
+    // Exact SAD on even rows, for matching VVenC 2:1 sampled blocks.
+    uint partial=0u;
+    for(uint i=lane;i<uint(size.x*size.y/2);i+=64u){
+        uint k=(i/uint(size.x))*2u*p.w+i%uint(size.x);
+        partial+=uint(abs(int(pel(64u,pos(org)+k))-int(pel(b,pos(org+vector)+k))));
+    }
+    costs[lane]=partial;
+    barrier();
+    if(lane==0u){
+        uint sad=0u;
+        for(int i=0;i<64;i++)sad+=costs[i];
+        maps[r*a[1]+id]=uvec2(uint(vector.x+32)+64u*uint(vector.y+32),sad);
+    }
+}
