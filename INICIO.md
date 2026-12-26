@@ -1,4 +1,6 @@
-# VulkanVVC Studio 10.0.0 · Windows x64
+# VulkanVVC Studio 10.1.0 · Windows x64
+
+**Investigación regional**. Usa investigar.ps1 para medir el arranque y comparar cinco estrategias de búsqueda. La opción --reusar-vk conserva el motor entre rondas regionales del mismo proceso. Consulta INVESTIGACION-101.md para interpretar las pruebas.
 
 **Comparar regional** enfrenta CPU SIMD y predicción regional Vulkan con un segmento y QP fijo. Elige **CPU regional** para convertir con el nuevo buscador en CPU o **Vulkan regional** para sumar predicciones de la GPU. Usa regional.ps1 para medir los tres motores. Consulta REGIONAL-1000.md y Regional1000.html para ver las medidas y los límites del motor.
 

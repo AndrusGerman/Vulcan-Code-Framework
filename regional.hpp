@@ -9,11 +9,20 @@ using Clock=std::chrono::steady_clock;
 inline int64_t ns(Clock::time_point t){
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count();
 }
-inline bool active=false,device=false,audit=false;
+inline bool active=false,device=false,audit=false,study=false,retain=false;
+struct alignas(64) Variant {
+    std::atomic<uint64_t> count{0},tight{0},time{0},faster{0},quartets{0},exact{0};
+    std::atomic<uint64_t> idealGroups{0},improvable{0};
+    void clear(){count=tight=time=faster=quartets=exact=idealGroups=improvable=0;}
+};
+inline Variant trials[3][5];
+inline uint64_t epoch=0;
 inline std::atomic<uint64_t> samples{0},wins{0},misses{0},hits{0},pairedErrors{0},snapshots{0},bound{0},peak{0};
 inline std::atomic<int64_t> plain{0},seeded{0},host{0},dispatch{0};
 inline unsigned period=8,changes=0;
 inline void reset(bool on,bool gpu,bool verify){
+    ++epoch;
+    for(auto& group:trials)for(auto& v:group)v.clear();
     active=on;device=gpu;audit=verify;
     samples=wins=misses=hits=pairedErrors=snapshots=bound=peak=0;
     plain=seeded=host=dispatch=0;period=8;changes=0;

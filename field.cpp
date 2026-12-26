@@ -38,7 +38,7 @@ struct State {
     Key keys[slots];
     unsigned pins[slots]{};
     int16_t* mapped=nullptr;
-    std::unique_ptr<motionvk::Engine> engine;
+    std::shared_ptr<motionvk::Engine> engine;
     std::atomic<int> pending[64];
     bool stop=false,audit=false,initialized=false;
     std::atomic<bool> failed{false};
@@ -108,7 +108,17 @@ void work(){
         static const uint32_t bw[]=
 #include "field_bw.inc"
         ;
-        s.engine=std::make_unique<motionvk::Engine>(false,code,sizeof(code),false,false,bw,sizeof(bw));
+        // The encoder joins this worker between passes. Retain only device
+        // objects. Slot validity, predictions and pending work are per pass.
+        static std::shared_ptr<motionvk::Engine> saved;
+        if(regional::retain&&saved){
+            s.engine=saved;
+            s.stats.reusedEngine=true;
+        }else{
+            s.engine=std::make_shared<motionvk::Engine>(false,code,sizeof(code),false,false,bw,sizeof(bw));
+            std::copy_n(s.engine->startup,8,s.stats.startup);
+            if(regional::retain)saved=s.engine;
+        }
         {std::lock_guard<std::mutex> lock(s.mu);s.initialized=true;}
         s.ready.notify_all();
         s.stats.blackwell=s.engine->wave;
@@ -120,7 +130,7 @@ void work(){
         // The TZ lanes own vkdata in concurrent mode.
         trace::Vulkan separate{};
         auto& v=coop::enabled?separate:trace::vkdata;
-        v.gpu=engine.name;v.setup=engine.setupMs;
+        v.gpu=engine.name;v.setup=s.stats.reusedEngine?0:engine.setupMs;
         s.stats.local=engine.input.local;
         std::unique_ptr<int16_t[]> shadow[slots];
         std::shared_ptr<Map> history[8];
@@ -197,6 +207,7 @@ void work(){
             if(regional::device)packed|=0x20000000u;
             auto submitted=regional::Clock::now();
             engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
+            if(!v.calls)s.stats.firstSend=regional::ns(submitted)/1e6;
             if(regional::device){
                 regional::dispatch+=regional::ns(submitted);
                 regional::peak=std::max<uint64_t>(regional::peak.load(),uint64_t(cols)*rows*m.n*64);
@@ -424,13 +435,18 @@ void bind(int poc){
         if(m&&m->poc==i){current=std::move(m);break;}
     }
 }
-bool project(int poc,int ref,int x,int y,int& dx,int& dy){
+bool project(int poc,int ref,int x,int y,int& dx,int& dy,int& parentX,int& parentY,unsigned& age){
     auto m=current.get();
     if(!m||m->children.empty()||unsigned(x)>=m->w||unsigned(y)>=m->h||
        unsigned(poc-m->poc)>=12||std::abs(poc-ref)>8)return false;
     unsigned tile=(y/32)*((m->w+31)/32)+x/32;
     auto p=m->children[tile*4+((y/16)&1)*2+((x/16)&1)];
     dx=p.x*(poc-ref);dy=p.y*(poc-ref);
+    if(regional::study){
+        parentX=m->data[tile].x*(poc-ref);
+        parentY=m->data[tile].y*(poc-ref);
+        age=unsigned(poc-m->poc);
+    }
     return true;
 }
 const MV* lookup(int poc,int ref,int x,int y){

@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--regional | --regional-cpu] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
+              "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -60,6 +60,8 @@ int wmain(int argc,wchar_t** argv)try{
         if(key=="--energia"){o.energy=true;continue;}
         if(key=="--plan7"){o.planner=o.scenes=o.fieldME=o.fieldFast=o.fastRaster=o.pipeline=true;continue;}
         if(key=="--escenas"){o.scenes=o.fieldME=o.fieldFast=o.fastRaster=true;continue;}
+        if(key=="--reusar-vk"){o.retainVk=true;continue;}
+        if(key=="--investigar"){o.study=o.fieldAudit=o.regional10=o.fieldME=o.pipeline=o.fastRaster=true;continue;}
         if(key=="--regional"){o.regional10=o.fieldME=o.pipeline=o.fastRaster=true;continue;}
         if(key=="--regional-cpu"){o.regionalCpu=o.fastRaster=o.pipeline=true;continue;}
         if(key=="--campo"||key=="--campo-turbo"||key=="--auditar-campo"){
@@ -134,6 +136,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(!o.resident||o.frac,"--vram requiere --frac N");
     require(!o.filterAudit||o.stripes||o.subpel||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
     if(o.planner)require(qp&&!o.bitrate,"Plan7 requiere QP fijo");
+    require(!o.retainVk||o.regional10,"--reusar-vk requiere --regional o --investigar");
     require(!o.regional10||(!o.fieldFast&&!o.planner&&!o.scenes&&!o.serialControl&&!o.bitrate),"Regional usa QP fijo y busqueda exacta");
     require(!o.regionalCpu||(o.mode=="cpu"&&!o.fieldME&&!o.bitrate&&!o.tz&&o.segments==1),"Control regional requiere CPU y QP fijo");
     if(o.fieldME){
@@ -158,7 +161,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","10.0.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","10.1.0"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);

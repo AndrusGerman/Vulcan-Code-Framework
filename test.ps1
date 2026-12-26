@@ -276,5 +276,22 @@ foreach($variant in 'audit','live','control'){
         }
     }
 }
+& $exe $src "$dir/investigar.mkv" --modo comparar --investigar --reusar-vk --repetir 2 --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+if($LASTEXITCODE){throw 'Estudio regional'}
+$pair=Get-Content "$dir/investigar.json" -Raw|ConvertFrom-Json
+$v=$pair.runs[2]
+$g=$v.regional
+if(!$pair.identical -or $v.sha256 -ne $hashDirect -or $pair.runs[1].regional.reused -or !$g.reused -or
+   $v.gpu.init_ms -or !$g.checked -or $g.errors -or $v.field.wrong -or !$g.hits -or $g.samples -ne $g.hits){throw 'Reuso regional'}
+$total=0
+foreach($age in 'current','1-3','4-11'){
+    $t=$g.trials.$age
+    foreach($key in 'child16','parent32','zero','incumbent'){
+        if($t.$key.count -ne $t.plain.count -or $t.$key.exact -gt $t.$key.tight){throw 'Muestra desigual'}
+    }
+    if($g.oracle.$age.quartets -gt $t.plain.quartets -or $g.oracle.$age.improvable -gt $t.plain.count){throw 'Cota ideal'}
+    $total+=$t.plain.count
+}
+if(!$total){throw 'Sin muestras de predictores'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

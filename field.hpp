@@ -26,7 +26,8 @@ struct Stats {
     uint64_t scenes[3]{};
     uint64_t fanout[4]{};
     uint64_t sends=0,blocks=0;
-    double shaderMs=0;
+    double shaderMs=0,startup[8]{},firstSend=0;
+    bool reusedEngine=false;
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool blackwell=false,local=false,failed=false;
     double copyMs=0;
@@ -60,7 +61,7 @@ bool wanted(int poc);
 void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
 void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride);
 void bind(int poc);
-bool project(int poc,int ref,int x,int y,int& dx,int& dy);
+bool project(int poc,int ref,int x,int y,int& dx,int& dy,int& parentX,int& parentY,unsigned& age);
 const MV* lookup(int poc,int ref,int x,int y);
 int policy(int poc);
 bool flat(int poc,int x,int y,unsigned w,unsigned h);

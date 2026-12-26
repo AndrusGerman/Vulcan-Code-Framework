@@ -62,6 +62,7 @@ struct Engine {
     uint64_t sequence=0;
     bool wave=false;
     double setupMs=0;
+    double startup[8]{};
     uint32_t validBits=0;
     double period=0;
     std::string name;
@@ -71,6 +72,12 @@ struct Engine {
     double ms=0;
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr){
         auto start=trace::Clock::now();
+        auto prev=start;
+        auto stamp=[&](unsigned phase){
+            auto now=trace::Clock::now();
+            startup[phase]=std::chrono::duration<double,std::milli>(now-prev).count();
+            prev=now;
+        };
         vk::ApplicationInfo app;
         if(raster||bw)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
         if(parent){
@@ -79,7 +86,9 @@ struct Engine {
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
         if(!parent){
+        stamp(0);
         instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
+        stamp(1);
         int rank=-1;
         for(auto p:instance->enumeratePhysicalDevices()){
             auto info=p.getProperties();
@@ -119,6 +128,7 @@ struct Engine {
                 }
             }
         }
+        stamp(2);
         owner=phys.createDeviceUnique(info);handle=*owner;
         if(feature.timelineSemaphore){
             vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
@@ -132,7 +142,9 @@ struct Engine {
         validBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         period=phys.getProperties().limits.timestampPeriod;
         if(validBits) timestamps=dev->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
+        stamp(3);
         input.create(*dev,phys,raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20);output.create(*dev,phys,OUT,raster||custom);
+        stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage},{2,type,1,stage}};
@@ -170,6 +182,7 @@ struct Engine {
         auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
         if(execFeature.pipelineExecutableInfo)ci.flags|=vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
+        stamp(5);
         pipeline=dev->createComputePipelineUnique({},ci).value;
         if(execFeature.pipelineExecutableInfo){
             auto properties=reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
@@ -195,9 +208,11 @@ struct Engine {
                 }
             }
         }
+        stamp(6);
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev->createFenceUnique({});
+        stamp(7);
         setupMs=trace::elapsed(start);
         if(!raster&&!custom)trace::vkdata.setup=setupMs;
     }

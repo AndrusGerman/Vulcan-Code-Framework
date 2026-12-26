@@ -88,6 +88,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     field::planner=gpu&&opt.planner;field::planQP=opt.qp;
     coop::reset(gpu&&opt.continuous,opt.pictureQuota,opt.adaptive9,opt.stagesMask);
     regional::reset((gpu&&opt.regional10)||opt.regionalCpu,gpu&&opt.regional10,opt.fieldAudit);
+    regional::study=regional::device&&opt.study;
+    regional::retain=regional::device&&opt.retainVk;
     regional::Schedule schedule;
     field::Session analysis(gpu&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
@@ -277,6 +279,21 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"errors",regional::pairedErrors.load()},{"plain_ms",regional::plain.load()/1e6},
             {"seeded_ms",regional::seeded.load()/1e6},{"host_ms",regional::host.load()/1e6},
             {"dispatch_ms",regional::dispatch.load()/1e6},{"interval",regional::period},{"changes",regional::changes}};
+        auto& report=e.report["regional"];
+        report["reused"]=fsME.reusedEngine;
+        report["first_dispatch_ms"]=fsME.firstSend;
+        const char* phases[]={"loader","instance","enumeration","device","buffers","layout_shader","pipeline","commands"};
+        for(int i=0;i<8;i++)report["startup_ms"][phases[i]]=fsME.startup[i];
+        if(regional::study){
+            const char* variants[]={"plain","child16","parent32","zero","incumbent"};
+            const char* ages[]={"current","1-3","4-11"};
+            for(int a=0;a<3;a++)for(int i=0;i<5;i++){
+                const auto& v=regional::trials[a][i];
+                report["trials"][ages[a]][variants[i]]={{"count",v.count.load()},{"tight",v.tight.load()},
+                    {"exact",v.exact.load()},{"quartets",v.quartets.load()},{"faster",v.faster.load()},{"ns",v.time.load()}};
+                if(i==0)report["oracle"][ages[a]]={{"quartets",v.idealGroups.load()},{"improvable",v.improvable.load()}};
+            }
+        }
     }
     if(coop::adaptive){
         auto& a=e.report["adaptive"];
