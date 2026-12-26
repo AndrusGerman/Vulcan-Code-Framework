@@ -1,4 +1,5 @@
 #include "tz.hpp"
+#include "multi.hpp"
 #include "coop.hpp"
 #include "field.hpp"
 #include "gpu.hpp"
@@ -391,7 +392,8 @@ bool eligible(unsigned count,int poc){
         if(lastPass==passId && exhausted==poc)return false;
         std::lock_guard<std::mutex> lock(budgetMutex);
         auto& b=pictureBudget[poc];
-        if(b.used>=(coop::adaptive?coop::control[0].limit.load():perPicture)){lastPass=passId;exhausted=poc;return false;}
+        const unsigned quota=multi13::autonomous?multi13::quota.load(std::memory_order_relaxed):perPicture;
+        if(b.used>=(coop::adaptive?coop::control[0].limit.load():quota)){lastPass=passId;exhausted=poc;return false;}
         // Keep the first scan. In dense pictures let SIMD start the wavefront,
         // then favour large scans once several independent CTUs are available.
         ++b.seen;
@@ -440,7 +442,26 @@ bool Request::consume(){
     ready.wait(lk,[&]{return done;});
     pending=false;--inflight;
     if(coop::adaptive)coop::control[0].latency(std::chrono::duration_cast<std::chrono::nanoseconds>(trace::Clock::now()-start).count());
-    stats.waitedMs+=trace::elapsed(start);
+    const double waited=trace::elapsed(start);
+    stats.waitedMs+=waited;
+    if(multi13::autonomous){
+        // This section runs under mu. Use windows to avoid responding to
+        // single scheduler outliers or the first pipeline creation.
+        static uint64_t epoch=0;
+        static unsigned samples=0;
+        static double window=0;
+        if(epoch!=passId){epoch=passId;window=0;samples=0;}
+        else{
+            window+=waited;
+            if(++samples==16){
+                unsigned q=multi13::quota.load();
+                if(window>16*0.25)q=std::max(1u,q/2);
+                else if(window<16*0.09)q=std::min(8u,q*2);
+                if(q!=multi13::quota.load())++multi13::adjustments;
+                multi13::quota=q;samples=0;window=0;
+            }
+        }
+    }
     return valid;
 }
 }

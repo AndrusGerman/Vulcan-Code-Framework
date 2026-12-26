@@ -131,6 +131,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
     if(multi13::autonomous){
+        multi13::quota=2;multi13::adjustments=0;
         raster::perPicture=2;raster::threshold=1024;raster::limit=0;raster::slots=1;
         raster::inter=false;raster::hierarchical=false;
     }
@@ -298,10 +299,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                 {"matched",multi13::exact.load()},{"small",multi13::hits[0].load()},{"large",multi13::hits[1].load()},{"rect",multi13::hits[2].load()}};
             if(multi13::autonomous){
                 if(opt.verify12)require(tz.audited&&tz.grids,"Sin barridos TZ completos para verificar");
-                e.report["autonomous"]={{"initial",z.initial},{"high",z.high},{"peak_bytes",z.peakBytes},
+                e.report["autonomous"]={{"copy_batches",z.grows+z.shrinks},{"initial",z.initial},{"high",z.high},{"peak_bytes",z.peakBytes},
                     {"budget_polls",z.checks},{"min_free",z.minBudget},{"grows",z.grows},{"shrinks",z.shrinks},
                     {"denied",z.denied},{"original_raw",z.original},{"original_sent",z.packed},
-                    {"reused_sads",z.reusedSads},{"tz_batches",gridSubmissions},{"tz_grids",tz.grids},
+                    {"reused_sads",z.reusedSads},{"final_quota",multi13::quota.load()},{"adjustments",multi13::adjustments.load()},{"tz_batches",gridSubmissions},{"tz_grids",tz.grids},
                     {"tz_candidates",tz.candidates},{"tz_checked",tz.audited}};
             }
             cout<<"Multi "<<z.slots<<" plazas, "<<z.batches<<" envios, "<<z.reuse<<" reutilizaciones, "<<regional::hits.load()<<" predicciones."<<endl;

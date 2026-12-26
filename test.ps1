@@ -316,5 +316,13 @@ $p=$v.multi
 if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$p.checked -or !$p.used -or $p.errors -or $p.slots -ne 4 -or
    $p.used -ne $v.regional.samples -or $p.submissions -ne $v.gpu.batches -or $p.built+$p.reused -ne $p.references -or
    $p.occupied -gt $p.buffer -or $p.peak_slots -gt $p.slots -or $p.queries -ne $p.missing+$p.used+$p.late){throw 'Cache multi'}
+& $exe $src "$dir/autonomo.mkv" --modo comparar --verificar-autonomo --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+if($LASTEXITCODE){throw 'Autonomo'}
+$r=Get-Content "$dir/autonomo.json" -Raw|ConvertFrom-Json
+$v=$r.runs[1]
+$a=$v.autonomous
+if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$a.tz_checked -or $a.tz_checked -ne $a.tz_candidates -or
+   !$a.reused_sads -or !$a.budget_polls -or $a.original_sent -ge $a.original_raw -or $v.multi.errors -or
+   $v.multi.submissions+$a.tz_batches+$a.copy_batches -ne $v.gpu.batches){throw 'Verificacion autonoma'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

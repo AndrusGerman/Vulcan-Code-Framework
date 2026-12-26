@@ -1,4 +1,6 @@
-# VulkanVVC Studio 13.0.0 · Windows x64
+# VulkanVVC Studio 14.0.0 · Windows x64
+
+**Autónomo · Auto** revisa la VRAM durante la conversión y decide cuántas cuadrículas TZ completas enviar. **Autónomo · 16** y **Autónomo · 32** solicitan una reserva inicial mayor. **Comparar autónomo** contrasta el resultado con CPU SIMD. Consulta AUTONOMO-1400.md y autonomo.ps1 para contrastar también con CPU regional.
 
 **Multi auto** selecciona la capacidad al crear el motor. Elige **Comparar multi auto** para contrastar con CPU SIMD o usa **Multi 4**, **Multi 6** y **Multi 8** para fijar un máximo. Consulta MULTI-1300.md y cache13.ps1 para medir el uso de memoria, la calidad y el tiempo de cada perfil.
 

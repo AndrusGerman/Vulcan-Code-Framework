@@ -16,8 +16,10 @@ struct Buffer {
     vk::UniqueBuffer buf;
     void *ptr=nullptr;
     bool local=false,cached=false;
-    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n, bool readback=false){
-        buf=dev.createBufferUnique({{},n,vk::BufferUsageFlagBits::eStorageBuffer});
+    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n, bool readback=false,bool migrate=false){
+        vk::BufferUsageFlags usage=vk::BufferUsageFlagBits::eStorageBuffer;
+        if(migrate)usage|=vk::BufferUsageFlagBits::eTransferSrc|vk::BufferUsageFlagBits::eTransferDst;
+        buf=dev.createBufferUnique({{},n,usage});
         auto req=dev.getBufferMemoryRequirements(*buf);
         auto props=phys.getMemoryProperties();
         auto mask=vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent;
@@ -170,7 +172,7 @@ struct Engine {
             }
             if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
         }
-        input.create(*dev,phys,storageBytes);output.create(*dev,phys,OUT,raster||custom);
+        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,raster||custom);
         stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
@@ -256,10 +258,25 @@ struct Engine {
         const size_t bytes=256+stride*(slots+1);
         if(bytes>phys.getProperties().limits.maxStorageBufferRange)return false;
         Buffer next;
-        try{next.create(*dev,phys,bytes);}catch(const std::exception&){return false;}
+        try{next.create(*dev,phys,bytes,false,true);}catch(const std::exception&){return false;}
         if(!next.local&&input.local){dev->unmapMemory(*next.mem);return false;}
         // Slot offsets stay identical. Only migrate the common resident range.
-        std::memcpy(next.ptr,input.ptr,std::min<uint64_t>(bytes,storageBytes));
+        // Host reads from uncached BAR memory can stall the frame worker.
+        const auto compute=vk::PipelineStageFlagBits::eComputeShader;
+        const auto transfer=vk::PipelineStageFlagBits::eTransfer;
+        vk::MemoryBarrier before(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
+        vk::MemoryBarrier after(vk::AccessFlagBits::eTransferWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+        vk::BufferCopy region(256+stride,256+stride,std::min(slots,cacheSlots)*stride);
+        cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        cb.pipelineBarrier(compute,transfer,{},1,&before,0,nullptr,0,nullptr);
+        cb.copyBuffer(*input.buf,*next.buf,1,&region);
+        cb.pipelineBarrier(transfer,compute,{},1,&after,0,nullptr,0,nullptr);
+        cb.end();
+        dev->resetFences(*fence);
+        vk::SubmitInfo copy(0,nullptr,nullptr,1,&cb);
+        {std::lock_guard<std::mutex> lock(*queueLock);queue.submit(copy,*fence);}
+        if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
+            throw std::runtime_error("Vulkan cache copy");
         vk::DescriptorBufferInfo bi[]={{*next.buf,0,bytes},{*next.buf,0,std::min<uint64_t>(IN,bytes)}};
         vk::WriteDescriptorSet w[]={{ds,0,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[0]},
             {ds,2,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[1]}};

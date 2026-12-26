@@ -181,7 +181,8 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
         r.score&=0x00ffffff;
     }
     v.download+=trace::elapsed(read);engine.ms+=trace::elapsed(start);
-    ++engine.calls;engine.blocks+=total;++v.calls;v.blocks+=total;
+    ++engine.calls;engine.blocks+=total;
+    ++v.calls;v.blocks+=total;
     ++stats.batches;stats.refs+=m->n;stats.peak=std::max<uint64_t>(stats.peak,m->n);
     stats.grids+=total;
     if(audit)for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i++){
@@ -252,6 +253,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
 void mergeTelemetry(){
     auto& v=trace::vkdata;
     const auto& d=telemetry;
+    v.calls+=stats.grows+stats.shrinks;
     v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
     v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
 }
