@@ -4,6 +4,12 @@
 #include <vector>
 #include <array>
 namespace raster {
+struct Region {
+    int picture;
+    explicit Region(int poc,unsigned address);
+    ~Region();
+    Region(const Region&)=delete;
+};
 struct Grid {
     const int16_t* org;
     const int16_t* ref;
@@ -15,6 +21,7 @@ struct Grid {
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
+    uint64_t planned=0,parallelPictures=0,regional=0;
     uint64_t guesses=0,multi=0,regions=0,bypass=0,frames=0;
     uint64_t pruned=0,parallel=0;
     uint64_t saved=0,hits=0,misses=0;

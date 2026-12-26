@@ -21,9 +21,11 @@ bool busy[2]{};
 Stats stats;
 std::unordered_set<int> frames;
 std::mutex budgetMutex;
-struct Budget {unsigned used=0,seen=0,large=0;};
+struct Budget {unsigned used=0,seen=0,large=0,open=0;};
 std::unordered_map<int,Budget> pictureBudget;
 uint64_t passId=0;
+unsigned activePictures=0;
+thread_local unsigned regionLimit=0,regionTaken=0;
 
 std::atomic<unsigned> inflight{0},bypass{0};
 std::atomic<unsigned> accepted{0};
@@ -222,7 +224,25 @@ void Session::finish(){
     workers.clear();
 }
 Session::~Session(){finish();}
+Region::Region(int poc,unsigned address):picture(poc){
+    if(!active)return;
+    std::lock_guard<std::mutex> lock(budgetMutex);
+    auto& b=pictureBudget[poc];
+    if(!b.open++)++activePictures;
+    ++stats.planned;
+    stats.parallelPictures=std::max<uint64_t>(stats.parallelPictures,activePictures);
+    // Leave capacity for following CTUs when only the start of a wave is ready.
+    regionTaken=0;
+    regionLimit=perPicture>=32 && address<4 && b.open<3 ? 4u : 0u;
+}
+Region::~Region(){
+    if(!active)return;
+    std::lock_guard<std::mutex> lock(budgetMutex);
+    if(!--pictureBudget.at(picture).open)--activePictures;
+    regionLimit=0;
+}
 void reset(){
+    activePictures=0;
     inflight=0;bypass=0;
     ++passId;pictureBudget.clear();
     frames.clear();stats={};accepted=0;for(auto& i:distribution)i=0;
@@ -259,6 +279,8 @@ bool eligible(unsigned count,int poc){
             if(b.seen<=256)return false;
             if(b.large>=32 && count<1024 && b.seen<=1024)return false;
         }
+        if(regionLimit&&regionTaken>=regionLimit)return false;
+        if(!regionTaken++)++stats.regional;
         ++b.used;
     }
     return !limit||accepted.fetch_add(1)<limit;

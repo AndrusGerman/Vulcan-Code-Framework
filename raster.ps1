@@ -1,3 +1,9 @@
+$enc='src/source/Lib/EncoderLib/EncCu.cpp'
+$data=Get-Content -Raw $enc
+$at=$data.IndexOf('void EncCu::xCompressCtu(')
+if($at -lt 0){throw 'CTU layout'}
+$data=$data.Insert($data.IndexOf('{',$at)+1,"`n  ::raster::Region regionPlan(cs.slice->poc,ctuRsAddr);`n")
+Set-Content $enc ('#include "tz.hpp"'+"`n"+$data)
 $file='src/source/Lib/EncoderLib/InterSearch.cpp'
 $text=Get-Content -Raw $file
 $at=$text.IndexOf('  // raster search if distance is too big')
