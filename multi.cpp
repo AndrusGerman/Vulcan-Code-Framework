@@ -6,6 +6,7 @@
 #include <memory>
 #include <unordered_set>
 namespace multi13 {
+static trace::Vulkan telemetry;
 namespace {
 constexpr int widths[]={16,32,64,32,16},heights[]={16,32,64,16,32};
 struct Frame {
@@ -167,7 +168,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     const unsigned n=m->offsets[5],total=n*m->n;
     if(total*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
     m->data.resize(total);
-    auto& v=trace::vkdata;
+    auto& v=telemetry;
     auto start=trace::Clock::now();
     cache.adapt(engine);
     cache.prepare(engine,j,*m);
@@ -211,7 +212,7 @@ void loop(){
         stats.initial=stats.high=e.cacheSlots;stats.minBudget=e.availableNow();
         stats.peakBytes=e.storageBytes;
         limit=e.cacheSlots;
-        trace::vkdata.gpu=e.name;trace::vkdata.setup=cold?e.setupMs:0;
+        telemetry.gpu=e.name;telemetry.setup=cold?e.setupMs:0;
         {std::lock_guard<std::mutex> lock(mu);initialized=true;}
         ready.notify_all();
         Cache cache;
@@ -237,7 +238,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     active=on;audit=on&&verifyMode;profile=policy;
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
-    stats={};stop=initialized=false;limit=4;
+    stats={};telemetry={};stop=initialized=false;limit=4;
     for(auto& e:entries)e.owner=-1;
     for(auto& d:demand)d=0;
     for(auto& c:hits)c=0;
@@ -247,6 +248,12 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
         std::unique_lock<std::mutex> lock(mu);
         ready.wait(lock,[]{return initialized;});
     }
+}
+void mergeTelemetry(){
+    auto& v=trace::vkdata;
+    const auto& d=telemetry;
+    v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
+    v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
 }
 void Session::finish(){
     if(!worker.joinable())return;

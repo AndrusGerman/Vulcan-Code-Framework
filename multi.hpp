@@ -23,6 +23,7 @@ struct Session {
  void finish();
  Session(const Session&)=delete;
 };
+void mergeTelemetry();
 bool claim(int poc);
 void schedule(int poc,Plane org,Ref* refs,int n);
 bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy,uint32_t& sad);

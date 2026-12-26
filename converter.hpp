@@ -98,7 +98,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     field::Session analysis(gpu&&!opt.persistent12&&(opt.fieldME||opt.continuous)&&coop::stage(8),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous||opt.persistent12);
-    raster::reset();raster::active=gpu&&opt.tz&&coop::stage(1);raster::audit=opt.audit;
+    multi13::autonomous=gpu&&opt.autonomous;
+    raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
+    raster::audit=opt.audit||(multi13::autonomous&&opt.verify12);
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
     raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=coop::enabled?1:opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
@@ -128,6 +130,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
+    if(multi13::autonomous){
+        raster::perPicture=2;raster::threshold=1024;raster::limit=0;raster::slots=1;
+        raster::inter=false;raster::hierarchical=false;
+    }
     raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
     filters::FlowSession flowSession(raster::overlap&&coop::stage(6));
     raster::Session scheduler;
@@ -202,6 +208,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto& v=trace::vkdata;
     flowSession.finish();
     scheduler.finish();
+    auto gridSubmissions=v.calls;
+    if(multi13::active)multi13::mergeTelemetry();
     analysis.finish();
     monitor.tick(true);
     auto fsME=field::result();
@@ -213,10 +221,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     if(filterInit.valid())filterInit.get();
     auto tz=raster::snapshot();
     if(raster::active){
-        cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<v.calls<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";
+        cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<gridSubmissions<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";
         for(auto x:tz.histogram)cout<<" "<<x;
         cout<<endl;
-        require(!tz.failed&&!tz.mismatch&&(!opt.audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
+        require(!tz.failed&&!tz.mismatch&&(!raster::audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
         if(!v.calls&&!opt.audit&&opt.mode!="auto")cout<<"Sin barridos elegibles, se uso SIMD."<<endl;
         else require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
     }else if(gpu&&!opt.fieldME&&!opt.adaptive9)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
@@ -288,6 +296,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                 {"used",regional::hits.load()},{"late",multi13::late.load()},{"missing",multi13::missing.load()},
                 {"dropped",multi13::drops.load()},{"queries",multi13::queries.load()},{"saved",multi13::saved.load()},
                 {"matched",multi13::exact.load()},{"small",multi13::hits[0].load()},{"large",multi13::hits[1].load()},{"rect",multi13::hits[2].load()}};
+            if(multi13::autonomous){
+                if(opt.verify12)require(tz.audited&&tz.grids,"Sin barridos TZ completos para verificar");
+                e.report["autonomous"]={{"initial",z.initial},{"high",z.high},{"peak_bytes",z.peakBytes},
+                    {"budget_polls",z.checks},{"min_free",z.minBudget},{"grows",z.grows},{"shrinks",z.shrinks},
+                    {"denied",z.denied},{"original_raw",z.original},{"original_sent",z.packed},
+                    {"reused_sads",z.reusedSads},{"tz_batches",gridSubmissions},{"tz_grids",tz.grids},
+                    {"tz_candidates",tz.candidates},{"tz_checked",tz.audited}};
+            }
             cout<<"Multi "<<z.slots<<" plazas, "<<z.batches<<" envios, "<<z.reuse<<" reutilizaciones, "<<regional::hits.load()<<" predicciones."<<endl;
         }
         if(resident12::active){
@@ -383,7 +399,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["references"]={{"bytes",filters::uploaded},{"rows_reused",filters::reused}};
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");
     auto counts=trace::counts();
-    e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
+    e.report["tz_gpu"]={{"enabled",raster::active},{"min",raster::threshold},{"limit",raster::limit},
         {"cross_trials",tz.probes},{"cross_improved",tz.better},{"cross_matched",tz.correct},{"ahead",tz.ahead},{"used_ahead",tz.usedAhead},{"dense",raster::dense},{"frame_uploads",tz.uploads},{"frame_grids",tz.residentGrids},{"inter",raster::inter},{"multi_ctu_batches",tz.distinctBatches},{"empty_groups_saved",tz.paddedSaved},{"ctu_planned",tz.planned},{"ctu_selected",tz.regional},{"concurrent_pictures",tz.parallelPictures},{"speculative_candidates",tz.guesses},{"multi_batches",tz.multi},{"grouped_regions",tz.regions},{"timeline",tz.timeline},{"subgroup32",tz.wave},{"simd_busy",tz.bypass},{"per_picture",raster::perPicture},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
         {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
         {"hierarchy",opt.hierarchy},{"pruned",tz.pruned},{"slots",raster::slots},{"overlapping_batches",tz.parallel},{"reuse_bytes",tz.saved},{"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};

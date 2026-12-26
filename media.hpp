@@ -58,7 +58,7 @@ struct Options{
     bool direct=false,batched=false,continuous=false;
     unsigned pictureQuota=0,stagesMask=15;
     unsigned cache13=0;
-    bool multi=false;
+    bool multi=false,autonomous=false;
     bool persistent12=false,verify12=false;
     bool limits=false,meter=false,checkLimits=false;
     bool adaptive9=false,regional10=false,regionalCpu=false,study=false,retainVk=false;
