@@ -126,3 +126,12 @@ void splitSearch7(uint id,int lambda){
     if(id==0u)split7=int(win&63u);
     barrier();
 }
+shared int mode7;
+void choose7(uint id,int lambda){
+    int mvBits=2+2*(findMSB(2*abs(anchor7.x)+1)+findMSB(2*abs(anchor7.y)+1));
+    int score=id==0u?still+lambda:id==1u?grid7+lambda*mvBits:
+        id==2u?frac7+lambda*(mvBits+4):id==3u?intra7+4*lambda:1000000;
+    uint win=best7(id,score);
+    if(id==0u)mode7=int(win&63u);
+    barrier();
+}
