@@ -47,5 +47,9 @@ foreach($case in 'compact','hierarchy'){
     if($case -eq 'compact' -and $v.output_bytes -ne 8*$v.grids){throw 'Salida compacta'}
     if($case -eq 'hierarchy' -and (!$v.hierarchy -or $v.pruned -lt 1 -or $v.checked -ne $v.candidates)){throw 'Poda TZ'}
 }
+& $exe $src "$dir/flow.mkv" --modo comparar --flujo --control-serie --segundos 2 --inicio 0.5 --hilos 4
+if($LASTEXITCODE){throw 'Prueba de flujo'}
+$flow=Get-Content -Raw "$dir/flow.json" | ConvertFrom-Json
+if(!$flow.identical -or $flow.runs[0].pipeline -or !$flow.runs[1].pipeline -or $flow.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Paridad de flujo'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

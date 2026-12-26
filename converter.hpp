@@ -1,5 +1,5 @@
 #pragma once
-#include "media.hpp"
+#include "pipeline.hpp"
 #include "candidates.hpp"
 #include "tz.hpp"
 #include <sstream>
@@ -84,13 +84,27 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     bool done=false,drain=false;
     double encoding=0,writing=0,setup=elapsed(begin);
     auto tick=Clock::now();
+    d.fastInput=opt.pipeline && (gpu||!opt.serialControl);
+    unique_ptr<FramePipe> pipe;
+    if(d.fastInput)pipe=make_unique<FramePipe>(d,goal);
+    int fed=0;
+    double waitInput=0;
     while(!done){
-        if(!drain)drain=(goal&&d.n>=goal)||!d.next(enc.buf);
-        require(d.n>0,"Tramo sin fotogramas");
+        auto started=Clock::now();
+        vvencYUVBuffer* input=nullptr;
+        if(!drain){
+            if(pipe)input=pipe->get();
+            else if((!goal||fed<goal)&&d.next(enc.buf))input=enc.buf;
+            drain=input==nullptr;
+            if(input)++fed;
+        }
+        waitInput+=elapsed(started);
+        require(fed>0,"Tramo sin fotogramas");
         auto t=Clock::now();
         enc.au->payloadUsedSize=0;
-        enc.verify(vvenc_encode(enc.handle,drain?nullptr:enc.buf,enc.au,&done));
+        enc.verify(vvenc_encode(enc.handle,input,enc.au,&done));
         encoding+=elapsed(t);
+        if(pipe&&input)pipe->release();
         auto& u=*enc.au;
         if(u.payloadUsedSize){
             t=Clock::now();
@@ -100,8 +114,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             e.units.push_back({u.payloadUsedSize,u.cts,u.dts,u.rap});
             writing+=elapsed(t);
         }
-        if(elapsed(tick)>10000){cout<<"  "<<d.n<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
+        if(elapsed(tick)>10000){cout<<"  "<<fed<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
     }
+    pipe.reset();
     out.close();
     int rc=vvenc_encoder_close(enc.handle);enc.handle=nullptr;
     require(!rc&&d.n==int(e.units.size()),"Cuenta de fotogramas incorrecta");
@@ -126,6 +141,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     double wall=elapsed(begin);
     e.report={{"mode",gpu?"vulkan":"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.ctx->codec->name},
+        {"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},
         {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},

@@ -28,7 +28,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--nvdec]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--nvdec] [--flujo] [--control-serie]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -37,6 +37,8 @@ int wmain(int argc,wchar_t** argv)try{
     bool qp=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
+        if(key=="--flujo"){o.pipeline=true;continue;}
+        if(key=="--control-serie"){o.serialControl=true;continue;}
         if(key=="--nvdec"){o.nvdec=true;continue;}
         if(key=="--tz-jerarquia"){o.tz=o.hierarchy=true;continue;}
         if(key=="--tz"){o.tz=true;continue;}
@@ -58,6 +60,7 @@ int wmain(int argc,wchar_t** argv)try{
         else throw runtime_error("Opcion desconocida "+key);
     }
     bool cmp=o.mode=="comparar";
+    require(!o.serialControl||(cmp&&o.pipeline),"--control-serie requiere --flujo --modo comparar");
     require(!o.tz||(o.mode!="cpu"&&o.slots>=1&&o.slots<=2&&o.tzMin>=1&&o.tzMin<=32768&&o.tzLimit>=0),"Parametros TZ incorrectos");
     require(cmp||o.mode=="cpu"||o.mode=="vulkan","Modo incorrecto");
     require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");

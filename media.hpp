@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include <emmintrin.h>
 #include <vvenc/vvenc.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -32,6 +33,7 @@ struct Options{
     string mode="comparar",preset="faster";
     int threads=16,kbps=4700,repeat=1,qp=30;
     double start=0,seconds=4;
+    bool pipeline=false,serialControl=false;
     bool nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;
     int slots=1;
@@ -67,6 +69,8 @@ struct Decoder{
     AVFrame* frame=av_frame_alloc();
     Packet packet;
     SwsContext* sws=nullptr;
+    bool fastInput=false;
+    int packedFrames=0;
     bool drain=false;
     double first=-1,decodeMs=0,convertMs=0;
     int n=0;double start;
@@ -114,7 +118,33 @@ struct Decoder{
         require(w==in.v->codecpar->width&&h==in.v->codecpar->height,"Resolucion variable");
         uint8_t* dst[4]{};int lines[4]{};
         for(int i=0;i<3;i++){dst[i]=(uint8_t*)yuv->planes[i].ptr;lines[i]=yuv->planes[i].stride*2;}
-        if(frame->format==AV_PIX_FMT_YUV420P10LE){
+        if(fastInput && (frame->format==AV_PIX_FMT_P010LE||frame->format==AV_PIX_FMT_P016LE)
+           && in.v->codecpar->format==AV_PIX_FMT_YUV420P10LE){
+            // NVDEC stores ten significant bits in the high part of each word.
+            ++packedFrames;
+            for(int y=0;y<h;++y){
+                auto* p=(const uint16_t*)(frame->data[0]+y*frame->linesize[0]);
+                auto* q=(int16_t*)(dst[0]+y*lines[0]);
+                int x=0;
+                for(;x+8<=w;x+=8)
+                    _mm_storeu_si128((__m128i*)(q+x),_mm_srli_epi16(_mm_loadu_si128((const __m128i*)(p+x)),6));
+                for(;x<w;x++)q[x]=p[x]>>6;
+            }
+            for(int y=0;y<h/2;++y){
+                auto* p=(const uint16_t*)(frame->data[1]+y*frame->linesize[1]);
+                auto* u=(int16_t*)(dst[1]+y*lines[1]);
+                auto* v=(int16_t*)(dst[2]+y*lines[2]);
+                int x=0;
+                for(;x+16<=w;x+=16){
+                    auto a=_mm_srli_epi16(_mm_loadu_si128((const __m128i*)(p+x)),6);
+                    auto b=_mm_srli_epi16(_mm_loadu_si128((const __m128i*)(p+x+8)),6);
+                    auto mask=_mm_set1_epi32(1023);
+                    _mm_storeu_si128((__m128i*)(u+x/2),_mm_packs_epi32(_mm_and_si128(a,mask),_mm_and_si128(b,mask)));
+                    _mm_storeu_si128((__m128i*)(v+x/2),_mm_packs_epi32(_mm_srli_epi32(a,16),_mm_srli_epi32(b,16)));
+                }
+                for(;x<w;x+=2){u[x/2]=p[x]>>6;v[x/2]=p[x+1]>>6;}
+            }
+        }else if(frame->format==AV_PIX_FMT_YUV420P10LE){
             for(int i=0;i<3;i++)for(int y=0;y<yuv->planes[i].height;y++)
                 memcpy(dst[i]+y*lines[i],frame->data[i]+y*frame->linesize[i],yuv->planes[i].width*2);
         }else{
