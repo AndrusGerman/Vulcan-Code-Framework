@@ -5,6 +5,23 @@
 #include <cstdint>
 #include <vector>
 namespace regional {
+struct Pixels {
+    uint64_t pairs=0,full=0,calls=0,early=0;
+};
+inline thread_local Pixels* meter=nullptr;
+inline void measured(int w,int y,int rows,int step){
+    if(auto* m=meter){
+        unsigned n=(y+step-1)/step,all=(rows+step-1)/step;
+        m->pairs+=4ull*w*n;m->full+=4ull*w*all;m->calls++;m->early+=n<all;
+    }
+}
+struct Counts {
+    std::atomic<uint64_t> pairs{0},full{0},calls{0},early{0};
+    void add(const Pixels& p){pairs+=p.pairs;full+=p.full;calls+=p.calls;early+=p.early;}
+    void clear(){pairs=full=calls=early=0;}
+};
+inline Counts actual,control;
+inline bool pixels=false;
 using Clock=std::chrono::steady_clock;
 inline int64_t ns(Clock::time_point t){
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count();
@@ -21,7 +38,7 @@ inline std::atomic<uint64_t> samples{0},wins{0},misses{0},hits{0},pairedErrors{0
 inline std::atomic<int64_t> plain{0},seeded{0},host{0},dispatch{0};
 inline unsigned period=8,changes=0;
 inline void reset(bool on,bool gpu,bool verify){
-    ++epoch;
+    ++epoch;actual.clear();control.clear();
     for(auto& group:trials)for(auto& v:group)v.clear();
     active=on;device=gpu;audit=verify;
     samples=wins=misses=hits=pairedErrors=snapshots=bound=peak=0;

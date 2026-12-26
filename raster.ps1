@@ -160,6 +160,14 @@ $tpl=$srcAVX.LastIndexOf('template<int iWidth>', $at)
 $srcAVX=$srcAVX.Remove($tpl,'template<int iWidth>'.Length).Insert($tpl,'template<int iWidth,bool regionalScan=false>')
 $srcAVX=$srcAVX.Replace('8 / rowsPerWidening','(regionalScan && iWidth>=64 ? 4 : 8) / rowsPerWidening')
 $srcAVX=$srcAVX.Replace('iWidth >= 64 && --blocksUntilCheck','(iWidth >= 64 || (regionalScan && iWidth==32)) && --blocksUntilCheck')
+$exitLine='return;   // all four lose whatever the remaining rows add, and the caller only compares'
+$finishLine='  storeSums( sum32_0, sum32_1, sum32_2, sum32_3 );'
+$eightLine='  xStoreFourSads( _mm_hadd_epi32('
+foreach($needle in $exitLine,$finishLine,$eightLine){if(!$srcAVX.Contains($needle)){throw 'SAD counter hook missing'}}
+$srcAVX=$srcAVX.Replace($exitLine,"::regional::measured(iWidth,y,rows,rowStep); $exitLine")
+$endSAD=$srcAVX.LastIndexOf($finishLine,$srcAVX.IndexOf('static void xGetFourSads8_AVX2'))
+$srcAVX=$srcAVX.Insert($endSAD,"  ::regional::measured(iWidth,rows,rows,rowStep);`n")
+$srcAVX=$srcAVX.Replace($eightLine,"  ::regional::measured(8,rows,rows,rowStep);`n"+$eightLine)
 foreach($width in 32,64,128){
  $original="= xGetFourSads_AVX2<$width>;"
  if(!$srcAVX.Contains($original)){throw 'AVX2 four-position entry missing'}
