@@ -1,5 +1,6 @@
 $ErrorActionPreference="Stop"
-Set-Location $PSScriptRoot
+Push-Location $PSScriptRoot
+try {
 if(!(Test-Path src)){New-Item -ItemType Directory src | Out-Null}
 tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
@@ -29,4 +30,7 @@ cmake -G Ninja -S src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OF
 if($LASTEXITCODE){throw 'CMake'}
 cmake --build build --target vulkanvvc -j 12
 if($LASTEXITCODE){throw 'Build'}
+} finally {
+    Pop-Location
+}
 
