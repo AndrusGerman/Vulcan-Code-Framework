@@ -179,6 +179,15 @@ struct Engine {
         }
         // Hierarchical pass zero evaluates a sparse grid only.
         cb.dispatch(!p.block && p.h && p.step ? p.step : nx,ny,nz);
+        if(p.block==65535){
+            const auto stage=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dependency(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+            for(p.step=1;p.step<6;++p.step){
+                cb.pipelineBarrier(stage,stage,{},1,&dependency,0,nullptr,0,nullptr);
+                cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+                cb.dispatch((p.step&1)?1:8,ny,1);
+            }
+        }
         if(p.block==0){
             vk::MemoryBarrier compute(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&compute,0,nullptr,0,nullptr);

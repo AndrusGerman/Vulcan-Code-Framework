@@ -88,6 +88,35 @@ bool submit(Job** batch,unsigned n){
     }
 }
 }
+bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& result){
+    static std::mutex gate;
+    std::lock_guard<std::mutex> lock(gate);
+    try{
+        static const uint32_t program[]=
+#include "lattice.inc"
+        ;
+        static motionvk::Engine engine(false,program,sizeof(program));
+        if(!engine.input.local||count>64||input.size()*2>(1u<<20))throw std::runtime_error("lattice VRAM");
+        unsigned first=input[5],t=input[2],w=input[0],h=input[1];
+        size_t bytes=input.size()*2;
+        std::memcpy(engine.input.ptr,input.data(),bytes);
+        trace::Vulkan metric;
+        engine.dispatch(first,count,1,{first,count,65535,0},metric);
+        result.resize(count*(input[7]?67:3));
+        std::memcpy(result.data(),engine.output.ptr,result.size()*4);
+        auto& r=stripes;
+        unsigned candidates=count*(first+16);
+        r.local=true;++r.batches;r.blocks+=count;r.candidates+=candidates;
+        r.peak=std::max<uint64_t>(r.peak,candidates);
+        r.uploaded+=bytes;r.read+=result.size()*4;r.dispatchMs+=metric.submitWait;
+        r.legacy+=2ull*(3*count*(2+w*h)+candidates*(2*t+(w+t-1)*(h+t-1)));
+        ++engine.calls;engine.blocks+=count;engine.ms+=metric.submitWait;
+        return true;
+    }catch(const std::exception& ex){
+        if(++stripeErrors==1)std::fprintf(stderr,"Lattice: %s\\n",ex.what());
+        return false;
+    }
+}
 void prepareFilters(){(void)filterEngine();}
 bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned groups,std::vector<int>& dst,const Planes* refs){
     Job me{k,src,x,y,groups,dst,refs};

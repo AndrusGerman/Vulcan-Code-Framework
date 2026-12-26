@@ -10,6 +10,15 @@
 #include <cstring>
 namespace filters {
 enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, Size };
+struct StripeStats {
+    uint64_t batches=0,blocks=0,candidates=0,peak=0,uploaded=0,read=0,legacy=0;
+    bool local=false;
+    double dispatchMs=0;
+};
+inline StripeStats stripes;
+inline std::atomic<unsigned> stripeLimit{0},stripeIssued{0},stripeErrors{0};
+inline std::atomic<uint64_t> stripeChecked{0};
+bool refine(const std::vector<int16_t>&,unsigned,std::vector<int>&);
 inline bool dynamicMode=false;
 inline bool classic=false;
 inline bool fuse=false;
