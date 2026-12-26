@@ -15,6 +15,7 @@ struct MV {
     }
 };
 struct Stats {
+    uint64_t nodes=0,branches=0;
     uint64_t classes[4]{};
     uint64_t scenes[3]{};
     uint64_t fanout[4]{};

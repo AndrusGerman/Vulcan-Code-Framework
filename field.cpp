@@ -1,5 +1,6 @@
 #include "field.hpp"
 #include "gpu.hpp"
+#include "partition.hpp"
 #include <thread>
 #include <deque>
 #include <condition_variable>
@@ -12,6 +13,7 @@ struct Map {
     unsigned w,h,n,mode=1;
     int poc,ref[4];
     std::vector<MV> data;
+    std::shared_ptr<Partition> tree;
 };
 struct Job {
     std::shared_ptr<Map> map;
@@ -115,6 +117,13 @@ void work(){
                 j=std::move(s.queue.front());s.queue.pop_front();
             }
             auto& m=*j.map;
+            if(adaptive&&!m.tree){
+                auto id=j.id[0];
+                auto p=static_cast<const int16_t*>(engine.input.ptr)+pitch*id;
+                if(j.data[0])p=j.data[0].get();
+                m.tree=std::make_shared<Partition>(m.poc,m.w,m.h,p,m.w);
+            }
+            if(m.tree){s.stats.nodes+=m.tree->nodes;s.stats.branches+=m.tree->branches;}
             auto start=trace::Clock::now();
             unsigned packed=0,cols=(m.w+31)/32,rows=(m.h+31)/32;
             for(unsigned i=0;i<=m.n;i++){
@@ -280,6 +289,7 @@ const MV* lookup(int poc,int ref,int x,int y){
 int policy(int poc){return current&&current->poc==poc?int(current->mode):2;}
 int structure(int poc,int x,int y,unsigned w,unsigned h){
     if(!adaptive||policy(poc)==2||w<8||h<8||w>64||h>64)return 0;
+    if(w==h&&current->tree&&current->tree->split(x,y,w))return 0;
     auto a=lookup(poc,INT_MIN,x,y);
     auto b=lookup(poc,INT_MIN,x+int(w)-1,y);
     auto c=lookup(poc,INT_MIN,x,y+int(h)-1);
