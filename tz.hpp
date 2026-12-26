@@ -13,7 +13,7 @@ struct Grid {
 };
 struct Stats {
     uint64_t grids=0,candidates=0,inputBytes=0,outputBytes=0,peak=0;
-    uint64_t parallel=0;
+    uint64_t pruned=0,parallel=0;
     uint64_t hits=0,misses=0;
     uint64_t audited=0,mismatch=0;
     std::array<uint64_t,6> histogram{};
@@ -21,12 +21,14 @@ struct Stats {
     bool local=false,failed=false,cached=false;
 };
 // Immutable while VVenC workers are alive.
+inline bool hierarchical=false;
 inline bool active=false,audit=false;
 inline unsigned slots=1;
 inline unsigned threshold=512,limit=4096;
 void reset();
 Stats snapshot();
 struct Answer {unsigned index=0,sad=0; std::vector<uint32_t> costs;};
+bool eligible(unsigned count);
 bool evaluate(const Grid&,Answer&);
 void checked(unsigned n,unsigned wrong);
 }

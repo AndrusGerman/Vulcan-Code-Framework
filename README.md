@@ -2,14 +2,21 @@
 
 El ejecutable bin/vulkanvvc.exe usa las bibliotecas de FFmpeg, VVenC y el controlador Vulkan. La ejecución no requiere Python, PyAV, ffmpeg.exe ni una instalación del SDK. El shader de cálculo se compila desde GLSL al construir la aplicación. El controlador de Vulkan debe estar instalado incluso al ejecutar el modo CPU.
 
-## Versión 0.3.0 · búsqueda TZ experimental
+## Versión 0.6.0 · búsqueda TZ experimental
+
+El plan de validación y las etapas posteriores se encuentran en [PLAN.md](PLAN.md).
+
+* 0.4 guarda hasta 65.536 filas de ventanas reconstruidas por lote en una caché persistente. Compara píxeles con una copia en RAM antes de reutilizar cada fila. El shader minimiza SAD más coste de vector con desempate por orden y devuelve 8 bytes por barrido sin auditoría.
+* 0.5 permite --tz-lotes 2 para solapar dos lotes de trabajadores con sus propias colas, cachés y fences. Por defecto usa uno. Cada lote reserva unos 115 MiB de buffers Vulkan y unos 97 MiB en RAM para la caché. device_local informa si se obtuvo memoria local del dispositivo. overlapping_batches cuenta solapamientos en el host, sin asegurar ejecución simultánea de shaders.
+* 0.6 añade --tz-jerarquia. Examina primero una de cada cuatro posiciones por eje. En las demás, si hay más de 64 muestras, usa las primeras 64 para calcular una cota inferior y descarta solo cuando supera el mejor coste inicial. El contador pruned añade cuatro bytes por barrido. Es una jerarquía espacial de posiciones a resolución completa. Las pirámides de imágenes quedan como experimento futuro.
+* En auditoría, la CPU calcula todos los costes, contrasta las posiciones completadas en GPU y verifica el ganador global incluyendo las descartadas. En ejecución normal solo se lee el ganador y, si corresponde, el contador. Los tiempos de GPU suman lotes que se pueden solapar. Usar wall_ms para comparar.
 
 Usa --tz con --modo comparar o --modo vulkan para activar la búsqueda en cuadrícula en GPU. Así se mide TZ por separado, con MCTF en CPU. Sin --tz se mantiene el comportamiento de la versión 0.2.0.
 
 ```powershell
 $video = '..\Shang-Chi.2021.2160p.AV1.HDR10.Atmos.mkv'
-.\convertir.cmd $video auditoria.mkv --inicio 1920 --segundos 1 --modo comparar --nvdec --auditar-tz --tz-limite 1024
-.\convertir.cmd $video tiempo.mkv --inicio 1920 --segundos 4 --modo comparar --nvdec --tz --tz-min 1024 --tz-limite 0
+.\convertir.cmd $video auditoria.mkv --tz-jerarquia --tz-lotes 2 --inicio 1920 --segundos 1 --modo comparar --nvdec --auditar-tz --tz-limite 1024
+.\convertir.cmd $video tiempo.mkv --tz-jerarquia --tz-lotes 2 --inicio 1920 --segundos 4 --modo comparar --nvdec --tz --tz-min 1024 --tz-limite 0
 ```
 
 El umbral --tz-min indica el número mínimo de posiciones de una cuadrícula, con 512 por defecto. --tz-limite permite ensayar hasta 4096 cuadrículas por pasada de forma predeterminada. Con 0 se ensayan todas las elegibles. El resto se procesa en CPU. Si ninguna cumple el umbral, la prueba se interrumpe.
@@ -18,7 +25,7 @@ El umbral --tz-min indica el número mínimo de posiciones de una cuadrícula, c
 
 En el JSON, tz_gpu separa el trabajo del shader de los contadores de la CPU. El histograma cuenta barridos de 1–127, 128–255, 256–511, 512–1023, 1024–2047 y 2048 o más posiciones antes de aplicar límites. Las posiciones de la GPU incluyen candidatos que la CPU podría descartar sin evaluarlos. worker_ms suma esperas y trabajo desde cada hilo. Este valor puede superar el tiempo real. El número de cuadrículas se registra también en gpu.blocks para este modo.
 
-Los archivos raster.inc y raster.ps1 integran el código en InterSearch.cpp. El shader tz.comp calcula SAD de luminancia con signo y submuestreo vertical. La cola en tz.cpp agrupa hasta 16 trabajos sin exigir que se llene el lote. Conserva el dispositivo, la tubería y las asignaciones de memoria. Copia la ventana de referencia de cada barrido. Aún no mantiene fotogramas completos residentes entre búsquedas.
+Los archivos raster.inc y raster.ps1 integran el código en InterSearch.cpp. El shader tz.comp calcula SAD de luminancia con signo y submuestreo vertical. La cola en tz.cpp agrupa hasta 16 trabajos sin exigir que se llene el lote. Conserva el dispositivo, la tubería y las asignaciones de memoria. Actualiza solo las filas que faltan en la caché. Aún no mantiene fotogramas completos residentes entre búsquedas.
 
 ## Uso en PowerShell
 

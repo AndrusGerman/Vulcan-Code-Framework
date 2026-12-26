@@ -20,7 +20,7 @@ std::atomic<unsigned> accepted{0};
 std::atomic<uint64_t> distribution[6]{};
 constexpr unsigned capacity=16;
 constexpr size_t headerWords=capacity*12;
-struct Result{size_t input=0,output=0,hits=0,misses=0;bool local=false,cached=false;trace::Vulkan gpu;};
+struct Result{size_t pruned=0,input=0,output=0,hits=0,misses=0;bool local=false,cached=false;trace::Vulkan gpu;};
 // Row slots are pinned until the command using them has completed.
 // A pointer only selects a bucket. Compare the actual pixels on every hit.
 struct Rows {
@@ -63,6 +63,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
     auto* data=static_cast<int16_t*>(engine.input.ptr);
     unsigned pos=2*headerWords,base=0,largest=0;
     for(unsigned j=0;j<n;++j){
+        if(hierarchical)meta[524288+j]=UINT32_MAX;
         const auto& g=jobs[j]->g;
         const unsigned width=g.w+(g.columns-1)*g.step;
         const unsigned height=g.h+(g.lines-1)*g.step;
@@ -85,19 +86,20 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
-    engine.dispatch(largest,n,1,{unsigned(audit),0,0,0},gpu);
+    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,0},gpu);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
     for(unsigned j=0;j<n;++j){
         auto& a=*jobs[j]->answer;
+        if(hierarchical)r.pruned+=src[32+j];
         a.index=src[2*j];a.sad=src[2*j+1];
         if(a.index>=jobs[j]->g.columns*jobs[j]->g.lines)throw std::runtime_error("Invalid TZ winner");
-        if(audit)std::memcpy(a.costs.data(),src+32+meta[j*12+9],a.costs.size()*4);
+        if(audit)std::memcpy(a.costs.data(),src+48+meta[j*12+9],a.costs.size()*4);
     }
     gpu.download+=trace::elapsed(read);
     gpu.calls++;gpu.blocks+=n;
     engine.calls++;engine.blocks+=n;engine.ms+=trace::elapsed(t);
-    r.input+=size_t(pos)*2;r.output=n*8+(audit?base*4:0);return r;
+    r.input+=size_t(pos)*2;if(hierarchical)r.input+=n*4;r.output=n*(hierarchical?12:8)+(audit?base*4:0);return r;
 }
 }
 void reset(){
@@ -112,12 +114,15 @@ void checked(unsigned n,unsigned wrong){
     std::lock_guard<std::mutex> lk(mu);
     stats.audited+=n;stats.mismatch+=wrong;
 }
+bool eligible(unsigned count){
+    ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
+    return count>=threshold && count<=32768 && (!limit||accepted.fetch_add(1)<limit);
+}
 bool evaluate(const Grid& g,Answer& out){
     const unsigned count=g.columns*g.lines;
-    ++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
-    if(count<threshold || count>32768 || g.w>128 || g.h>128 || g.shift>1 ||
+    if( g.w>128 || g.h>128 || g.shift>1 ||
        g.w%2 || g.h%(1u<<g.shift) || g.w+(g.columns-1)*g.step>768 ||
-       g.h+(g.lines-1)*g.step>768 || (limit&&accepted.fetch_add(1)>=limit))return false;
+       g.h+(g.lines-1)*g.step>768)return false;
     auto start=trace::Clock::now();
     if(audit)out.costs.resize(count);
     Job me{g,&out};
@@ -154,6 +159,7 @@ bool evaluate(const Grid& g,Answer& out){
         auto& d=amount.gpu;
         v.gpu=d.gpu;v.setup+=d.setup;v.upload+=d.upload;v.device+=d.device;
         v.submitWait+=d.submitWait;v.download+=d.download;v.calls+=d.calls;v.blocks+=d.blocks;v.queries+=d.queries;
+        stats.pruned+=amount.pruned;
         stats.cached=amount.cached;
         stats.local=amount.local;stats.hits+=amount.hits;stats.misses+=amount.misses;
         stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;

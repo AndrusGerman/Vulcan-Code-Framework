@@ -37,5 +37,15 @@ $v=$tz.runs[1].tz_gpu
 if(!$tz.identical -or $v.checked -lt 1 -or $v.checked -ne $v.candidates -or $v.errors -ne 0 -or $v.grids -gt 320 -or $tz.runs[1].sha256 -ne $r.runs[0].sha256){
     throw 'Resultados incorrectos en Vulkan TZ'
 }
+foreach($case in 'compact','hierarchy'){
+    $flags=@(if($case -eq 'compact'){'--tz'}else{'--tz-jerarquia','--auditar-tz'})
+    & $exe $src "$dir/$case.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --tz-lotes 2 --tz-min 16 --tz-limite 320 @flags
+    if($LASTEXITCODE){throw "Prueba $case"}
+    $report=Get-Content -Raw "$dir/$case.json" | ConvertFrom-Json
+    $v=$report.runs[1].tz_gpu
+    if(!$report.identical -or $v.errors -or $v.slots -ne 2 -or $v.row_hits -lt 1 -or $v.grids -ne 320){throw "Resultados $case"}
+    if($case -eq 'compact' -and $v.output_bytes -ne 8*$v.grids){throw 'Salida compacta'}
+    if($case -eq 'hierarchy' -and (!$v.hierarchy -or $v.pruned -lt 1 -or $v.checked -ne $v.candidates)){throw 'Poda TZ'}
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

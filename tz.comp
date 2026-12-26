@@ -5,7 +5,7 @@ layout(local_size_x=64) in;
 layout(std430,binding=0) buffer Source { uint src[]; };
 layout(std430,binding=1) writeonly buffer Costs { uint result[]; };
 layout(push_constant) uniform Config { uint audit; uint mode; uint phase; uint unused; } pc;
-shared uint partial[64],idx[64];
+shared uint partial[64],idx[64],discarded[64];
 const uint scratch=1024u*1024u;
 // Bidirectional predictions can produce negative signed Pel values.
 int pixel(uint i) { return bitfieldExtract(int(src[i>>1]),int((i&1u)*16u),16); }
@@ -19,9 +19,13 @@ void main(){
     uint lane=gl_LocalInvocationIndex;
     uint base=scratch+src[hdr+9];
     uint table=src[hdr+11];
+    uint bound=524288u+gl_WorkGroupID.y;
+    uint prices=table+columns+src[hdr]/columns;
     if(pc.phase==1u){
+        discarded[lane]=0u;
         uint best=0xffffffffu,win=0xffffffffu;
         for(uint i=lane;i<src[hdr];i+=64u){
+            if(src[base+i]==0xffffffffu){discarded[lane]++;continue;}
             uint bits=src[table+i%columns]+src[table+columns+i/columns];
             uint cost=src[base+i]+src[table+columns+src[hdr]/columns+bits];
             if(cost<best){best=cost;win=i;}
@@ -29,18 +33,47 @@ void main(){
         partial[lane]=best;idx[lane]=win;
         for(uint n=32u;n>0u;n>>=1){
             barrier();
+            if(lane<n)discarded[lane]+=discarded[lane+n];
             if(lane<n && (partial[lane+n]<partial[lane] ||
                (partial[lane+n]==partial[lane] && idx[lane+n]<idx[lane]))){
                 partial[lane]=partial[lane+n];idx[lane]=idx[lane+n];
             }
         }
-        if(lane==0u){result[2u*gl_WorkGroupID.y]=idx[0];result[2u*gl_WorkGroupID.y+1u]=src[base+idx[0]];}
+        if(lane==0u){if(pc.mode!=0u)result[32u+gl_WorkGroupID.y]=discarded[0];result[2u*gl_WorkGroupID.y]=idx[0];result[2u*gl_WorkGroupID.y+1u]=src[base+idx[0]];}
         return;
     }
+    // Sample every fourth displacement on both axes first.
+    if(pc.mode!=0u && pc.phase==0u){
+        uint coarse=(columns+3u)/4u;
+        k=4u*((k/coarse)*columns+k%coarse);
+    }
     if(k>=src[hdr])return;
+    if(pc.phase==2u && ((k%columns)|(k/columns))%4u==0u)return;
+    uint mv=src[prices+src[table+k%columns]+src[table+columns+k/columns]];
     uint ref=src[hdr+7]+(k/columns)*stepSize;
     uint sum=0u;
-    for(uint i=lane;i<w*rows;i+=64u){
+    uint start=0u;
+    if(pc.phase==2u && w*rows>64u){
+        // A partial sum of absolute differences is a lower bound. Keep ties.
+        sum=uint(abs(pixel(origin+lane)-pixel(src[ref+((lane/w)<<shift)]+(k%columns)*stepSize+(lane%w))));
+        partial[lane]=sum;
+        for(uint n=32u;n>0u;n>>=1){
+            barrier();
+            if(lane<n)partial[lane]+=partial[lane+n];
+        }
+        barrier();
+        uint lower=((partial[0]<<shift)>>src[hdr+10])+mv;
+        barrier();
+        if(lower>src[bound]){
+            if(lane==0u){
+                src[base+k]=0xffffffffu;
+                if(pc.audit!=0u)result[48u+src[hdr+9]+k]=0xffffffffu;
+            }
+            return;
+        }
+        start=64u;
+    }
+    for(uint i=lane+start;i<w*rows;i+=64u){
         sum+=uint(abs(pixel(origin+i)-pixel(src[ref+((i/w)<<shift)]+(k%columns)*stepSize+(i%w))));
     }
     partial[lane]=sum;
@@ -51,6 +84,7 @@ void main(){
     if(lane==0u){
         uint sad=(partial[0]<<shift)>>src[hdr+10];
         src[base+k]=sad;
-        if(pc.audit!=0u)result[32u+src[hdr+9]+k]=sad;
+        if(pc.mode!=0u && pc.phase==0u)atomicMin(src[bound],sad+mv);
+        if(pc.audit!=0u)result[48u+src[hdr+9]+k]=sad;
     }
 }

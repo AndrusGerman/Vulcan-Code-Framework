@@ -9,7 +9,7 @@
     ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
       org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
       unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth))};
-    if(cols*rows<::raster::threshold || cols>768 || rows>768)return false;
+    if(!::raster::eligible(cols*rows) || cols>768 || rows>768)return false;
     for(unsigned x=0;x<cols;x++)job.xb[x]=m_pcRdCost->getBitsOfVectorHor(range.left+int(x)*spacing,cStruct.imvShift);
     for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(range.top+int(y)*spacing,cStruct.imvShift);
     for(unsigned i=0;i<=128;i++)job.price[i]=uint32_t(m_pcRdCost->getCost(i));
@@ -32,7 +32,10 @@
           refs[k]=job.ref+(ix/cols)*spacing*job.refPitch+(ix%cols)*spacing;
         }
         full.sadFourPositions(full,refs,sad);
-        for(unsigned k=0;k<4&&i+k<costs.size();++k)bad+=sad[k]!=costs[i+k];
+        for(unsigned k=0;k<4&&i+k<costs.size();++k){
+          if(::raster::hierarchical && costs[i+k]==UINT32_MAX)costs[i+k]=uint32_t(sad[k]);
+          else bad+=sad[k]!=costs[i+k];
+        }
       }
       uint64_t best=UINT64_MAX;
       unsigned winner=0;

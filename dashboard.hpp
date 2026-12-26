@@ -33,6 +33,8 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         auto& v=r["gpu"];
         auto& tz=r["tz_gpu"];
         if(tz["enabled"].get<bool>()){
+            f<<"<p>Referencias reutilizadas · "<<tz["row_hits"]<<" filas. Lotes iniciados con otro activo · "
+             <<tz["overlapping_batches"]<<". Candidatos descartados por cota · "<<tz["pruned"]<<".</p>";
             f<<"<p><b>Vulkan · búsqueda TZ</b> · "<<tz["grids"]<<" barridos · "<<tz["candidates"]
              <<" candidatos · máximo de "<<tz["peak_grids"]<<" barridos por envío.</p><p>"
              <<tz["checked"]<<" comprobaciones en CPU · "<<tz["errors"]<<" diferencias · "

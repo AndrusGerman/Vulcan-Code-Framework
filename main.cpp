@@ -30,7 +30,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--nvdec]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--tz] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
+              "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -38,6 +38,7 @@ int wmain(int argc,wchar_t** argv)try{
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
         if(key=="--nvdec"){o.nvdec=true;continue;}
+        if(key=="--tz-jerarquia"){o.tz=o.hierarchy=true;continue;}
         if(key=="--tz"){o.tz=true;continue;}
         if(key=="--auditar-tz"){o.tz=o.audit=true;continue;}
         if(key=="--sin-perfil"){o.profile=false;continue;}

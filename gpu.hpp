@@ -150,6 +150,12 @@ struct Engine {
         if(p.block==0){
             vk::MemoryBarrier compute(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&compute,0,nullptr,0,nullptr);
+            if(p.h){
+                p.block=2;
+                cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+                cb.dispatch(nx,ny,1);
+                cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eComputeShader,{},1,&compute,0,nullptr,0,nullptr);
+            }
             p.block=1;
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
             cb.dispatch(1,ny,1);
