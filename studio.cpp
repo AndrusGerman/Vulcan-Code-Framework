@@ -107,7 +107,7 @@ void launch(){
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
     auto exe=root/L"vulkanvvc.exe";
-    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar"};
+    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan"};
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
@@ -118,7 +118,8 @@ void launch(){
     if(m!=8)args+=L" --sin-perfil";
     if(m>=8&&m<12)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
     else if(m==17)args+=L" --campo --repetir 2";
-    else if(m==25)args+=L" --regional";
+    else if(m==25||m==27)args+=L" --regional";
+    else if(m==26)args+=L" --regional-cpu";
     else if(m==24)args+=L" --adaptativo 8";
     else if(m==23)args+=L" --continuo 16";
     else if(m==22)args+=L" --lotes 0";
@@ -180,7 +181,7 @@ void init(){
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
     dest=edit(30,191,560);button(L"Guardar en…",606,188,130,Save);
-    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional"},0,Mode);
+    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional",L"CPU regional",L"Vulkan regional"},0,Mode);
     decoder=choice(L"Decodificación",265,245,187,{L"NVIDIA NVDEC",L"CPU",L"Vulkan Video"});
     preset=choice(L"Preset",466,245,130,{L"faster",L"fast",L"medium",L"slow"});
     quality=choice(L"Calidad · QP",610,245,126,{L"22",L"26",L"28",L"30",L"32",L"35",L"38"},3);
@@ -263,7 +264,10 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
-    if(n==4&&(wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+    if(n==4&&(wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+        if(wstring(args[1])==L"--smoke-regional"){SendMessageW(mode,CB_SETCURSEL,25,0);refresh();}
+        if(wstring(args[1])==L"--smoke-regional-cpu"){SendMessageW(mode,CB_SETCURSEL,26,0);refresh();}
+        if(wstring(args[1])==L"--smoke-regional-vk"){SendMessageW(mode,CB_SETCURSEL,27,0);refresh();}
         if(wstring(args[1])==L"--smoke-bank"){SendMessageW(mode,CB_SETCURSEL,6,0);refresh();}
         if(wstring(args[1])==L"--smoke-rtx"){SendMessageW(mode,CB_SETCURSEL,7,0);refresh();}
         if(wstring(args[1])==L"--smoke-ctu"){SendMessageW(mode,CB_SETCURSEL,11,0);refresh();}

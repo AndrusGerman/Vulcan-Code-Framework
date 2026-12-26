@@ -150,4 +150,20 @@ const auto vectorPrice=m_pcRdCost->getCostOfVectorWithPredictor(cMvTest.hor,cMvT
     if(::raster::inter && iFrac==1 && vectorPrice>=uiDistBest)continue;
     Distortion distNoMv;
 '@)
+# Keep the original AVX2 implementation for control runs. The regional
+# specialization checks a lower bound at 8 sampled rows for width 32
+# and every 4 for wider blocks. No partial SAD can win.
+$avx='src/source/Lib/CommonLib/x86/RdCostX86.h'
+$srcAVX=Get-Content $avx -Raw
+$at=$srcAVX.IndexOf('static void xGetFourSads_AVX2(')
+$tpl=$srcAVX.LastIndexOf('template<int iWidth>', $at)
+$srcAVX=$srcAVX.Remove($tpl,'template<int iWidth>'.Length).Insert($tpl,'template<int iWidth,bool regionalScan=false>')
+$srcAVX=$srcAVX.Replace('8 / rowsPerWidening','(regionalScan && iWidth>=64 ? 4 : 8) / rowsPerWidening')
+$srcAVX=$srcAVX.Replace('iWidth >= 64 && --blocksUntilCheck','(iWidth >= 64 || (regionalScan && iWidth==32)) && --blocksUntilCheck')
+foreach($width in 32,64,128){
+ $original="= xGetFourSads_AVX2<$width>;"
+ if(!$srcAVX.Contains($original)){throw 'AVX2 four-position entry missing'}
+ $srcAVX=$srcAVX.Replace($original,"= ::regional::active ? &xGetFourSads_AVX2<$width,true> : &xGetFourSads_AVX2<$width,false>;")
+}
+[IO.File]::WriteAllText((Resolve-Path $avx),'#include "regional.hpp"'+"`n"+$srcAVX)
 Set-Content $file ('#include "field.hpp"'+"`n"+'#include "coop.hpp"'+"`n"+'#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)

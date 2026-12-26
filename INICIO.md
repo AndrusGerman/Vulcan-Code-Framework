@@ -1,4 +1,6 @@
-# VulkanVVC Studio 9.0.0 · Windows x64
+# VulkanVVC Studio 10.0.0 · Windows x64
+
+**Comparar regional** enfrenta CPU SIMD y predicción regional Vulkan con un segmento y QP fijo. Elige **CPU regional** para convertir con el nuevo buscador en CPU o **Vulkan regional** para sumar predicciones de la GPU. Usa regional.ps1 para medir los tres motores. Consulta REGIONAL-1000.md y Regional1000.html para ver las medidas y los límites del motor.
 
 **Comparar adaptativo** mide CPU SIMD y Vulkan con límites ajustados por latencia. Usa un segmento. Consulta ADAPTATIVO-900.md y el informe interactivo Adaptativo900.html para ver mediciones, controles por etapa y límites de la prueba.
 

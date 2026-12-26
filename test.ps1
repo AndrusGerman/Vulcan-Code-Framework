@@ -254,5 +254,27 @@ foreach($mask in 1,2,4,8,15){
         throw 'Auditoria adaptativa'
     }
 }
+foreach($variant in 'audit','live','control'){
+    $flags=@('--modo','comparar','--regional')
+    if($variant -eq 'audit'){$flags+='--auditar-campo'}
+    if($variant -eq 'control'){$flags=@('--modo','cpu','--regional-cpu')}
+    & $exe $src "$dir/regional-$variant.mkv" @flags --segundos 2 --inicio 0.5 --hilos 4 --qp 30 --sin-perfil
+    if($LASTEXITCODE){throw "Regional $variant"}
+    $pair=Get-Content "$dir/regional-$variant.json" -Raw|ConvertFrom-Json
+    $v=$pair.runs[-1]
+    $g=$v.regional
+    if(!$g -or $v.sha256 -ne $hashDirect -or $g.errors){throw "Hash regional $variant"}
+    if($variant -eq 'control'){
+        if($v.gpu.batches -or $g.device -or $v.field.enabled){throw 'Control regional con Vulkan'}
+    }else{
+        if(!$pair.identical -or !$g.device -or !$g.regions -or $g.candidates -ne 16*$g.regions -or
+            $g.regions -ne 4*$v.gpu.blocks -or $g.peak -gt $g.candidates -or $g.tighter -gt $g.hits){
+            throw 'Contadores regionales'
+        }
+        if($variant -eq 'audit' -and ($g.checked -ne $g.regions -or $v.field.wrong -or $g.samples -ne $g.hits)){
+            throw 'Auditoria de regiones'
+        }
+    }
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

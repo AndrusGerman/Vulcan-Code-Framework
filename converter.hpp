@@ -198,7 +198,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto fsME=field::result();
     if(field::enabled){
         require(!fsME.failed&&!fsME.wrong&&(!opt.fieldAudit||fsME.checked),"Error de preanalisis Vulkan");
-        cout<<"Campo "<<fsME.maps<<" mapas, "<<fsME.sends<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
+        if(regional::device)cout<<"Regional "<<fsME.blocks*4<<" regiones, "<<regional::hits.load()<<" predicciones, "<<regional::bound.load()<<" limites mejorados, "<<fsME.validated<<" comprobaciones."<<endl;
+        else cout<<"Campo "<<fsME.maps<<" mapas, "<<fsME.sends<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
     }
     if(filterInit.valid())filterInit.get();
     auto tz=raster::snapshot();
@@ -246,8 +247,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     }
     e.report["field"]={{"enabled",field::enabled},{"turbo",field::turbo},{"pictures",fsME.accepted},{"maps",fsME.maps},
         {"rd_candidates",9ull*fsME.blocks*unsigned(field::enabled)},{"rtx50_subgroups",fsME.blackwell},{"guarded",fsME.guarded},{"preplanned",fsME.ahead},{"max_lead",fsME.maxLead},{"tree_nodes",fsME.nodes},{"tree_splits",fsME.branches},{"busy",fsME.dropped},{"device_local",fsME.local},{"scenes",std::vector<uint64_t>(fsME.scenes,fsME.scenes+3)},{"fanout",std::vector<uint64_t>(fsME.fanout,fsME.fanout+4)},{"classes",std::vector<uint64_t>(fsME.classes,fsME.classes+4)},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
-        {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",field::seeds.load()},
-        {"tighter",field::tightened.load()},{"fallback",field::fallback.load()},{"short_scans",field::reduced.load()},{"split_skips",field::splits.load()},{"rd_reused",field::rd.load()},{"leaves",field::leaves.load()},{"directional",field::directional.load()}};
+        {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",regional::device?regional::hits.load():field::seeds.load()},
+        {"tighter",regional::device?regional::bound.load():field::tightened.load()},{"fallback",field::fallback.load()},{"short_scans",field::reduced.load()},{"split_skips",field::splits.load()},{"rd_reused",field::rd.load()},{"leaves",field::leaves.load()},{"directional",field::directional.load()}};
     if(!fsME.preview.empty()){
         auto& map=e.report["field"]["preview"];
         map={{"poc",fsME.sample},{"reference",fsME.reference},{"cols",fsME.cols},{"rows",fsME.rows},{"moving",fsME.moving}};

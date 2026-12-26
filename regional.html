@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VulkanVVC 10 · Comparación de motores</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d141b;color:#eaf1f3;font:16px/1.55 system-ui}main{max-width:1060px;padding:36px 5%;margin:auto}
+header{border-top:4px solid #65ddc9;padding:14px 0;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;color:#76e1cf;font:bold 13px monospace;letter-spacing:.1em}
+h1,h2{letter-spacing:-.04em;line-height:1.1}h1{font-size:clamp(32px,5vw,54px);margin:25px 0 14px}h2{font-size:24px;margin:10px 0 5px}
+p,small{color:#b8c8d6}button{background:none;color:inherit;font:inherit;border:1px solid #526679;padding:10px 14px;border-radius:6px;cursor:pointer;margin:4px 6px 4px 0}button[aria-pressed=true]{background:#acf0e2;color:#102122}
+article{border-top:1px solid #3c4d5a;margin-top:20px;padding:14px 0}section{display:grid;grid-template-columns:145px 1fr 110px;gap:16px;align-items:center;margin:12px 0}i{display:block;border-radius:2px;height:17px}section span:last-child{text-align:right}b{color:#96ebd8}span,td{font-variant-numeric:tabular-nums}summary{color:#a7ceff;cursor:pointer}code{font-size:12px;overflow-wrap:anywhere;color:#bcc9d6}table{width:100%;border-collapse:collapse}td,th{text-align:right;border-bottom:1px solid #31404d;padding:10px 5px}td:first-child,th:first-child{text-align:left}aside{overflow:auto}footer{padding-top:20px;border-top:1px solid #38495a;margin-top:22px}
+@media(max-width:560px){body{font-size:14px}main{padding:20px 16px}section{grid-template-columns:106px 1fr 83px;gap:6px}}
+</style>
+<main>
+<header><span>VULKANVVC / 10.0.0</span><span>RTX 5070 LAPTOP</span></header>
+<h1>¿Qué aporta la predicción regional?</h1>
+<p>VVC · 8 hilos · QP 30 · preset faster · menos segundos es mejor</p>
+<nav></nav><div id="results"></div>
+<footer><b>Cómo leer esta prueba</b>
+<p>SIMD usa el buscador de referencia. CPU regional incorpora el nuevo recorrido AVX2. Vulkan regional suma predicciones de movimiento calculadas en la RTX. Compara estas dos últimas barras para estimar la aportación de la GPU. El intervalo corto de 24 fotogramas solo tiene dos rutas.</p>
+<p>Los tiempos incluyen la inicialización, la lectura, la codificación y la escritura del vídeo elemental. Cada gráfico tiene su propia escala. Las pasadas de auditoría van por separado. El SHA-256 del flujo VVC coincide entre los motores en cada escena. El orden, las temperaturas y los estados de energía pueden influir en los resultados.</p>
+</footer>
+</main>
+<script>
+const data=__MEASUREMENTS__
+const nav=document.querySelector('nav'),results=document.querySelector('#results')
+const n=(x,d=0)=>Number(x).toLocaleString('es-ES',{minimumFractionDigits:d,maximumFractionDigits:d})
+const names={SIMD:'SIMD',AVX2:'CPU regional',Vulkan:'Vulkan regional'}
+const tabs=[['60 segundos','60'],['4 s · dos rondas','Swap'],['24 fotogramas',''],['Auditoría','Audit']]
+function table(head,body){
+ return '<aside><table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+body.map(row=>'<tr>'+row.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table></aside>'
+}
+function scene(id){
+ const rows=data.filter(r=>r.id===id),g=rows.find(r=>r.mode==='Vulkan')
+ if(!g)return ''
+ const heading='<article><h2>'+g.film+' · '+g.resolution+'</h2><small>'+n(g.frames)+' fotogramas desde el minuto '+g.start/60+'</small>'
+ const hash='<p><code>SHA-256 · '+g.hash+'</code></p>'
+ if(id.endsWith('Audit'))return heading+'<p><b>'+n(g.checked)+' regiones verificadas</b> y '+n(g.samples)+' búsquedas repetidas con y sin predicción. Cero diferencias.</p>'+hash+'</article>'
+ const avg=k=>{let a=rows.filter(r=>r.mode===k);return a.reduce((s,r)=>s+r.seconds,0)/a.length}
+ const series=[['SIMD',avg('SIMD'),'#9abaff'],['AVX2',avg('AVX2'),'#f8c37b'],['Vulkan',avg('Vulkan'),'#7de1ce']].filter(x=>Number.isFinite(x[1]))
+ const max=Math.max(...series.map(x=>x[1]))
+ const bars=series.map(([k,t,c])=>'<section><span>'+names[k]+'</span><i style="background:'+c+';width:'+100*t/max+'%"></i><span>'+n(t,3)+' s</span></section>').join('')
+ function compare(k){let p=100*(avg('Vulkan')/avg(k)-1);return n(Math.abs(p),2)+' % '+(p<0?'menos':'más')+' que '+names[k]}
+ const detail=rows.filter(r=>r.mode==='Vulkan').map(r=>[r.round,n(r.batches),n(r.candidates),n(r.hits),n(r.tighter),n(r.setup_ms,1)])
+ return heading+bars+'<p><b>Vulkan tarda un '+compare('SIMD')+'</b>'+(series.length===3?' y un '+compare('AVX2'):'')+'.</p>'+
+ (id.endsWith('Swap')?'<p>Las barras muestran la media de dos rondas. SIMD y Vulkan se alternan. El control CPU regional se ejecuta al final.</p>':'')+
+ '<details><summary>Pasadas, actividad de la RTX y hash</summary>'+
+ table(['Motor','Ronda','Segundos','fps'],rows.map(r=>[names[r.mode],r.round,n(r.seconds,3),n(r.fps,2)]))+
+ table(['Ronda','Envíos','Candidatos','Usos','Límites mejores','Inicio GPU (ms)'],detail)+
+ '<p>Los candidatos corresponden al refinamiento de 16×16. Un mapa puede orientar varias búsquedas. La inicialización de la GPU se solapa con el trabajo de la CPU y no se suma al tiempo de pared.</p>'+hash+'</details></article>'
+}
+function draw(k){
+ nav.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',k===i))
+ results.innerHTML=['hd','uhd'].map(id=>scene(id+tabs[k][1])).join('')
+}
+tabs.forEach(([title,key],i)=>{let b=document.createElement('button');b.textContent=title;b.hidden=!data.some(r=>r.id==='hd'+key&&r.mode==='Vulkan');b.onclick=()=>draw(i);nav.append(b)})
+draw(0)
+</script></html>

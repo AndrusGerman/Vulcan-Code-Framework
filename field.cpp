@@ -32,6 +32,7 @@ struct State {
     std::thread worker;
     std::deque<Job> queue;
     std::shared_ptr<Map> maps[256];
+    std::atomic<int> published[256];
     std::shared_ptr<Partition> plans[256];
     std::atomic<int> latest{-1};
     Key keys[slots];
@@ -43,7 +44,7 @@ struct State {
     std::atomic<bool> failed{false};
     std::atomic<uint64_t> dropped{0};
     Stats stats;
-    State(){for(auto& x:pending)x=INT_MIN;}
+    State(){for(auto& x:pending)x=INT_MIN;for(auto& x:published)x=INT_MIN;}
 };
 std::unique_ptr<State> state;
 thread_local std::shared_ptr<Map> current;
@@ -296,7 +297,9 @@ void work(){
                 verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get(),hints[(l+1)*cols*rows-1]);
             }
             history[next++%8]=j.map;
-            std::atomic_store(&s.maps[unsigned(m.poc)%(regional::device?256:32)],std::move(j.map));
+            const int poc=m.poc;
+            std::atomic_store(&s.maps[unsigned(poc)%(regional::device?256:32)],std::move(j.map));
+            if(regional::device)s.published[unsigned(poc)%256].store(poc,std::memory_order_release);
         }
     }catch(const std::exception& e){{std::lock_guard<std::mutex> lock(s.mu);s.failed=true;}
     s.ready.notify_all();std::fprintf(stderr,"Field: %s\n",e.what());}
@@ -416,6 +419,7 @@ void bind(int poc){
     current.reset();
     // Only adjacent input pairs are submitted, with second POC = 1 mod 4.
     for(int i=poc-((poc+3)&3);i>=1&&poc-i<12;i-=4){
+        if(state->published[unsigned(i)%256].load(std::memory_order_acquire)!=i)continue;
         auto m=std::atomic_load(&state->maps[unsigned(i)%256]);
         if(m&&m->poc==i){current=std::move(m);break;}
     }
