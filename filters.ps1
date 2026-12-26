@@ -8,6 +8,29 @@ $at=$t.IndexOf('void MotionSearch::testSubpelLattice(')
 $j=$t.IndexOf('  if( m_lowResFltSearch && w >= 16',$at)
 if($j -lt 0){throw 'Subpel layout'}
 $t=$t.Insert($j,(Get-Content subpel.inc -Raw)+"`n")
+# Reuse the upstream integer search verbatim for both the stripe and CPU path.
+$ln=$t.IndexOf('bool MotionSearch::estimateLumaLn(')
+$loop=$t.IndexOf('  for( int blockX = blockX_.load();',$ln)
+$b=$t.IndexOf('    MotionVector best;',$loop)
+$end=$t.IndexOf('    if (doubleRes)',$b)
+if($ln -lt 0 -or $loop -lt 0 -or $b -lt 0 -or $end -lt 0){throw 'Stripe layout'}
+$d='    const int d = previous == NULL && m_searchPttrn == 2 ? 2 : 1;'
+$integer=$t.Substring($b,$end-$b).Replace($d,'')
+$stripe=(Get-Content stripe.inc -Raw).Replace('@INTEGER@',$integer)
+$body=@'
+    const int d = previous == NULL && m_searchPttrn == 2 ? 2 : 1;
+    if(!previous)range=8;
+    if(doubleRes&&next==available){next=0;available=prepareStripe(blockX);}
+    const bool refined=next<available;
+    Start single;
+    if(!refined)integerStart(blockX,range,d,single);
+    const auto& current=refined?planned[next++]:single;
+    const int centerX=current.cx,centerY=current.cy;
+    MotionVector best,prevBest;
+    best.set(current.best.x,current.best.y,current.best.error);
+    if(doubleRes&&!refined)
+'@
+$t=$t.Substring(0,$loop)+$stripe+"`n"+$t.Substring($loop,$b-$loop)+$body+$t.Substring($end+'    if (doubleRes)'.Length)
 $i=$t.IndexOf('void MCTF::subsampleReference(')
 $t=$t.Insert($i,(Get-Content pyramid.inc -Raw)+"`n")
 $t=$t.Replace('  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );', "  if(makePyramid(ref.srcPic->picBuffer,ref.bufferSub2,ref.bufferSub4,ref.bufferSub8,addLevel,m_padding))return;`n  subsampleLuma( ref.srcPic->picBuffer, ref.bufferSub2 );")

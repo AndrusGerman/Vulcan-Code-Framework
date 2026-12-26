@@ -57,7 +57,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
             env("VV_TZ_FENCE"),env("VV_TZ_PORTABLE"),o.tuneRTX,o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
             o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.perPicture,o.tzLimit,o.slots,o.hierarchy,o.audit,
-            o.pyramid,o.frameLimit,o.fuse,o.subpel,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
+            o.pyramid,o.frameLimit,o.stripes,o.fuse,o.subpel,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();
         unique_ptr<AVSHA,decltype(&av_free)> h(av_sha_alloc(),av_free);
         if(!h)throw bad_alloc();

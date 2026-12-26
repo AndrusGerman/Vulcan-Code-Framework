@@ -86,6 +86,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::batchLimit=opt.batch;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
+    filters::stripeIssued=0;filters::stripeErrors=0;filters::stripeChecked=0;
+    filters::stripes={};filters::stripeLimit=gpu?opt.stripes:0;
     filters::beginPass();filters::classic=opt.classic;
     filters::fuse=gpu&&opt.fuse;
     filters::quantUsed=0;filters::quantLevels=0;filters::quantErrors=0;
@@ -188,6 +190,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    auto stripe=filters::stripes;
+    if(gpu&&opt.stripes){
+        cout<<"Franjas "<<stripe.batches<<" bloques "<<stripe.blocks<<" candidatos "<<stripe.candidates<<" errores "<<filters::stripeErrors.load()<<endl;
+        require(!filters::stripeErrors&&(!opt.filterAudit||(stripe.batches&&filters::stripeChecked==stripe.candidates)),"Error en franjas MCTF");
+    }
+    e.report["stripes"]={{"batches",stripe.batches},{"blocks",stripe.blocks},{"candidates",stripe.candidates},{"peak",stripe.peak},
+        {"local",stripe.local},{"upload_bytes",stripe.uploaded},{"read_bytes",stripe.read},{"legacy_input_bytes",stripe.legacy},
+        {"dispatch_ms",stripe.dispatchMs},{"checked",filters::stripeChecked.load()},{"errors",filters::stripeErrors.load()}};
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel"};
