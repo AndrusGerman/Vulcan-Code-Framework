@@ -13,7 +13,7 @@ b,summary{color:#72e6c6}p{color:#bbc9d5}section{overflow:auto}table{font-variant
 th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-radius:10px;padding:18px}summary{cursor:pointer;font-weight:600}i{display:block;height:10px;background:#72e6c6;border-radius:2px}small{color:#a8bfcc}code{font-size:14px}footer{margin-top:24px;color:#b4c5ce}</style>
 <b>VulkanVVC &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
      <<first["width"]<<" × "<<first["height"]<<" · "<<(report.contains("parallel")?report["parallel"]["frames"]:first["frames"])<<" fotogramas · "<<report["preset"].get<string>()
-     <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<first["decoder"].get<string>()<<"</p>";
+     <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<(report.contains("comparison")?"decodificador por pasada":first["decoder"].get<string>())<<"</p>";
     if(report.contains("tuning")){
         auto& a=report["tuning"];
         if(a.value("cache_hit",false))f<<"<p>Perfil reutilizado. Las medianas son de la calibración anterior.</p>";
@@ -26,6 +26,15 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
             f<<"</p>";
         }
     }
+    if(report.contains("comparison")){
+        f<<"<section><table><tr><th>Ruta</th><th>Pasadas</th><th>Mediana (s)</th><th>Mín. (s)</th><th>Máx. (s)</th><th>Tiempo frente a la primera ruta</th></tr>";
+        for(auto& c:report["comparison"]){
+            f<<"<tr><td>"<<c["name"].get<string>()<<"</td><td>"<<c["runs"]<<"</td>";
+            for(auto key:{"median_ms","min_ms","max_ms"})f<<"<td>"<<c[key].get<double>()/1000<<"</td>";
+            f<<"<td>"<<c["delta_pct"].get<double>()<<" %</td></tr>";
+        }
+        f<<"</table></section><p>Un porcentaje negativo indica menos tiempo. Compara las rutas con el mismo decodificador para aislar el efecto de Vulkan.</p>";
+    }
     if(report.contains("parallel")){
         auto& p=report["parallel"];
         f<<"<b>"<<p["segments"]<<" segmentos independientes · "<<p["wall_ms"].get<double>()/1000
@@ -34,7 +43,7 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
     f<<"<section><table><tr><th>Pasada</th><th>Total (s)</th><th>FPS</th><th>Lectura y decode (s)</th><th>YUV (s)</th><th>VVenC (s)</th><th>Shader (ms)</th></tr>";
     int i=0;
     for(auto& r:runs){
-        f<<"<tr><td>"<<++i<<" · "<<r["mode"].get<string>()<<(r["pipeline"].get<bool>()?" + flujo":"")<<(r["raster_simd"].get<bool>()?" + raster SIMD":"")<<"</td>";
+        f<<"<tr><td>"<<++i<<" · "<<r.value("variant",r["mode"].get<string>())<<" · "<<r["decoder"].get<string>()<<(r["pipeline"].get<bool>()?" + flujo":"")<<(r["raster_simd"].get<bool>()?" + raster SIMD":"")<<"</td>";
         for(auto key:{"wall_ms","fps","decode_ms","copy_convert_ms","encode_api_ms"})
             f<<"<td>"<<r[key].get<double>()/(string(key)=="fps"?1:1000)<<"</td>";
         f<<"<td>";

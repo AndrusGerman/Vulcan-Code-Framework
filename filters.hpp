@@ -1,5 +1,8 @@
 #pragma once
 #include <atomic>
+#include <array>
+#include <algorithm>
+#include <memory>
 #include <chrono>
 #include <mutex>
 #include <cstdint>
@@ -8,12 +11,35 @@
 namespace filters {
 enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Size };
 inline bool dynamicMode=false;
+inline bool classic=false;
+// Worker-private counters are reduced only after all encoder threads join.
+struct alignas(64) Counts { std::array<uint64_t,((Size+7)/8)*8> total{}; };
+inline std::mutex countsMutex;
+inline std::vector<std::unique_ptr<Counts>> counts;
+inline uint64_t pass=0;
+inline void beginPass(){counts.clear();++pass;}
+inline uint64_t localCount(unsigned kind){
+    thread_local uint64_t last=0;
+    thread_local Counts* local=nullptr;
+    if(!local||last!=pass){
+        std::lock_guard<std::mutex> lk(countsMutex);
+        counts.emplace_back(std::make_unique<Counts>());
+        local=counts.back().get();last=pass;
+    }
+    return ++local->total[kind];
+}
+inline uint64_t totalCount(unsigned kind){
+    uint64_t sum=0;
+    for(auto& worker:counts)sum+=worker->total[kind];
+    return sum;
+}
 struct Meter {
     std::atomic<unsigned> eligible{0},samples{0};
     std::atomic<bool> preferGpu{true};
     std::mutex gate;
     double cpuNs=0,gpuNs=0;
     unsigned period=32768;
+    std::atomic<unsigned> cooldown{1};
     void observe(double gpu,double cpu){
         std::lock_guard<std::mutex> lock(gate);
         auto n=samples.load();
@@ -23,7 +49,10 @@ struct Meter {
             double weight=n<8?1.0/n:0.25;
             cpuNs+=weight*(cpu-cpuNs);
             gpuNs+=weight*(gpu-gpuNs);
-            if(n>=7)preferGpu.store(gpuNs<cpuNs*0.95);
+            if(n>=7){
+                cooldown.store(gpuNs>cpuNs*8?16u:gpuNs>cpuNs*2?4u:1u,std::memory_order_relaxed);
+                preferGpu.store(gpuNs<cpuNs*0.95);
+            }
         }
         samples.store(n+1);
     }
@@ -31,7 +60,7 @@ struct Meter {
     std::atomic<uint64_t> values{0},checked{0},errors{0};
     unsigned limit=0;
     double ms=0;
-    void reset(unsigned n){limit=n;eligible=0;preferGpu=true;samples=0;cpuNs=gpuNs=0;issued=0;values=0;checked=0;errors=0;ms=0;}
+    void reset(unsigned n){limit=n;cooldown=1;eligible=0;preferGpu=true;samples=0;cpuNs=gpuNs=0;issued=0;values=0;checked=0;errors=0;ms=0;}
     void check(int a,int b){++checked;if(a!=b)++errors;}
 };
 inline Meter meters[Size];
@@ -43,10 +72,17 @@ struct Probe {
     double cpu=0,gpu=0;
     bool take(Meter& m){
         if(!m.limit)return false;
-        unsigned i=m.eligible.fetch_add(1,std::memory_order_relaxed);
+        // Preserve the original schedule as a paired benchmark control.
+        auto i=classic?m.eligible.fetch_add(1,std::memory_order_relaxed):localCount(unsigned(&m-meters));
         bool sample=false;
         if(dynamicMode){
-            sample=m.samples.load()<8 || i%m.period==0;
+            unsigned stride=m.period;
+            if(!classic){
+                // Each worker probes independently. Cap the per-worker stride
+                // so a change in device availability can still be detected.
+                stride=std::max(1u,stride/8)*m.cooldown.load(std::memory_order_relaxed);
+            }
+            sample=m.samples.load(std::memory_order_relaxed)<8 || i%stride==0;
             if(!sample&&!m.preferGpu.load())return false;
         }
         if(m.issued.fetch_add(1,std::memory_order_relaxed)>=m.limit)return false;

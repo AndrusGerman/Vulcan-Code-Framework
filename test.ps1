@@ -71,6 +71,11 @@ if(!$plain.identical -or $plain.runs[1].sha256 -ne $r.runs[0].sha256){throw 'Par
 if($LASTEXITCODE){throw 'Prueba dinamica'}
 $adaptive=Get-Content -Raw "$dir/adaptive.json"|ConvertFrom-Json
 if(!$adaptive.identical -or $adaptive.runs[1].filters.transform8.samples -lt 8){throw 'Muestreo incompleto'}
+if($adaptive.comparison.Count -ne 2 -or $adaptive.comparison[0].median_ms -ne $adaptive.runs[0].wall_ms){throw 'Mediana'}
+& $exe $src "$dir/classic.mkv" --modo vulkan --qp 30 --segundos 2 --inicio 0.5 --hilos 4 --dinamico --sondeo-clasico
+if($LASTEXITCODE){throw 'Control de sondeo'}
+$classic=Get-Content -Raw "$dir/classic.json"|ConvertFrom-Json
+if($classic.runs[0].sha256 -ne $adaptive.runs[0].sha256 -or $classic.runs[0].filters.dmvr.eligible -ne $adaptive.runs[1].filters.dmvr.eligible){throw 'Paridad de sondeo'}
 & $exe $src "$dir/tuned.mkv" --modo auto --segundos 2 --inicio 0.5 --hilos 4 --dinamico --repetir 1
 if($LASTEXITCODE){throw 'Calibracion'}
 $tuned=Get-Content -Raw "$dir/tuned.json"|ConvertFrom-Json

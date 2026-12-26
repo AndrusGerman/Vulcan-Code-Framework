@@ -31,7 +31,7 @@ inline Encoded tune(const Options& request,const fs::path& folder,json& report){
         json key={o.src.u8string(),fs::file_size(o.src),stamp(o.src),stamp(o.app),
             env("PROCESSOR_IDENTIFIER"),env("COMPUTERNAME"),stamp(L"C:/Windows/System32/nvcuda.dll"),
             o.start,sample.seconds,o.qp,o.threads,o.preset,o.profile,o.nvdec,o.vkdecode,
-            o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
+            o.classic,o.dynamicMode,o.resident,o.filterAudit,o.tz,o.tzMin,o.tzLimit,o.slots,o.hierarchy,o.audit,
             o.pyramid,o.frac,o.dmvr,o.transform,o.transform16,o.transform32,o.alf,o.offset,o.sao};
         string bytes=key.dump();
         unique_ptr<AVSHA,decltype(&av_free)> h(av_sha_alloc(),av_free);

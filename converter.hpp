@@ -80,6 +80,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
     raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
+    filters::beginPass();filters::classic=opt.classic;
     filters::dynamicMode=gpu&&opt.dynamicMode;
     filters::meters[filters::Fraction].period=128;
     filters::pyramidLimit=gpu?opt.pyramid:0;
@@ -179,7 +180,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         if(opt.dynamicMode&&!m.values&&!m.errors&&!opt.filterAudit)continue;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
-            {"eligible",m.eligible.load()},{"samples",m.samples.load()},
+            {"eligible",opt.classic?uint64_t(m.eligible.load()):filters::totalCount(i)},{"cooldown",opt.classic?1u:m.cooldown.load()},{"samples",m.samples.load()},
             {"decision",!opt.dynamicMode?"fixed":m.samples<8?"sampling":m.preferGpu?"gpu":"cpu"},
             {"cpu_us",m.cpuNs/1000},{"gpu_us",m.gpuNs/1000},{"checked",m.checked.load()},{"errors",m.errors.load()},{"ms",m.ms}};
     }

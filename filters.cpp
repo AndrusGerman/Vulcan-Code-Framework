@@ -5,6 +5,9 @@
 namespace filters {
 namespace {
 constexpr unsigned capacity=32;
+// Resident generations start at 1 MiB. With packed pixels there are no
+// resident addresses in the job, so that dispatch can borrow the whole buffer.
+constexpr size_t filterSpace(bool refs){return (refs?1u:128u)<<20;}
 struct Job{
     Kind k;
     const std::vector<int16_t>& input;
@@ -52,8 +55,9 @@ bool submit(Job** batch,unsigned n){
         for(unsigned i=0;i<n;++i){
             auto& j=*batch[i];
             size_t bytes=j.input.size()*2,words=(bytes+3)/4;
-            if((pos+words)*4>(1u<<20)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
+            if((pos+words)*4>filterSpace(first.refs!=nullptr)||(out+j.output.size())*4>engine.OUT||!groups||groups>65535)
                 throw std::runtime_error("filter bounds");
+            if((pos+words)*4>filterSpace(true))generation=0;
             {
                 uint32_t header[4]={j.x,j.y,uint32_t(pos*2),uint32_t(out)};
                 std::memcpy(ptr+4*i,header,sizeof(header));
@@ -91,13 +95,13 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
     Job* batch[capacity]={&me};
     unsigned n=1;
     pending.pop_front();
-    if(k==Fraction && refs){
-        // Group only rows of the same immutable frame with identical geometry.
+    if(k==Fraction){
+        // Resident rows require a common generation. Packed rows are independent.
         unsigned maxRows=unsigned(std::min<size_t>(capacity,std::min<size_t>(
-            (motionvk::Engine::OUT/4)/dst.size(),(1u<<20)/(16+4*((src.size()+1)/2)))));
+            (motionvk::Engine::OUT/4)/dst.size(),filterSpace(refs!=nullptr)/(16+4*((src.size()+1)/2)))));
         for(auto it=pending.begin();it!=pending.end()&&n<maxRows;){
             auto* j=*it;
-            if(j->k==k&&j->refs&&j->refs->generation==refs->generation&&
+            if(j->k==k&&((!refs&&!j->refs)||(refs&&j->refs&&j->refs->generation==refs->generation))&&
                j->groups==groups&&j->x==x&&j->y==y&&j->input.size()==src.size()){
                 batch[n++]=j;it=pending.erase(it);
             }else ++it;

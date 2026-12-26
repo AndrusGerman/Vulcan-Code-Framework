@@ -42,7 +42,7 @@ struct Options{
     bool fragment=false;
     bool refresh=false,noCache=false;
     fs::path app;
-    bool dynamicMode=false;
+    bool dynamicMode=false,classic=false;
     bool resident=false;
     bool filterAudit=false;
     bool fastRaster=false,pipeline=false,serialControl=false;

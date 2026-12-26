@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -39,6 +39,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool qp=false,repeatExplicit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
+        if(key=="--sondeo-clasico"){o.dynamicMode=o.classic=true;continue;}
         if(key=="--dinamico"){o.dynamicMode=true;continue;}
         if(key=="--vram"){o.resident=true;continue;}
         if(key=="--auditar-filtros"){o.filterAudit=true;continue;}
@@ -75,6 +76,13 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
         else throw runtime_error("Opcion desconocida "+key);
     }
+    bool bench=o.mode=="banco";
+    if(bench){
+        require(!o.tz&&!o.vkdecode&&!o.serialControl&&!o.filterAudit&&!o.classic&&o.seconds>0&&o.seconds<=4,
+                "Banco requiere un corte de hasta 4 s y controla los decodificadores y sondeos");
+        o.pipeline=o.fastRaster=o.dynamicMode=true;
+        if(!repeatExplicit)o.repeat=2;
+    }
     if(o.dynamicMode && !(o.alf||o.offset||o.transform16||o.transform32||o.transform||o.sao||o.frac||o.dmvr)){
         o.frac=256;o.dmvr=o.transform=o.transform16=o.transform32=o.sao=o.offset=o.alf=512;
     }
@@ -82,7 +90,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool automatic=o.mode=="auto";
     require(!(o.refresh||o.noCache)||(automatic&&!(o.refresh&&o.noCache)),"Cache solo para auto");
     if(automatic&&!repeatExplicit)o.repeat=3;
-    bool cmp=o.mode=="comparar";
+    bool cmp=bench||o.mode=="comparar";
     require(!(o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
     require(!o.resident||o.frac,"--vram requiere --frac N");
     require(!o.filterAudit||o.pyramid||o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao,"Falta filtro");
@@ -110,13 +118,38 @@ int wmain(int argc,wchar_t** argv)try{
     else if(automatic){
         last=tune(o,temp.root,report);
         report["runs"].push_back(last.report);
-    }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(cmp?2:1);k++){
-        bool gpu=cmp?((r+k)%2==1):o.mode=="vulkan";
-        cout<<(gpu?"Vulkan":"CPU")<<" ronda "<<r+1<<endl;
-        last=convert(o,gpu,temp.root/"video.266");
+    }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(bench?4:cmp?2:1);k++){
+        int route=bench?(r%2?3-k:k):0;
+        bool gpu=bench?route>=2:cmp?((r+k)%2==1):o.mode=="vulkan";
+        auto pass=o;
+        const char* labels[]={"CPU integral","CPU + NVDEC","Vulkan clasico + NVDEC","Vulkan adaptativo + NVDEC"};
+        if(bench){pass.nvdec=route!=0;pass.classic=route==2;}
+        string name=bench?labels[route]:gpu?"Vulkan":"CPU";
+        cout<<name<<" ronda "<<r+1<<endl;
+        last=convert(pass,gpu,temp.root/"video.266");
+        last.report["variant"]=name;
+        last.report["round"]=r+1;
         if(initial.empty())initial=last.hash;
         equal=equal&&initial==last.hash;
         report["runs"].push_back(last.report);
+    }
+    if(cmp){
+        vector<string> order;
+        map<string,vector<double>> costs;
+        for(auto& row:report["runs"]){
+            auto label=row["variant"].get<string>();
+            if(!costs.count(label))order.push_back(label);
+            costs[label].push_back(row["wall_ms"].get<double>());
+        }
+        double ref=0;
+        for(auto& label:order){
+            auto& t=costs[label];sort(t.begin(),t.end());
+            double med=(t[(t.size()-1)/2]+t[t.size()/2])/2;
+            if(!ref)ref=med;
+            report["comparison"].push_back({{"name",label},{"median_ms",med},{"min_ms",t.front()},
+                {"max_ms",t.back()},{"runs",t.size()},{"delta_pct",100*(med/ref-1)}});
+            cout<<label<<" mediana "<<med/1000<<" s"<<endl;
+        }
     }
     if(o.segments==1)report["identical"]=equal;
     report["backend"]=automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";

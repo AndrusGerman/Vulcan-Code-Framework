@@ -1,4 +1,4 @@
-# VulkanVVC Studio 1.0 · Windows x64
+# VulkanVVC Studio 1.0.1 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
 
@@ -23,3 +23,9 @@ Probado en este equipo con vídeo sintético y cortes de Shang-Chi 4K HDR, sin c
 En 96 fotogramas 4K la pirámide pasó 43.545.600 comprobaciones y la interpolación otras 15.728.640 sin diferencias. La agrupación por imagen redujo de 128 a 80 los envíos de filas en una ejecución. El número varía con la concurrencia. La prueba de dos segmentos produjo un MKV de 24 pistas con 96 fotogramas VVC Main 10 y audio E-AC-3. No se garantiza una aceleración para otros vídeos.
 
 El código fuente se conserva en el repositorio Git local y en el archivo bundle. Las bibliotecas de FFmpeg son compartidas y se pueden sustituir por compilaciones compatibles. Consulta LICENSE-FFmpeg.txt y LICENSE-VVenC.txt.
+
+## Banco CPU y GPU
+
+Elige **Banco CPU y GPU** en Codificación y pulsa **Convertir**. Reserva tiempo para ocho pasadas de cuatro segundos de vídeo. El banco fija la duración, los dos decodificadores y un solo segmento. Hace falta una fuente compatible con NVDEC y Vulkan disponible. Si falla la decodificación por hardware, usa **Comparar CPU y GPU** y elige CPU en Decodificación.
+
+Abre el informe HTML y compara las medianas. La primera fila es la referencia. Las dos filas híbridas usan el mismo motor con diferentes frecuencias de sondeo. El informe también indica si los flujos H.266 fueron idénticos. Consulta RENDIMIENTO-101.md para reproducir las mediciones de dos segundos.
