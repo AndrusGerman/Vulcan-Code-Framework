@@ -207,6 +207,8 @@ void work(){
                 ++s.stats.actions[act];++s.stats.modes[mode];++s.stats.shapes[shape];
                 for(int k=0;k<3;k++)s.stats.filters[k]+=(q.meta>>(8+k))&1;
                 auto& mv=m.data[i];mv.action=int(act);
+                mv.flat=(q.meta&(1u<<24))!=0;
+                s.stats.quick+=mv.flat;
                 if(s.audit){
                     int sum=0;
                     for(int l=0;l<64;l+=2){
@@ -217,7 +219,7 @@ void work(){
                     ++s.stats.validated;
                     if(q.sad!=sum*2)++s.stats.wrong;
                 }
-                if(!s.audit&&act&&q.sad+64<mv.sad){mv.x=q.x;mv.y=q.y;}
+                if(!s.audit&&!mv.flat&&act&&q.sad+64<mv.sad){mv.x=q.x;mv.y=q.y;}
             }
             // Classify each image from the primary map. A majority of poor
             // matches also covers cuts without trusting temporal predictions.
@@ -350,9 +352,14 @@ const MV* lookup(int poc,int ref,int x,int y){
     return nullptr;
 }
 int policy(int poc){return current&&current->poc==poc?int(current->mode):2;}
+bool flat(int poc,int x,int y,unsigned w,unsigned h){
+    if(!planner||policy(poc)!=0||w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
+    auto p=lookup(poc,INT_MIN,x,y);
+    return p&&p->flat;
+}
 int structure(int poc,int x,int y,unsigned w,unsigned h){
     if(!adaptive||policy(poc)==2||w<8||h<8||w>64||h>64)return 0;
-    if(w==h&&current->tree&&current->tree->split(x,y,w))return 0;
+    if(!planner&&w==h&&current->tree&&current->tree->split(x,y,w))return 0;
     auto a=lookup(poc,INT_MIN,x,y);
     auto b=lookup(poc,INT_MIN,x+int(w)-1,y);
     auto c=lookup(poc,INT_MIN,x,y+int(h)-1);
@@ -361,10 +368,10 @@ int structure(int poc,int x,int y,unsigned w,unsigned h){
     if(planner){
         ++decisions;
         if(!a->action||!b->action||!c->action||!d->action)return 0;
-        if(a==d&&w>=16&&h>=16){
-            if(a->action==1)return 1;
-            if(a->action>=2&&a->action<=5)return a->action;
-        }
+        if(a==d&&a->action>=2&&a->action<=5)return a->action;
+        if(a==d&&a->flat)return 1;
+        if(w==h&&current->tree&&current->tree->split(x,y,w))return 0;
+        if(a==d&&w>=16&&h>=16&&a->action==1)return 1;
     }
     auto delta=[](const MV* u,const MV* v){
         return std::abs(u->x-v->x)+std::abs(u->y-v->y)+std::abs(u->texture-v->texture)/4;

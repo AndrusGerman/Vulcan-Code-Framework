@@ -1,4 +1,4 @@
-# VulkanVVC Studio 7.0.0-rc1 · Windows x64
+# VulkanVVC Studio 7.0.0 · Windows x64
 
 **Plan7 (experimental)** genera recomendaciones por región con un shader Vulkan. Puede cambiar el vídeo entre ejecuciones. CPU optimizada sigue seleccionada inicialmente. El modo Escenas conserva la política previa. Plan7 usa QP fijo, procesamiento en flujo, hasta dos referencias y un segmento.
 

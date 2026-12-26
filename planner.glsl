@@ -179,6 +179,11 @@ void filterStats7(uint id,uint tileIndex){
     barrier();
 }
 void plan7(uint id,uint org,uint ref,ivec2 base,uint idx){
+    // Uniform per workgroup. Avoid the full cascade on reliable flat tiles.
+    if(still<=704&&textureSum<=16*112&&(scores[0]>>7)<=512u){
+        if(id==0u)outMV[50000u+idx]=ivec4(0,0,sad7(ref,base,ivec2(0)),1|(1<<24));
+        return;
+    }
     int qp=int((p.slots>>25u)&31u)*2;
     int lambda=1<<clamp((qp-12)/6,0,7);
     gridSearch7(id,ref,base);
@@ -195,7 +200,7 @@ void plan7(uint id,uint org,uint ref,ivec2 base,uint idx){
     filterStats7(id,idx);
     if(id==0u){
         bool unstable=filter7!=0||dm7<1000000&&dm7>1536;
-        bool protect=unstable||mode7==3||tx7>40||grid7>1280;
+        bool protect=unstable||grid7>1280||(mode7==3&&intra7+128<frac7)||tx7>48;
         bool prune=!protect&&split7==0&&tx7<=20&&grid7<=768;
         int action=protect?0:prune?1:split7>=2?split7:6;
         int flags=action|(mode7<<4)|(filter7<<8)|(tx7<<12)|(split7<<20);

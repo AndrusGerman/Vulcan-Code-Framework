@@ -29,7 +29,8 @@ const auto fieldArea=partitioner.currArea().lumaSize();
           const auto fieldPos=partitioner.currArea().lumaPos();
           bool reuseMerge=::field::adaptive && cu && cu->mergeFlag && bestCS->cost!=MAX_DOUBLE &&
             bestCS->cus.size()==1 && !isBoundary && partitioner.chType==CH_L &&
-            (cu->skip || !cu->rootCbf) &&
+            (cu->skip || !cu->rootCbf || (fieldArea.width<=16&&fieldArea.height<=16&&
+              ::field::flat(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height))) &&
             ::field::structure(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height)==1;
           if(reuseMerge)++::field::rd;
           if( !reuseMerge && xTryInterMeMode( cs, partitioner ) )
@@ -48,7 +49,8 @@ $data=$data.Insert($splitPos,@'
      bestCU && !CU::isIntra(*bestCU) && (m_pcEncCfg->m_qtbttSpeedUp<=1 || cuECtx.doMoreSplits)){
     const auto pos=partitioner.currArea().lumaPos();
     int region=::field::structure(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height);
-    bool leaf=region==1 && (!bestCU->rootCbf || (width<=32 && bestCU->mergeFlag));
+    bool leaf=region==1 && (!bestCU->rootCbf || (width<=32 && bestCU->mergeFlag) ||
+        ::field::flat(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height));
     bool axis=((region==2||region==4) && (split==CU_HORZ_SPLIT||split==CU_TRIH_SPLIT)) ||
               ((region==3||region==5) && (split==CU_VERT_SPLIT||split==CU_TRIV_SPLIT));
     if(leaf||axis){

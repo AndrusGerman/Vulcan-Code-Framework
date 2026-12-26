@@ -171,8 +171,11 @@ if($pair529.Frames -ne 24 -or !$pair529.Calidad.Elegido -or !$pair529.Vulkan.VMA
 if($LASTEXITCODE){throw 'Plan7'}
 $z=(Get-Content -Raw "$dir/plan.json"|ConvertFrom-Json).runs[0]
 $tiles=$z.field.pictures*20*12
-if(!$z.plan7.queries -or $z.plan7.checked -ne $tiles -or $z.field.wrong -or
+if(!$tiles -or $z.plan7.checked -ne $tiles -or $z.field.wrong -or
    ($z.plan7.actions|Measure-Object -Sum).Sum -ne $tiles -or ($z.plan7.shapes|Measure-Object -Sum).Sum -ne $tiles -or
    ($z.plan7.modes|Measure-Object -Sum).Sum -ne $tiles){throw 'Contadores Plan7'}
+# Tiny inputs may finish before the first Vulkan plan is consumed. Check live
+# decision queries on the real film benchmark, and validate every tile here.
+if($z.plan7.quick -gt $tiles -or $z.plan7.paired -gt $z.field.pictures){throw 'Limites del plan'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

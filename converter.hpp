@@ -212,7 +212,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         auto& z=fsME;
         require(z.accepted&&(!opt.fieldAudit||z.validated),"Faltan mapas Plan7");
         e.report["plan7"]={{"actions",z.actions},{"modes",z.modes},{"filters",z.filters},{"shapes",z.shapes},
-            {"paired",z.paired},{"checked",z.validated},{"queries",field::decisions.load()}};
+            {"quick",z.quick},{"paired",z.paired},{"checked",z.validated},{"queries",field::decisions.load()}};
     }
     if(opt.energy)e.report["energy"]={{"cpu_seconds",monitor.cpu},{"samples",monitor.samples},
         {"gpu_joules",monitor.joules},{"gpu_sampled_s",monitor.seconds},{"gpu_watts",monitor.seconds?monitor.joules/monitor.seconds:0},

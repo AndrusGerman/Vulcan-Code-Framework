@@ -8,6 +8,7 @@ struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;const int16_t* cb=nullptr
 struct MV {
     int x,y,sad,still,texture,price;
     int action=-1;
+    bool flat=false;
     unsigned category() const {
         if(still<=768&&texture<=16)return 0; // quiet
         if(sad<=1152&&sad*4<still*3&&texture<=40)return 1; // motion
@@ -16,7 +17,7 @@ struct MV {
     }
 };
 struct Stats {
-    uint64_t actions[7]{},modes[4]{},shapes[6]{},filters[3]{},paired=0,validated=0;
+    uint64_t actions[7]{},modes[4]{},shapes[6]{},filters[3]{},paired=0,validated=0,quick=0;
     uint64_t guarded=0,nodes=0,branches=0,ahead=0,maxLead=0;
     uint64_t classes[4]{};
     uint64_t scenes[3]{};
@@ -48,6 +49,7 @@ void anticipate(int poc,unsigned w,unsigned h,const int16_t* p,ptrdiff_t stride)
 void bind(int poc);
 const MV* lookup(int poc,int ref,int x,int y);
 int policy(int poc);
+bool flat(int poc,int x,int y,unsigned w,unsigned h);
 int structure(int poc,int x,int y,unsigned w,unsigned h);
 bool quiet(int poc,int x,int y,unsigned w,unsigned h);
 }

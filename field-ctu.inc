@@ -4,7 +4,7 @@
       auto src=cs.picture->getOrigBuf(COMP_Y);
       ::field::Plane refs[4];
       unsigned n=0;
-      const unsigned cap=::field::planner?2u : ::field::budget.load(std::memory_order_relaxed);
+      const unsigned cap=::field::planner?((poc%8)==0?2u:1u) : ::field::budget.load(std::memory_order_relaxed);
       for(unsigned pass=0;pass<2;pass++)for(int l=0;l<2&&n<cap;++l){
         for(int k=0;k<cs.slice->numRefIdx[l];k++){
           auto* pic=cs.slice->getRefPic(RefPicList(l),k);
