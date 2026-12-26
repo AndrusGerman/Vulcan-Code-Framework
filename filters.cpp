@@ -98,8 +98,25 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
         static motionvk::Engine engine(false,program,sizeof(program));
         if(!engine.input.local||count>64||input.size()*2>(1u<<20))throw std::runtime_error("lattice VRAM");
         unsigned first=input[5],t=input[2],w=input[0],h=input[1];
-        size_t bytes=input.size()*2;
-        std::memcpy(engine.input.ptr,input.data(),bytes);
+        // Keep signed FIR coefficients and the full integer error. Only the
+        // original and reference samples are unsigned ten-bit values.
+        auto* mapped=static_cast<uint32_t*>(engine.input.ptr);
+        const unsigned header=4+8*t,record=input[6];
+        const unsigned pixels=w*h+(w+t+1)*(h+t+1),words=(pixels+2)/3;
+        std::memcpy(mapped,input.data(),header*4);
+        mapped[3]=(mapped[3]&0xffff0000u)|(2*(words+2));
+        for(unsigned b=0;b<count;++b){
+            const int16_t* src=input.data()+2*header+record*b;
+            auto* dst=mapped+header+(2+words)*b;
+            std::memcpy(dst,src,8);src+=4;dst+=2;
+            for(unsigned i=0;i<pixels;i+=3){
+                uint32_t v=uint32_t(src[i]);
+                if(i+1<pixels)v|=uint32_t(src[i+1])<<10;
+                if(i+2<pixels)v|=uint32_t(src[i+2])<<20;
+                *dst++=v;
+            }
+        }
+        size_t bytes=(header+count*(words+2))*4;
         trace::Vulkan metric;
         engine.dispatch(first,count,1,{first,count,65535,0},metric);
         result.resize(count*(input[7]?67:3));

@@ -8,6 +8,9 @@ layout(push_constant) uniform Params { uint nx,ny,kind,phase; } pc;
 shared int tmp[32*37];
 shared int sums[128];
 int pel(int i){return bitfieldExtract(int(data[i>>1]),(i&1)*16,16);}
+int sample10(int p,int i){
+    return int(bitfieldExtract(data[p/2+2+i/3],10*(i%3),10));
+}
 ivec2 offsetAt(int k,int radius,int stepSize){
     int side=2*radius/stepSize+1;
     if((side&1)!=0 && k>=side*side/2)++k;
@@ -42,10 +45,10 @@ void main(){
     ivec2 mv=center+offsetAt(g,radius,stepSize);
     int fx=8+(mv.x&15)*t,fy=8+(mv.y&15)*t;
     int stride=w+t+1;
-    int base=p+4+w*h+((mv.y>>4)+1)*stride+(mv.x>>4)+1;
+    int base=w*h+((mv.y>>4)+1)*stride+(mv.x>>4)+1;
     for(int i=lane;i<w*(h+t-1);i+=128){
         int sum=32,idx=base+(i/w)*stride+i%w;
-        for(int j=0;j<t;++j)sum+=pel(fx+j)*pel(idx+j);
+        for(int j=0;j<t;++j)sum+=pel(fx+j)*sample10(p,idx+j);
         tmp[i]=clamp(sum>>6,0,1023);
     }
     barrier();
@@ -53,7 +56,7 @@ void main(){
     for(int i=lane;i<w*h;i+=128){
         int sum=32;
         for(int j=0;j<t;++j)sum+=pel(fy+j)*tmp[i+j*w];
-        int d=clamp(sum>>6,0,1023)-pel(p+4+i);
+        int d=clamp(sum>>6,0,1023)-sample10(p,i);
         cost+=d*d;
     }
     sums[lane]=cost;
