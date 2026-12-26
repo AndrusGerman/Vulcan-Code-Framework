@@ -1,3 +1,20 @@
+$sl='src/source/Lib/EncoderLib/EncSlice.cpp'
+$slice=Get-Content $sl -Raw
+$slice=$slice.Insert($slice.IndexOf('{',$slice.IndexOf('struct CtuEncParam'))+1,"`n  ::ctumeter::Task timing;`n")
+$offset=$slice.IndexOf('bool EncSlice::xProcessCtuTask(')
+$pos=$slice.IndexOf('// process ctu',$offset)
+$end=$slice.IndexOf('if( checkReadyState )',$pos)
+$checks=$slice.Substring($pos,$end-$pos)
+if(([regex]::Matches($checks,'return false;')).Count -ne 4){throw 'CTU dependencies changed'}
+for($n=0;$n -lt 4;$n++){
+    $k=$checks.IndexOf('return false;')
+    $checks=$checks.Remove($k,13).Insert($k,"return currState==CTU_ENCODE ? ctuEncParam->timing.blocked($n) : false;")
+}
+$slice=$slice.Remove($pos,$end-$pos).Insert($pos,$checks)
+$call='encCu.encodeCtu( pic, lineEncRsrc->m_prevQp, ctuPosX, ctuPosY );'
+if(!$slice.Contains($call)){throw 'CTU call'}
+$slice=$slice.Replace($call, 'auto startedCTU=::trace::active ? ::trace::Clock::now() : ::trace::Clock::time_point{};'+[char]10+$call+[char]10+'if(::trace::active)ctuEncParam->timing.finish(slice.poc,ctuRsAddr,startedCTU);')
+Set-Content $sl ('#include "ctumeter.hpp"'+[char]10+$slice)
 $enc='src/source/Lib/EncoderLib/EncCu.cpp'
 $data=Get-Content -Raw $enc
 $at=$data.IndexOf('void EncCu::xCompressCtu(')

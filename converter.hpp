@@ -4,6 +4,7 @@
 #include "candidates.hpp"
 #include "tz.hpp"
 #include "field.hpp"
+#include "ctumeter.hpp"
 #include <future>
 #include <sstream>
 inline void checkCancel(){
@@ -78,7 +79,7 @@ inline json profileReport(){
 inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     checkCancel();
     auto begin=Clock::now();
-    trace::start(opt.profile);
+    trace::start(opt.profile);ctumeter::reset();
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
     field::Session analysis(gpu&&opt.fieldME,opt.fieldFast,opt.fieldAudit);
@@ -201,6 +202,18 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    if(opt.profile){
+        auto& list=ctumeter::records;
+        std::sort(list.begin(),list.end(),[](auto& a,auto& b){return a.wait>b.wait;});
+        auto& dep=e.report["ctu_dependencies"];
+        dep={{"count",ctumeter::total},{"wait_ms",ctumeter::waited},{"encode_ms",ctumeter::encoded},
+             {"left",ctumeter::reasons[0]},{"reference",ctumeter::reasons[1]},{"above",ctumeter::reasons[2]},
+             {"above_right",ctumeter::reasons[3]},{"sampled",list.size()}};
+        for(size_t i=0;i<std::min<size_t>(list.size(),100);i++){
+            auto& s=list[i];
+            dep["longest"].push_back({{"poc",s.poc},{"ctu",s.addr},{"first",s.reason},{"polls",s.polls},{"wait_ms",s.wait},{"encode_ms",s.encode}});
+        }
+    }
     e.report["field"]={{"enabled",field::enabled},{"turbo",field::turbo},{"pictures",fsME.accepted},{"maps",fsME.maps},
         {"busy",fsME.dropped},{"device_local",fsME.local},{"classes",std::vector<uint64_t>(fsME.classes,fsME.classes+4)},{"temporal",fsME.temporal},{"direct",fsME.direct},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
         {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",field::seeds.load()},
