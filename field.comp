@@ -1,0 +1,50 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Planes { uint src[]; };
+layout(std430,binding=1) writeonly buffer Maps { ivec4 outMV[]; };
+layout(push_constant) uniform Params { uint w,h,tag,slots; } p;
+shared int samples[64];
+shared uint scores[64];
+shared ivec2 center;
+shared int still;
+int readPel(uint slot,ivec2 xy){
+    xy=clamp(xy,ivec2(0),ivec2(p.w,p.h)-1);
+    uint i=uint(xy.y)*p.w+uint(xy.x);
+    return bitfieldExtract(int(src[slot*4194304u+(i>>1)]),int(i&1u)*16,16);
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    ivec2 base=ivec2(gl_WorkGroupID.xy)*32+2;
+    uint ref=(p.slots>>(4u+4u*gl_WorkGroupID.z))&15u;
+    samples[lane]=readPel(p.slots&15u,base+4*ivec2(lane%8,lane/8));
+    if(lane==0u)center=ivec2(0);
+    barrier();
+    for(int roundId=0;roundId<3;roundId++){
+        int r=3-roundId, side=2*r+1, stepSize=4>>roundId;
+        int i=int(lane);
+        ivec2 delta=(ivec2(i%side,i/side)-r)*stepSize;
+        ivec2 mv=center+delta;
+        uint sad=0;
+        if(i<side*side){
+            for(int j=0;j<64;j++)
+                sad+=uint(abs(samples[j]-readPel(ref,base+4*ivec2(j%8,j/8)+mv)));
+            if(roundId==0 && i==24)still=int(sad);
+        }
+        // Integer SAD, then prefer the centre, then row-major order.
+        scores[lane]=i<side*side?(sad<<7u)|(i==side*side/2?0u:64u)|lane:0xffffffffu;
+        barrier();
+        for(uint stride=32;stride>0;stride>>=1){
+            if(lane<stride)scores[lane]=min(scores[lane],scores[lane+stride]);
+            barrier();
+        }
+        if(lane==0u){
+            int best=int(scores[0]&63u);
+            center+=(ivec2(best%side,best/side)-r)*stepSize;
+        }
+        barrier();
+    }
+    if(lane==0u){
+        uint idx=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+        outMV[idx]=ivec4(center,int(scores[0]>>7),still);
+    }
+}

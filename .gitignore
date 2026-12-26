@@ -6,6 +6,7 @@
 /build-*/
 /ffmpeg/
 /motion.inc
+/field.inc
 /tz.inc
 /wave.inc
 /filters.inc

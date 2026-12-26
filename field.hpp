@@ -1,0 +1,31 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <atomic>
+#include <vector>
+namespace field {
+struct Plane {const int16_t* p;ptrdiff_t pitch;int poc;};
+struct MV {int x,y,sad,still;};
+struct Stats {
+    uint64_t accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
+    bool local=false,failed=false;
+    double copyMs=0;
+    int sample=-1,reference=-1;
+    unsigned moving=0,cols=0,rows=0;
+    std::vector<MV> preview;
+};
+inline bool enabled=false,turbo=false;
+inline std::atomic<uint64_t> seeds{0},tightened{0},reduced{0},splits{0},fallback{0};
+struct Session {
+    Session(bool on,bool fast,bool audit);
+    ~Session();
+    void finish();
+    Session(const Session&)=delete;
+};
+Stats result();
+bool wanted(int poc);
+void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n);
+void bind(int poc);
+const MV* lookup(int poc,int ref,int x,int y);
+bool quiet(int poc,int x,int y,unsigned w,unsigned h);
+}

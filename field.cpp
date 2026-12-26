@@ -1,0 +1,184 @@
+#include "field.hpp"
+#include "gpu.hpp"
+#include <thread>
+#include <deque>
+#include <condition_variable>
+#include <algorithm>
+#include <climits>
+namespace field {
+namespace {
+constexpr unsigned slots=8,capacity=1u<<23;
+struct Map {
+    unsigned w,h,n;
+    int poc,ref[2];
+    std::vector<MV> data;
+};
+struct Job {
+    std::shared_ptr<Map> map;
+    unsigned id[3]{};
+    std::unique_ptr<int16_t[]> data[3];
+};
+struct Key {int poc=INT_MIN; unsigned w=0,h=0; uint64_t age=0;};
+struct State {
+    std::mutex mu;
+    std::condition_variable ready;
+    std::thread worker;
+    std::deque<Job> queue;
+    std::shared_ptr<Map> maps[32];
+    Key keys[slots];
+    std::atomic<int> pending[64];
+    bool stop=false,audit=false;
+    std::atomic<bool> failed{false};
+    std::atomic<uint64_t> dropped{0};
+    Stats stats;
+    State(){for(auto& x:pending)x=INT_MIN;}
+};
+std::unique_ptr<State> state;
+thread_local std::shared_ptr<Map> current;
+static_assert(sizeof(MV)==16);
+void verify(const Map& m,unsigned list,unsigned index,const int16_t* a,const int16_t* b){
+    int cols=(m.w+31)/32,ox=int(index%cols)*32+2,oy=int(index/cols)*32+2;
+    auto at=[&](const int16_t* p,int x,int y){
+        return int(p[std::clamp(y,0,int(m.h)-1)*m.w+std::clamp(x,0,int(m.w)-1)]);
+    };
+    MV best{};
+    for(int radius=3,step=4;radius>0;--radius,step/=2){
+        int cx=best.x,cy=best.y;
+        best.sad=INT_MAX;
+        for(int dy=-radius;dy<=radius;dy++)for(int dx=-radius;dx<=radius;dx++){
+            int x=cx+dx*step,y=cy+dy*step,cost=0;
+            for(int j=0;j<32;j+=4)for(int i=0;i<32;i+=4)
+                cost+=std::abs(at(a,ox+i,oy+j)-at(b,ox+i+x,oy+j+y));
+            if(!x&&!y)best.still=cost;
+            if(cost<best.sad||(cost==best.sad&&!dx&&!dy)){
+                best.x=x;best.y=y;best.sad=cost;
+            }
+        }
+    }
+    auto got=m.data[list*cols*((m.h+31)/32)+index];
+    ++state->stats.checked;
+    if(got.x!=best.x||got.y!=best.y||got.sad!=best.sad||got.still!=best.still)++state->stats.wrong;
+}
+void work(){
+    auto& s=*state;
+    try{
+        static const uint32_t code[]=
+#include "field.inc"
+        ;
+        motionvk::Engine engine(false,code,sizeof(code));
+        auto& v=trace::vkdata;
+        v.gpu=engine.name;v.setup=engine.setupMs;
+        s.stats.local=engine.input.local;
+        std::unique_ptr<int16_t[]> shadow[slots];
+        for(;;){
+            Job j;
+            {
+                std::unique_lock<std::mutex> lock(s.mu);
+                s.ready.wait(lock,[&]{return s.stop||!s.queue.empty();});
+                if(s.queue.empty())break;
+                j=std::move(s.queue.front());s.queue.pop_front();
+            }
+            auto& m=*j.map;
+            auto start=trace::Clock::now();
+            unsigned packed=0,cols=(m.w+31)/32,rows=(m.h+31)/32;
+            for(unsigned i=0;i<=m.n;i++){
+                unsigned id=j.id[i];packed|=id<<(4*i);
+                if(!j.data[i]){++s.stats.hits;continue;}
+                auto bytes=size_t(m.w)*m.h*2;
+                std::memcpy(static_cast<int16_t*>(engine.input.ptr)+capacity*id,j.data[i].get(),bytes);
+                s.stats.bytes+=bytes;++s.stats.uploads;
+                if(s.audit)shadow[id]=std::move(j.data[i]);
+            }
+            v.upload+=trace::elapsed(start);
+            engine.dispatch(cols,rows,m.n,{m.w,m.h,65534,packed},v);
+            start=trace::Clock::now();
+            m.data.resize(cols*rows*m.n);
+            std::memcpy(m.data.data(),engine.output.ptr,m.data.size()*sizeof(MV));
+            v.download+=trace::elapsed(start);
+            ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;
+            engine.calls++;engine.blocks+=m.data.size();engine.ms=v.submitWait;
+            if(s.audit)for(unsigned l=0;l<m.n;l++){
+                auto first=m.data.begin()+l*cols*rows,last=first+cols*rows;
+                unsigned moving=unsigned(std::count_if(first,last,[](MV a){return a.x||a.y;}));
+                auto& stats=s.stats;
+                if(stats.sample<0||moving>stats.moving){
+                    stats.sample=m.poc;stats.reference=m.ref[l];stats.moving=moving;
+                    stats.cols=cols;stats.rows=rows;stats.preview.assign(first,last);
+                }
+                for(unsigned k=0;k+1<cols*rows;k+=cols*rows<=512?1:127)
+                    verify(m,l,k,shadow[j.id[0]].get(),shadow[j.id[l+1]].get());
+                verify(m,l,cols*rows-1,shadow[j.id[0]].get(),shadow[j.id[l+1]].get());
+            }
+            std::atomic_store(&s.maps[unsigned(m.poc)%32],std::move(j.map));
+        }
+    }catch(const std::exception& e){s.failed=true;std::fprintf(stderr,"Field: %s\n",e.what());}
+}
+}
+Session::Session(bool on,bool fast,bool audit){
+    current.reset();seeds=0;tightened=0;reduced=0;splits=0;fallback=0;
+    enabled=on;turbo=on&&fast;
+    if(!enabled)return;
+    state=std::make_unique<State>();state->audit=audit;
+    state->worker=std::thread(work);
+}
+void Session::finish(){
+    if(!state||!state->worker.joinable())return;
+    {std::lock_guard<std::mutex> lock(state->mu);state->stop=true;}
+    state->ready.notify_one();state->worker.join();
+}
+Session::~Session(){finish();enabled=turbo=false;state.reset();current.reset();}
+Stats result(){
+    if(!state)return {};
+    auto t=state->stats;t.dropped=state->dropped.load();t.failed=state->failed.load();return t;
+}
+bool wanted(int poc){return !state->failed&&state->pending[unsigned(poc)%64]!=poc;}
+void submit(unsigned w,unsigned h,Plane original,const Plane* refs,unsigned n){
+    if(!n||!w||!h||w>8192||h>8192||uint64_t(w)*h>capacity||n>2)return;
+    auto& s=*state;
+    auto start=trace::Clock::now();
+    std::unique_lock<std::mutex> lock(s.mu,std::try_to_lock);
+    if(!lock||s.queue.size()>=3){++s.dropped;return;}
+    if(!wanted(original.poc))return;
+    try{
+        Job j;
+        j.map=std::make_shared<Map>();
+        auto& m=*j.map;m.w=w;m.h=h;m.n=n;m.poc=original.poc;
+        // Slots follow FIFO execution order. A hit can reference a queued upload.
+        // The producer only writes private snapshots, never in-flight VRAM.
+        for(unsigned i=0;i<=n;i++){
+            auto plane=i?refs[i-1]:original;
+            if(i)m.ref[i-1]=plane.poc;
+            unsigned first=i?2:0,last=i?slots:2,id=first;
+            for(unsigned k=first;k<last;k++){
+                const auto& key=s.keys[k];
+                if(key.poc==plane.poc&&key.w==w&&key.h==h){id=k;break;}
+                if(key.age<s.keys[id].age)id=k;
+            }
+            j.id[i]=id;
+            auto& key=s.keys[id];
+            if(key.poc!=plane.poc||key.w!=w||key.h!=h){
+                auto* dst=new int16_t[w*h];j.data[i].reset(dst);
+                for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,plane.p+y*plane.pitch,w*2);
+            }
+            key={plane.poc,w,h,1+s.stats.accepted};
+        }
+        s.queue.push_back(std::move(j));++s.stats.accepted;
+        s.pending[unsigned(original.poc)%64]=original.poc;
+        s.stats.copyMs+=trace::elapsed(start);
+        lock.unlock();s.ready.notify_one();
+    }catch(...){s.failed=true;}
+}
+void bind(int poc){current=std::atomic_load(&state->maps[unsigned(poc)%32]);}
+const MV* lookup(int poc,int ref,int x,int y){
+    auto m=current.get();
+    if(!m||m->poc!=poc||unsigned(x)>=m->w||unsigned(y)>=m->h)return nullptr;
+    for(unsigned i=0;i<m->n;i++)if(m->ref[i]==ref||ref==INT_MIN)
+        return &m->data[(i*((m->h+31)/32)+y/32)*((m->w+31)/32)+x/32];
+    return nullptr;
+}
+bool quiet(int poc,int x,int y,unsigned w,unsigned h){
+    if(w>32||h>32||w<8||h<8||x/32!=(x+int(w)-1)/32||y/32!=(y+int(h)-1)/32)return false;
+    auto p=lookup(poc,INT_MIN,x,y);
+    return p&&p->sad<=512&&p->still<=768;
+}
+}

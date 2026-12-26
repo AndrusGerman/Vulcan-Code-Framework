@@ -3,6 +3,7 @@
 #include "filters.hpp"
 #include "candidates.hpp"
 #include "tz.hpp"
+#include "field.hpp"
 #include <future>
 #include <sstream>
 inline void checkCancel(){
@@ -79,7 +80,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto begin=Clock::now();
     trace::start(opt.profile);
     trace::batches.clear();
-    trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz;
+    trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
+    field::Session analysis(gpu&&opt.fieldME,opt.fieldFast,opt.fieldAudit);
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&opt.frameCache;
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
@@ -170,6 +172,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     }
     auto& v=trace::vkdata;
     scheduler.finish();
+    analysis.finish();
+    auto fsME=field::result();
+    if(field::enabled){
+        require(!fsME.failed&&!fsME.wrong&&(!opt.fieldAudit||fsME.checked),"Error de preanalisis Vulkan");
+        cout<<"Campo "<<fsME.maps<<" mapas, "<<v.calls<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
+    }
     if(filterInit.valid())filterInit.get();
     auto tz=raster::snapshot();
     if(raster::active){
@@ -179,12 +187,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         require(!tz.failed&&!tz.mismatch&&(!opt.audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
         if(!v.calls&&!opt.audit&&opt.mode!="auto")cout<<"Sin barridos elegibles, se uso SIMD."<<endl;
         else require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
-    }else if(gpu)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
+    }else if(gpu&&!opt.fieldME)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
     uint8_t digest[32];av_sha_final(hash.get(),digest);
     ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
     e.hash=hexstr.str();e.first=d.first;
     double wall=elapsed(begin);
-    e.report={{"mode",gpu?(opt.tz&&!v.calls?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+    e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!v.calls?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
@@ -193,6 +201,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    e.report["field"]={{"enabled",field::enabled},{"turbo",field::turbo},{"pictures",fsME.accepted},{"maps",fsME.maps},
+        {"busy",fsME.dropped},{"device_local",fsME.local},{"uploads",fsME.uploads},{"hits",fsME.hits},{"bytes",fsME.bytes},
+        {"snapshot_ms",fsME.copyMs},{"checked",fsME.checked},{"wrong",fsME.wrong},{"seeds",field::seeds.load()},
+        {"tighter",field::tightened.load()},{"fallback",field::fallback.load()},{"short_scans",field::reduced.load()},{"split_skips",field::splits.load()}};
+    if(!fsME.preview.empty()){
+        auto& map=e.report["field"]["preview"];
+        map={{"poc",fsME.sample},{"reference",fsME.reference},{"cols",fsME.cols},{"rows",fsME.rows},{"moving",fsME.moving}};
+        auto& vectors=map["vectors"];vectors=json::array();
+        for(auto mv:fsME.preview)vectors.push_back({mv.x,mv.y,mv.sad,mv.still});
+    }
     auto& policy=filters::stripePolicy;
     auto stripe=filters::stripes;
     if(gpu&&opt.stripes){

@@ -3,7 +3,27 @@ $data=Get-Content -Raw $enc
 $at=$data.IndexOf('void EncCu::xCompressCtu(')
 if($at -lt 0){throw 'CTU layout'}
 $data=$data.Insert($data.IndexOf('{',$at)+1,"`n  ::raster::Region regionPlan(cs.slice->poc,ctuRsAddr);`n")
-Set-Content $enc ('#include "tz.hpp"'+"`n"+$data)
+$data=$data.Insert($data.IndexOf('{',$at)+1,(Get-Content field-ctu.inc -Raw)+"`n")
+$endSplit='  return m_pcEncCfg->m_qtbttSpeedUp <= 1 || !!cuECtx.doMoreSplits;'
+$splitPos=$data.IndexOf($endSplit,$data.IndexOf('bool EncCu::xTrySplit('))
+if($splitPos -lt 0){throw 'Split layout'}
+$data=$data.Insert($splitPos,@'
+  // Turbo only. Never suppress mandatory splits, chroma or the sole valid mode.
+  if(::field::turbo && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==CH_L &&
+     (split==CU_QUAD_SPLIT||split==CU_TRIH_SPLIT||split==CU_TRIV_SPLIT||split==CU_HORZ_SPLIT||split==CU_VERT_SPLIT) &&
+     bestCS && bestCS->cost!=MAX_DOUBLE && bestCS->cus.size()==1 && bestCU && !bestCU->rootCbf && !slice.isIntra() &&
+     (m_pcEncCfg->m_qtbttSpeedUp<=1 || cuECtx.doMoreSplits)){
+    auto pos=partitioner.currArea().lumaPos();
+    if(::field::quiet(slice.poc,pos.x,pos.y,width,partitioner.currArea().lumaSize().height)){
+      if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
+      if(split==CU_HORZ_SPLIT)cuECtx.didHorzSplit=false;
+      if(split==CU_VERT_SPLIT)cuECtx.didVertSplit=false;
+      ++::field::splits;return false;
+    }
+  }
+
+'@)
+Set-Content $enc ('#include "field.hpp"'+"`n"+'#include "tz.hpp"'+"`n"+$data)
 $file='src/source/Lib/EncoderLib/InterSearch.cpp'
 $hdr='src/source/Lib/EncoderLib/InterSearch.h'
 $decl=Get-Content $hdr -Raw
@@ -77,4 +97,4 @@ const auto vectorPrice=m_pcRdCost->getCostOfVectorWithPredictor(cMvTest.hor,cMvT
     if(::raster::inter && iFrac==1 && vectorPrice>=uiDistBest)continue;
     Distortion distNoMv;
 '@)
-Set-Content $file ('#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)
+Set-Content $file ('#include "field.hpp"'+"`n"+'#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)

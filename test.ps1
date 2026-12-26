@@ -143,5 +143,14 @@ foreach($variant in 'dense','frequent'){
     if(!$pair.identical -or !$grid.dense -or $grid.checked -lt 1 -or $grid.checked -ne $grid.candidates -or $grid.errors -or $pair.runs[0].sha256 -ne $r.runs[0].sha256){throw "Paridad $variant"}
     if($grid.used_ahead -gt $grid.ahead -or $grid.cross_trials[0] -eq 0 -or $grid.cross_trials[1] -eq 0){throw "Predicciones $variant"}
 }
+& $exe $src "$dir/field.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --flujo --auditar-campo --sin-perfil
+if($LASTEXITCODE){throw 'Campo exacto'}
+$pair=Get-Content -Raw "$dir/field.json"|ConvertFrom-Json
+$f=$pair.runs[1].field
+if(!$pair.identical -or $pair.runs[0].sha256 -ne $r.runs[0].sha256 -or !$f.enabled -or $f.turbo -or !$f.maps -or $f.checked -ne $pair.runs[1].gpu.blocks -or $f.wrong -or $f.short_scans -or $f.split_skips){throw 'Campo exacto o mapa incompleto'}
+& $exe $src "$dir/turbo.mkv" --modo vulkan --qp 30 --segundos 2 --inicio 0.5 --hilos 4 --flujo --campo-turbo --sin-perfil
+if($LASTEXITCODE){throw 'Campo turbo'}
+$fast=(Get-Content -Raw "$dir/turbo.json"|ConvertFrom-Json).runs[0]
+if(!$fast.field.turbo -or !$fast.field.pictures -or $fast.frames -ne 48){throw 'Campo turbo incompleto'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

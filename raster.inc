@@ -36,6 +36,38 @@
       // The bit price is separable before applying lambda. Keep the original
       // row-major order, including candidates tied across row boundaries.
       if(cols<8 || rows<4)return false;
+      // A coarse field is only a hint. Re-price four legal grid points on
+      // the actual VVenC buffers (including weighting and subsampling).
+      Distortion ceiling=cStruct.uiBestSad;
+      if(::field::enabled){
+        auto pos=cu.lumaPos();
+        const auto* mv=::field::lookup(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
+          pos.x+int(org.width)/2,pos.y+int(org.height)/2);
+        if(!mv)++::field::fallback;
+        else{
+          ++::field::seeds;
+          const int ix=std::clamp((mv->x-range.left)/spacing,0,int(cols)-2);
+          const int iy=std::clamp((mv->y-range.top)/spacing,0,int(rows)-2);
+          const Pel* four[4];
+          TZCandidate nearMV[4];
+          for(int k=0;k<4;k++){
+            int x=range.left+(ix+(k&1))*spacing,y=range.top+(iy+(k>>1))*spacing;
+            four[k]=cStruct.piRefY+ptrdiff_t(y)*cStruct.iRefStride+x;
+            nearMV[k]={x,y,m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift),unsigned(spacing),0};
+          }
+          auto full=m_cDistParam;full.maximumDistortionForEarlyExit=MAX_DISTORTION;
+          Distortion sad[4];full.sadFourPositions(full,four,sad);
+          for(int k=0;k<4;k++)ceiling=std::min(ceiling,sad[k]+nearMV[k].mvCost);
+          if(::field::turbo && mv->sad<=1024 && org.width<=32 && org.height<=32){
+            for(int k=0;k<4;k++)xTZAcceptIfBetter(cStruct,nearMV[k],sad[k]);
+            ++::field::reduced;return true;
+          }
+          if(ceiling<cStruct.uiBestSad){
+            ++::field::tightened;
+            m_cDistParam.maximumDistortionForEarlyExit=ceiling+1;
+          }
+        }
+      }
       unsigned xb[768];
       for(unsigned i=0;i<cols;++i)
         xb[i]=m_pcRdCost->getBitsOfVectorHor(range.left+int(i)*spacing,cStruct.imvShift);
@@ -72,7 +104,7 @@
             i+=3;continue;
           }
           const auto price=m_pcRdCost->getCost(xb[i]+yb);
-          if(price>=best)continue;
+          if(price>=best||price>ceiling)continue;
           int x=range.left+int(i)*spacing;
           pending[len]={x,y,price,unsigned(spacing),0};
           refs[len++]=row+x;
@@ -82,7 +114,7 @@
             m_cDistParam.sadFourPositions(m_cDistParam,refs,sad);
             for(int j=0;j<4;++j){
               auto cost=sad[j]+pending[j].mvCost;
-              if(cost<best){
+              if(cost<=ceiling&&cost<best){
                 best=cost;bestSad=sad[j];winner=pending[j];
                 m_cDistParam.maximumDistortionForEarlyExit=best;
               }
@@ -91,6 +123,7 @@
           }
         }
       }
+      if(::field::enabled)m_cDistParam.maximumDistortionForEarlyExit=best;
       if(best<cStruct.uiBestSad)xTZAcceptIfBetter(cStruct,winner,bestSad);
       for(unsigned j=0;j<len;++j)m_tzQueue[j]=pending[j];
       m_tzQueued=int(len);
