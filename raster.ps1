@@ -93,7 +93,7 @@ $stop=$text.IndexOf('    if( bFirstSearchStop',$before)
 $text=$text.Insert($stop,@'
     // Once a full scan is indicated, start it while larger radii
     // are still being tested. Never speculate across a zero reset.
-    if(::raster::dense && !prepared && iDist>=iRaster && iDist<iSearchRange &&
+    if((::raster::dense||(::coop::enabled&&!::raster::audit)) && !prepared && iDist>=iRaster && iDist<iSearchRange &&
        cStruct.uiBestDistance>=unsigned(iRaster) && !(bNewZeroNeighbourhoodTest&&bTestZeroVector&&!bBestCandidateZero))
       tryRaster(sr,iRaster,true);
 
@@ -104,7 +104,7 @@ if($zero -lt 0 -or $zero -ge $at){throw 'Zero diamond layout'}
 $text=$text.Insert($zero,@'
         // The second diamond is now past its small radii. Larger
         // displacements can still win without shrinking this grid.
-        if(::raster::dense && !prepared && iDist>=iRaster && iDist<(iSearchRange>>1)
+        if((::raster::dense||(::coop::enabled&&!::raster::audit)) && !prepared && iDist>=iRaster && iDist<(iSearchRange>>1)
             && cStruct.uiBestDistance>=unsigned(iRaster))
           tryRaster(sr,iRaster,true);
 
@@ -115,7 +115,7 @@ if($point -lt 0 -or $point -ge $at){throw 'Refinement layout'}
 $text=$text.Insert($point,@'
   // The remaining two-point refinement can only assign distances
   // 0 or 2, both below the raster spacing (5 or 8).
-  if(::raster::dense && !prepared && bUseAdaptiveRaster && cStruct.uiBestDistance==1){
+  if((::raster::dense||(::coop::enabled&&!::raster::audit)) && !prepared && bUseAdaptiveRaster && cStruct.uiBestDistance==1){
     SearchRange reduced=sr;
     reduced.left/=2;reduced.right/=2;reduced.top/=2;reduced.bottom/=2;
     tryRaster(reduced,iRaster+1,true);
@@ -150,4 +150,4 @@ const auto vectorPrice=m_pcRdCost->getCostOfVectorWithPredictor(cMvTest.hor,cMvT
     if(::raster::inter && iFrac==1 && vectorPrice>=uiDistBest)continue;
     Distortion distNoMv;
 '@)
-Set-Content $file ('#include "field.hpp"'+"`n"+'#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)
+Set-Content $file ('#include "field.hpp"'+"`n"+'#include "coop.hpp"'+"`n"+'#include <emmintrin.h>'+"`n"+'#include "tz.hpp"'+"`n"+$text)

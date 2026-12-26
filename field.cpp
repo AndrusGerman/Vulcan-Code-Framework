@@ -1,4 +1,5 @@
 #include "field.hpp"
+#include "coop.hpp"
 #include "gpu.hpp"
 #include "partition.hpp"
 #include <thread>
@@ -111,7 +112,9 @@ void work(){
             std::lock_guard<std::mutex> lock(s.mu);
             s.mapped=static_cast<int16_t*>(engine.input.ptr);
         }
-        auto& v=trace::vkdata;
+        // The TZ lanes own vkdata in concurrent mode.
+        trace::Vulkan separate{};
+        auto& v=coop::enabled?separate:trace::vkdata;
         v.gpu=engine.name;v.setup=engine.setupMs;
         s.stats.local=engine.input.local;
         std::unique_ptr<int16_t[]> shadow[slots];
@@ -238,7 +241,9 @@ void work(){
                 ++s.stats.scenes[m.mode];
             }
             v.download+=trace::elapsed(start);
-            ++v.calls;v.blocks+=m.data.size();s.stats.maps+=m.n;++s.stats.fanout[m.n-1];
+            ++v.calls;v.blocks+=m.data.size();
+            s.stats.sends=v.calls;s.stats.blocks=v.blocks;s.stats.shaderMs=v.device;
+            s.stats.maps+=m.n;++s.stats.fanout[m.n-1];
             engine.calls++;engine.blocks+=m.data.size();engine.ms=v.submitWait;
             if(s.audit)for(unsigned l=0;l<m.n;l++){
                 auto first=m.data.begin()+l*cols*rows,last=first+cols*rows;

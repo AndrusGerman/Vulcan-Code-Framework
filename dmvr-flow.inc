@@ -6,8 +6,7 @@
     uint64_t centres[64];
     bool prepareTail=::filters::flow && bd==10 && dx<=16 && dy<=16 &&
       distParam.subShift==1 && blocks>=16 && blocks<=64 && !::coop::local.exhausted;
-    if(prepareTail && !::coop::claim(cu.slice->poc,true))::coop::local.exhausted=true;
-    if(prepareTail && !::coop::local.exhausted){
+    if(prepareTail){
       auto dp=distParam;
       for(int i=blocks/4;i<blocks;++i){
         const int offset=(i/nx)*dy*bilinearBufStride+(i%nx)*dx;
@@ -17,7 +16,13 @@
         initial-=initial>>2;
         centres[i]=initial;
         ::filters::Probe quota;
-        if(initial<uint64_t(dx*dy)||!quota.take(::filters::meters[::filters::Dmvr]))continue;
+        if(initial<uint64_t(dx*dy))continue;
+        if(!packet&&!::coop::claim(cu.slice->poc,true)){
+          ::coop::local.exhausted=true;
+          prepareTail=false;
+          break;
+        }
+        if(!quota.take(::filters::meters[::filters::Dmvr]))continue;
         if(!packet)packet=std::make_shared<::filters::Packet>(::filters::Dmvr);
         std::vector<int16_t> input;
         input.reserve(2*(dx+4)*(dy+4)+2);
@@ -30,4 +35,4 @@
         ::filters::send(packet);
         if(::coop::enabled&&!packet->done.load()&&::coop::help(true))++::coop::lead;
       }
-    }else prepareTail=false;
+    }

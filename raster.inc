@@ -39,7 +39,7 @@
       // A coarse field is only a hint. Re-price four legal grid points on
       // the actual VVenC buffers (including weighting and subsampling).
       Distortion ceiling=cStruct.uiBestSad;
-      if(::field::enabled && (!::field::adaptive||::field::policy(cu.slice->poc)!=2)){
+      if(::field::enabled && (!::coop::enabled || cols*rows>=512) && (!::field::adaptive||::field::policy(cu.slice->poc)!=2)){
         auto pos=cu.lumaPos();
         const auto* mv=::field::lookup(cu.slice->poc,cu.slice->getRefPic(refPicList,iRefIdxPred)->poc,
           pos.x+int(org.width)/2,pos.y+int(org.height)/2);

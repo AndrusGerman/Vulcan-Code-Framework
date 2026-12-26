@@ -86,13 +86,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
     field::adaptive=gpu&&opt.scenes;
     field::planner=gpu&&opt.planner;field::planQP=opt.qp;
-    field::Session analysis(gpu&&opt.fieldME,opt.fieldFast,opt.fieldAudit);
+    coop::reset(gpu&&opt.continuous,opt.pictureQuota);
+    field::Session analysis(gpu&&(opt.fieldME||opt.continuous),opt.fieldFast,opt.fieldAudit||(coop::enabled&&opt.audit));
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
-    raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&opt.frameCache;
+    raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous);
     raster::reset();raster::active=gpu&&opt.tz;raster::audit=opt.audit;
-    raster::perPicture=opt.perPicture;
+    raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
     raster::batchLimit=opt.batch;
-    raster::hierarchical=opt.hierarchy;raster::slots=opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
+    raster::hierarchical=opt.hierarchy;raster::slots=coop::enabled?1:opt.slots;raster::threshold=opt.tzMin;raster::limit=opt.tzLimit;
     for(auto& n:filters::dispatches)n=0;
     filters::stripePolicy.reset();
     filters::narrowStripe=opt.narrow;
@@ -188,7 +189,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto fsME=field::result();
     if(field::enabled){
         require(!fsME.failed&&!fsME.wrong&&(!opt.fieldAudit||fsME.checked),"Error de preanalisis Vulkan");
-        cout<<"Campo "<<fsME.maps<<" mapas, "<<v.calls<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
+        cout<<"Campo "<<fsME.maps<<" mapas, "<<fsME.sends<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
     }
     if(filterInit.valid())filterInit.get();
     auto tz=raster::snapshot();
@@ -256,6 +257,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
     const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    if(coop::enabled){
+        e.report["continuous"]={{"budget",opt.pictureQuota},{"tz_help",coop::tzHelp.load()},
+            {"dmvr_help",coop::dmvrHelp.load()},{"tz_park",coop::tzPark.load()},{"dmvr_park",coop::dmvrPark.load()},
+            {"dmvr_cross",coop::cross.load()},{"dmvr_ahead",coop::lead.load()},{"frame_dispatch",fsME.sends},
+            {"frame_blocks",fsME.blocks},{"frame_shader_ms",fsME.shaderMs},
+            {"dispatch_total",v.calls+fsME.sends+filters::dispatches[filters::Dmvr]+filters::dispatches[filters::SaoAll]}};
+    }
     if(opt.batched&&gpu){
         const auto& p=filters::perf;
         require(p.yielded==p.resumed,"SAO pendiente");
@@ -283,9 +291,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     if(filters::resident)require(filters::uploaded>0,"No hay referencias completas en VRAM");
     auto counts=trace::counts();
     e.report["tz_gpu"]={{"enabled",raster::active},{"min",opt.tzMin},{"limit",opt.tzLimit},
-        {"cross_trials",tz.probes},{"cross_improved",tz.better},{"cross_matched",tz.correct},{"ahead",tz.ahead},{"used_ahead",tz.usedAhead},{"dense",raster::dense},{"frame_uploads",tz.uploads},{"frame_grids",tz.residentGrids},{"inter",raster::inter},{"multi_ctu_batches",tz.distinctBatches},{"empty_groups_saved",tz.paddedSaved},{"ctu_planned",tz.planned},{"ctu_selected",tz.regional},{"concurrent_pictures",tz.parallelPictures},{"speculative_candidates",tz.guesses},{"multi_batches",tz.multi},{"grouped_regions",tz.regions},{"timeline",tz.timeline},{"subgroup32",tz.wave},{"simd_busy",tz.bypass},{"per_picture",opt.perPicture},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
+        {"cross_trials",tz.probes},{"cross_improved",tz.better},{"cross_matched",tz.correct},{"ahead",tz.ahead},{"used_ahead",tz.usedAhead},{"dense",raster::dense},{"frame_uploads",tz.uploads},{"frame_grids",tz.residentGrids},{"inter",raster::inter},{"multi_ctu_batches",tz.distinctBatches},{"empty_groups_saved",tz.paddedSaved},{"ctu_planned",tz.planned},{"ctu_selected",tz.regional},{"concurrent_pictures",tz.parallelPictures},{"speculative_candidates",tz.guesses},{"multi_batches",tz.multi},{"grouped_regions",tz.regions},{"timeline",tz.timeline},{"subgroup32",tz.wave},{"simd_busy",tz.bypass},{"per_picture",raster::perPicture},{"pictures",tz.frames},{"grids",tz.grids},{"candidates",tz.candidates},{"peak_grids",tz.peak},{"input_bytes",tz.inputBytes},
         {"output_bytes",tz.outputBytes},{"cached_readback",tz.cached},{"worker_ms",tz.waitedMs},{"checked",tz.audited},
-        {"hierarchy",opt.hierarchy},{"pruned",tz.pruned},{"slots",opt.slots},{"overlapping_batches",tz.parallel},{"reuse_bytes",tz.saved},{"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};
+        {"hierarchy",opt.hierarchy},{"pruned",tz.pruned},{"slots",raster::slots},{"overlapping_batches",tz.parallel},{"reuse_bytes",tz.saved},{"row_hits",tz.hits},{"row_misses",tz.misses},{"device_local",tz.local},{"errors",tz.mismatch},{"histogram",tz.histogram}};
     e.report["tz_sad"]={{"single_calls",counts.single},{"four_calls",counts.four},{"candidates",counts.single+4*counts.four}};
     trace::active=false;
     cout<<e.report["mode"]<<" "<<d.n<<" frames, "<<wall/1000<<" s, "<<d.n*1000/wall<<" fps"<<endl;

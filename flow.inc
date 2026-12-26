@@ -53,7 +53,7 @@ void pump(){
 bool Packet::consume(){
     auto start=Probe::Clock::now();
     if(kind==Dmvr&&coop::enabled){
-        for(unsigned i=0;i<8&&!done.load();i++)if(!coop::help(true))break;
+        for(unsigned i=0;i<16&&!done.load();i++)if(!coop::help(true))break;
         if(!done.load())++coop::dmvrPark;
     }
     std::unique_lock<std::mutex> guard(lock);

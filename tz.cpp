@@ -79,6 +79,10 @@ struct Slot {
     // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
     struct Frame {uint64_t pass=0,pinned=0,last=0;int poc=0;const int16_t* ptr=nullptr;};
     Frame frames[4]{};
+    // Resident reconstructed planes. In nonhierarchical mode only populate
+    // the requested scanlines. Validity follows slot identity and pass.
+    struct Span {unsigned begin=0,end=0;};
+    Span valid[4][2304]{};
     // Bounded frequency sketch, aged every 512 eligible windows.
     struct Counter {uint64_t pass=0;int poc=0;unsigned uses=0;};
     Counter frequency[128]{};
@@ -111,6 +115,32 @@ struct Slot {
         if(id<0)return 0;
         Frame& f=frames[id];
         unsigned base=(16u+12u*id)<<20;
+        if(coop::enabled&&!hierarchical){
+            if(f.pass!=passId||f.ptr!=g.frame||f.poc!=g.refPOC){
+                std::fill_n(valid[id],2304,Span{});
+                f.pass=passId;f.ptr=g.frame;f.poc=g.refPOC;
+                ++r.uploads;
+            }
+            const unsigned a=unsigned(x),b=a+width;
+            for(unsigned row=unsigned(y);row<y+height;row++){
+                auto& v=valid[id][row];
+                auto copy=[&](unsigned lo,unsigned hi){
+                    if(hi<=lo)return;
+                    std::memcpy(data+base+4096*row+lo,g.frame+row*g.refPitch+lo,2*(hi-lo));
+                    r.input+=2*(hi-lo);
+                };
+                if(a>=v.end||b<=v.begin){
+                    copy(a,b);v={a,b};
+                }else{
+                    copy(a,v.begin);copy(v.end,b);
+                    r.saved+=2*(std::min(b,v.end)-std::max(a,v.begin));
+                    v={std::min(a,v.begin),std::max(b,v.end)};
+                }
+            }
+            f.last=f.pinned=rows.epoch;
+            ++r.residentGrids;
+            return base+unsigned(y*4096+x);
+        }
         if(f.pass!=passId||f.ptr!=g.frame||f.poc!=g.refPOC){
             // Cold references stay on the validated row cache.
             if(dense && (heat(g.refPOC)<96 || (f.pass==passId && heat(g.refPOC)<=heat(f.poc))))return 0;
@@ -170,7 +200,7 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
-    const bool pack=inter && engine.wave && !hierarchical && base<=65535;
+    const bool pack=(inter||coop::enabled) && engine.wave && !hierarchical && base<=65535;
     if(pack)r.padded=largest*n-base;
     engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,pack?base:0u);
     auto read=trace::Clock::now();
@@ -216,7 +246,7 @@ void runLane(unsigned slot){
         work.wait(lk,[]{return stopping||stats.failed||!queue.empty();});
         if(stopping||stats.failed)return;
         // Busy collect briefly, never wait for another CTU indefinitely.
-        const auto deadline=trace::Clock::now()+std::chrono::microseconds(dense?165:inter?12:52);
+        const auto deadline=trace::Clock::now()+std::chrono::microseconds(coop::enabled?0:dense?165:inter?12:52);
         while(queue.size()<std::min(dense?6u:4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
             lk.unlock();std::this_thread::yield();lk.lock();
         }
@@ -380,7 +410,7 @@ bool Request::consume(){
     auto start=trace::Clock::now();
     std::unique_lock<std::mutex> lk(mu);
     if(coop::enabled){
-        for(unsigned i=0;i<8&&!done;i++){
+        for(unsigned i=0;i<24&&!done;i++){
             lk.unlock();
             bool useful=coop::help(false);
             lk.lock();

@@ -22,6 +22,8 @@ struct Stats {
     uint64_t classes[4]{};
     uint64_t scenes[3]{};
     uint64_t fanout[4]{};
+    uint64_t sends=0,blocks=0;
+    double shaderMs=0;
     uint64_t temporal=0,direct=0,accepted=0,dropped=0,maps=0,uploads=0,hits=0,bytes=0,checked=0,wrong=0;
     bool blackwell=false,local=false,failed=false;
     double copyMs=0;
