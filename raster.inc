@@ -8,7 +8,7 @@
     unsigned rows=unsigned((range.bottom-range.top)/spacing+1);
     if(cols>768 || rows>768)return false;
     // Dispatch large grids only. Preserve the SIMD path for every skipped grid.
-    if(!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc)){
+    auto scanCPU=[&](int lastRow){
       // The bit price is separable before applying lambda. Keep the original
       // row-major order, including candidates tied across row boundaries.
       if(cols<8 || rows<4)return false;
@@ -20,7 +20,7 @@
       unsigned len=0;
       Distortion best=cStruct.uiBestSad,bestSad=0;
       TZCandidate winner{};
-      for(int y=range.top;y<=range.bottom;y+=spacing){
+      for(int y=range.top;y<=lastRow;y+=spacing){
         const auto yb=m_pcRdCost->getBitsOfVectorVer(y,cStruct.imvShift);
         const Pel* row=cStruct.piRefY+ptrdiff_t(y)*cStruct.iRefStride;
         for(unsigned i=0;i<cols;++i){
@@ -72,8 +72,14 @@
       m_tzQueued=int(len);
       xTZSearchFlush(cStruct);
       return true;
-    }
-    ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(range.top)*cStruct.iRefStride+range.left,
+    };
+    if(!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc))return scanCPU(range.bottom);
+    // Start the suffix first. Resolve the prefix on this worker while the
+    // queue is running. Strict comparison preserves the earlier winner.
+    unsigned prefix=::raster::inter && cols>=8 && rows>=8 ? rows/2 : 0;
+    int gpuTop=range.top+int(prefix)*spacing;
+    rows-=prefix;
+    ::raster::Grid job{org.buf, cStruct.piRefY+ptrdiff_t(gpuTop)*cStruct.iRefStride+range.left,
       org.stride,cStruct.iRefStride,unsigned(org.width),unsigned(org.height),cols,rows,
       unsigned(spacing),unsigned(m_cDistParam.subShift),unsigned(DISTORTION_PRECISION_ADJUSTMENT(m_cDistParam.bitDepth)),cu.slice->poc};
     if(cStruct.stableFrame){
@@ -83,7 +89,7 @@
     }
     job.ctu=::raster::currentCTU();
     for(unsigned x=0;x<cols;x++)job.xb[x]=m_pcRdCost->getBitsOfVectorHor(range.left+int(x)*spacing,cStruct.imvShift);
-    for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(range.top+int(y)*spacing,cStruct.imvShift);
+    for(unsigned y=0;y<rows;y++)job.yb[y]=m_pcRdCost->getBitsOfVectorVer(gpuTop+int(y)*spacing,cStruct.imvShift);
     for(unsigned i=0;i<=128;i++)job.price[i]=uint32_t(m_pcRdCost->getCost(i));
     // Speculate around the cheapest MV and the centre. Only use the
     // resulting upper bound for strict pruning, never commit a prediction.
@@ -108,6 +114,7 @@
     auto& costs=answer.costs;
     ::raster::Request request(job,answer);
     if(!request.launch())return false;
+    if(prefix)scanCPU(gpuTop-spacing);
     if(::raster::audit){
       unsigned bad=0;
       // SIMD normally exits once all four candidates have lost. During audit
@@ -132,7 +139,7 @@
       uint64_t best=UINT64_MAX;
       unsigned winner=0;
       for(unsigned k=0;k<costs.size();k++){
-        int x=range.left+int(k%cols)*spacing,y=range.top+int(k/cols)*spacing;
+        int x=range.left+int(k%cols)*spacing,y=gpuTop+int(k/cols)*spacing;
         uint64_t total=uint64_t(costs[k])+m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
         if(total<best){best=total;winner=k;}
       }
@@ -144,7 +151,7 @@
       VV_TRACE(P_GPU_HOST);
       if(!request.consume())return false;
       unsigned k=answer.index;
-      int x=range.left+int(k%cols)*spacing,y=range.top+int(k/cols)*spacing;
+      int x=range.left+int(k%cols)*spacing,y=gpuTop+int(k/cols)*spacing;
       auto mv=m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift);
       if(mv<cStruct.uiBestSad)
         xTZAcceptIfBetter(cStruct,TZCandidate{x,y,mv,uint32_t(spacing),0},answer.sad);
