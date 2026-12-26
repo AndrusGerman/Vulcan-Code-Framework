@@ -94,6 +94,21 @@ struct Engine {
             phys.getFeatures2(&supported);
             if(feature.timelineSemaphore)info.pNext=&feature;
         }
+        const char* ext=VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
+        if(raster && app.apiVersion>=VK_API_VERSION_1_1 && std::getenv("VV_PIPELINE_STATS")){
+            for(auto& x:phys.enumerateDeviceExtensionProperties())if(!std::strcmp(x.extensionName.data(),ext)){
+                vk::PhysicalDeviceFeatures2 supported;
+                supported.pNext=&execFeature;
+                phys.getFeatures2(&supported);
+                if(execFeature.pipelineExecutableInfo){
+                    execFeature.pNext=const_cast<void*>(info.pNext);
+                    info.pNext=&execFeature;
+                    info.enabledExtensionCount=1;
+                    info.ppEnabledExtensionNames=&ext;
+                }
+            }
+        }
         dev=phys.createDeviceUnique(info);
         if(feature.timelineSemaphore){
             vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
@@ -139,7 +154,32 @@ struct Engine {
         }
         auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
         auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
+        if(execFeature.pipelineExecutableInfo)ci.flags|=vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
         pipeline=dev->createComputePipelineUnique({},ci).value;
+        if(execFeature.pipelineExecutableInfo){
+            auto properties=reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+                vkGetDeviceProcAddr(*dev,"vkGetPipelineExecutablePropertiesKHR"));
+            auto query=reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+                vkGetDeviceProcAddr(*dev,"vkGetPipelineExecutableStatisticsKHR"));
+            VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR,nullptr,*pipeline};
+            uint32_t n=0;
+            if(properties&&query&&properties(*dev,&pi,&n,nullptr)==VK_SUCCESS){
+                for(uint32_t i=0;i<n;i++){
+                    VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR,nullptr,*pipeline,i};
+                    uint32_t k=0;
+                    if(query(*dev,&ei,&k,nullptr)!=VK_SUCCESS||!k)continue;
+                    std::vector<VkPipelineExecutableStatisticKHR> items(k);
+                    for(auto& a:items)a.sType=VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
+                    if(query(*dev,&ei,&k,items.data())!=VK_SUCCESS)continue;
+                    for(auto& a:items){
+                        double value=a.format==VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR?a.value.f64:
+                          a.format==VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR?double(a.value.i64):
+                          a.format==VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR?double(a.value.b32):double(a.value.u64);
+                        std::fprintf(stderr,"[TZ shader %u] %s = %.10g (%s)\n",i,a.name,value,a.description);
+                    }
+                }
+            }
+        }
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev->createFenceUnique({});

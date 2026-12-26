@@ -21,11 +21,34 @@ $text=$text.Insert($stop,@'
     // Once a full scan is indicated, start it while larger radii
     // are still being tested. Never speculate across a zero reset.
     if(::raster::dense && !prepared && iDist>=iRaster && iDist<iSearchRange &&
-       cStruct.uiBestDistance>=unsigned(iRaster) && !(bNewZeroNeighbourhoodTest&&bTestZeroVector))
+       cStruct.uiBestDistance>=unsigned(iRaster) && !(bNewZeroNeighbourhoodTest&&bTestZeroVector&&!bBestCandidateZero))
       tryRaster(sr,iRaster,true);
 
 '@)
 $at=$text.IndexOf('  // raster search if distance is too big')
+$zero=$text.IndexOf('        if( bTestZeroVectorStop',$stop)
+if($zero -lt 0 -or $zero -ge $at){throw 'Zero diamond layout'}
+$text=$text.Insert($zero,@'
+        // The second diamond is now past its small radii. Larger
+        // displacements can still win without shrinking this grid.
+        if(::raster::dense && !prepared && iDist>=iRaster && iDist<(iSearchRange>>1)
+            && cStruct.uiBestDistance>=unsigned(iRaster))
+          tryRaster(sr,iRaster,true);
+
+'@)
+$at=$text.IndexOf('  // raster search if distance is too big')
+$point=$text.IndexOf('  // calculate only 2 missing points',$stop)
+if($point -lt 0 -or $point -ge $at){throw 'Refinement layout'}
+$text=$text.Insert($point,@'
+  // The remaining two-point refinement can only assign distances
+  // 0 or 2, both below the raster spacing (5 or 8).
+  if(::raster::dense && !prepared && bUseAdaptiveRaster && cStruct.uiBestDistance==1){
+    SearchRange reduced=sr;
+    reduced.left/=2;reduced.right/=2;reduced.top/=2;reduced.bottom/=2;
+    tryRaster(reduced,iRaster+1,true);
+  }
+
+'@)
 foreach($kind in 0,1){
     $fn=if($kind){'xTZ8PointDiamondSearch ( cStruct, iStartX, iStartY, iDist, bStarRefinementCornersForDiamondDist1 );'}else{'xTZ8PointDiamondSearch( cStruct, iStartX, iStartY, iDist, bFirstCornersForDiamondDist1 );'}
     $index=$text.IndexOf($fn,$before)

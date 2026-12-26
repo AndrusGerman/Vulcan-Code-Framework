@@ -21,6 +21,8 @@
     }
     return true;
   };
+  SearchRange predictedRange{};
+  int predictedStep=0;
   std::unique_ptr<::raster::Plan> prepared;
   auto tryRaster = [&](const SearchRange& range, int spacing, bool ahead=false) {
     if((!::raster::active && !::raster::fastRaster) || !m_cDistParam.sadFourPositions || m_tzQueued ||
@@ -48,7 +50,7 @@
         for(unsigned i=0;i<cols;++i){
           // Contiguous quartet. Feed the native AVX2 SAD kernel directly
           // and add the MV prices in two 64-bit lanes without truncation.
-          if(::raster::inter && !len && i+4<=cols){
+          if(::raster::inter && !::raster::dense && !len && i+4<=cols){
             const int x=range.left+int(i)*spacing;
             Distortion price[4],sad[4],total[4];
             for(unsigned j=0;j<4;++j){
@@ -95,8 +97,8 @@
       xTZSearchFlush(cStruct);
       return true;
     };
-    const bool reuse=prepared && !ahead && spacing==iRaster &&
-      range.left==sr.left && range.top==sr.top && range.bottom==sr.bottom && range.right==sr.right;
+    const bool reuse=prepared && !ahead && spacing==predictedStep &&
+      range.left==predictedRange.left && range.top==predictedRange.top && range.bottom==predictedRange.bottom && range.right==predictedRange.right;
     if(!reuse && (!::raster::active || !::raster::eligible(cols*rows,cu.slice->poc)))
       return ahead?false:scanCPU(range.bottom);
     // Start the suffix first. Resolve the prefix on this worker while the
@@ -143,6 +145,7 @@
     if(ahead){
       auto next=std::make_unique<::raster::Plan>(job);
       if(!next->request.launch())return false;
+      predictedRange=range;predictedStep=spacing;
       prepared=std::move(next);
       ::raster::predicted(false);
       return true;

@@ -1,6 +1,8 @@
-# VulkanVVC Studio 5.7.1 · Windows x64
+# VulkanVVC Studio 5.9.2 · Windows x64
 
 Abre **VulkanVVC-Studio.exe** junto a vulkanvvc.exe y sus DLL. En la carpeta del proyecto puedes usar **Abrir Studio.cmd**. La interfaz y el motor están escritos en C++17.
+
+**Comparar inter denso** mide el planificador 5.9.2 frente a CPU SIMD. Usa los mismos ajustes de muestra que el comparador inter. Las pasadas alternan CPU, híbrido, híbrido y CPU. Los informes JSON registran los barridos anticipados, candidatos y lotes. El modo denso usa 20 barridos por imagen, un mínimo de 1.024 posiciones e intenta ejecutar siete octavos de las filas en GPU.
 
 **Comparar inter SIMD / GPU** ejecuta CPU, híbrido, híbrido y CPU. Para repetir la medición elige decodificación CPU, 15 segundos, inicio 1920, preset faster, QP 30 y ocho hilos. La duración indicada corresponde a cada pasada. El modo **Original / SIMD / GPU** conserva el comparador anterior de MCTF.
 

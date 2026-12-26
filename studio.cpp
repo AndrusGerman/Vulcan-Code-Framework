@@ -117,7 +117,7 @@ void launch(){
         +L" --flujo";
     if(m!=8)args+=L" --sin-perfil";
     if(m>=8&&m<12)args+=L" --tz-jerarquia --tz-min 128 --tz-imagen 32 --tz-limite 0";
-    else if(m==16)args+=L" --inter-denso --tz-min 1024 --tz-imagen 24 --tz-limite 0 --repetir 2";
+    else if(m==16)args+=L" --inter-denso --tz-min 1024 --tz-imagen 20 --tz-limite 0 --repetir 2";
     else if(m>=14)args+=(m==14?L" --inter --tz-min 1024 --tz-imagen 32 --tz-limite 0 --repetir 2":L" --inter-vram --tz-min 1024 --tz-imagen 32 --tz-limite 0");
     else args+=L" --raster-simd";
     if(m>=10&&m<12)args+=L" --subpel 128 --tr8 128 --tr16 128 --fusion --dinamico --cuadros 4";
@@ -165,7 +165,7 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
     label(L"VulkanVVC",28,16,264,45,title);
-    label(L"STUDIO     /     5.7.1",574,31,190,22,bold);
+    label(L"STUDIO     /     5.9.2",574,31,190,22,bold);
     label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
@@ -250,7 +250,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 5.7.1",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 5.9.2",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);

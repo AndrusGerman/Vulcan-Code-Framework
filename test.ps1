@@ -133,5 +133,15 @@ foreach($variant in 'inter','inter-vram'){
     if($variant -eq 'inter-vram' -and !$grid.hierarchy){throw 'Jerarquia de referencias'}
     if(!($pair.runs[0].stages.stage -contains 'F_InterSearch_xPatternRefinement')){throw 'Perfil de refinamiento'}
 }
+foreach($variant in 'dense','frequent'){
+    $extra=@()
+    if($variant -eq 'frequent'){$extra=@('--inter-vram')}
+    & $exe $src "$dir/$variant.mkv" --modo comparar --segundos 2 --inicio 0.5 --hilos 4 --flujo --inter-denso --tz-min 16 --tz-lotes 2 --tz-limite 320 --auditar-tz @extra
+    if($LASTEXITCODE){throw "Prueba $variant"}
+    $pair=Get-Content -Raw "$dir/$variant.json"|ConvertFrom-Json
+    $grid=$pair.runs[1].tz_gpu
+    if(!$pair.identical -or !$grid.dense -or $grid.checked -lt 1 -or $grid.checked -ne $grid.candidates -or $grid.errors -or $pair.runs[0].sha256 -ne $r.runs[0].sha256){throw "Paridad $variant"}
+    if($grid.used_ahead -gt $grid.ahead -or $grid.cross_trials[0] -eq 0 -or $grid.cross_trials[1] -eq 0){throw "Predicciones $variant"}
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"
