@@ -1,5 +1,6 @@
 #include "converter.hpp"
 #include "dashboard.hpp"
+#include "autotune.hpp"
 struct Scratch{
     fs::path root;
     explicit Scratch(const fs::path& parent){
@@ -28,13 +29,13 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 int wmain(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--vram] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--hilos 16] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
-    bool qp=false;
+    bool qp=false,repeatExplicit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
         if(key=="--vram"){o.resident=true;continue;}
@@ -61,11 +62,13 @@ int wmain(int argc,wchar_t** argv)try{
         else if(key=="--inicio")o.start=stod(value);
         else if(key=="--segundos")o.seconds=stod(value);
         else if(key=="--hilos")o.threads=stoi(value);
-        else if(key=="--repetir")o.repeat=stoi(value);
+        else if(key=="--repetir"){o.repeat=stoi(value);repeatExplicit=true;}
         else if(key=="--qp"){qp=true;o.qp=stoi(value);}
         else if(key=="--kbps"){o.bitrate=true;o.kbps=stoi(value);}
         else throw runtime_error("Opcion desconocida "+key);
     }
+    bool automatic=o.mode=="auto";
+    if(automatic&&!repeatExplicit)o.repeat=3;
     bool cmp=o.mode=="comparar";
     require(!(o.transform16||o.transform32||o.alf||o.offset||o.frac||o.dmvr||o.transform||o.sao)||o.mode!="cpu","Los filtros requieren Vulkan");
     require(!o.resident||o.frac,"--vram requiere --frac N");
@@ -73,10 +76,10 @@ int wmain(int argc,wchar_t** argv)try{
     require(!o.fastRaster||!o.tz,"Elige raster SIMD o TZ Vulkan");
     require(!o.serialControl||(cmp&&o.pipeline),"--control-serie requiere --flujo --modo comparar");
     require(!o.tz||(o.mode!="cpu"&&o.slots>=1&&o.slots<=2&&o.tzMin>=1&&o.tzMin<=32768&&o.tzLimit>=0),"Parametros TZ incorrectos");
-    require(cmp||o.mode=="cpu"||o.mode=="vulkan","Modo incorrecto");
+    require(automatic||cmp||o.mode=="cpu"||o.mode=="vulkan","Modo incorrecto");
     require(o.start>=0&&o.start<1e7&&o.seconds>=0&&o.seconds<1e6&&o.threads>0&&o.threads<=64&&o.repeat>=1&&o.repeat<=20&&o.qp>=0&&o.qp<=63&&o.kbps>0&&o.kbps<1000000,"Valor fuera de rango");
-    require(!(o.bitrate&&(cmp||qp)),"Usa QP fijo al comparar");
-    if(!cmp&&!qp)o.bitrate=true;
+    require(!(o.bitrate&&(automatic||cmp||qp)),"Usa QP fijo al comparar");
+    if(!automatic&&!cmp&&!qp)o.bitrate=true;
     auto js=o.dst;js.replace_extension(".json");
     auto csv=o.dst;csv.replace_extension(".csv");
     auto html=o.dst;html.replace_extension(".html");
@@ -87,7 +90,10 @@ int wmain(int argc,wchar_t** argv)try{
     json report={{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
-    for(int r=0;r<o.repeat;r++)for(int k=0;k<(cmp?2:1);k++){
+    if(automatic){
+        last=tune(o,temp.root,report);
+        report["runs"].push_back(last.report);
+    }else for(int r=0;r<o.repeat;r++)for(int k=0;k<(cmp?2:1);k++){
         bool gpu=cmp?((r+k)%2==1):o.mode=="vulkan";
         cout<<(gpu?"Vulkan":"CPU")<<" ronda "<<r+1<<endl;
         last=convert(o,gpu,temp.root/"video.266");
@@ -96,7 +102,7 @@ int wmain(int argc,wchar_t** argv)try{
         report["runs"].push_back(last.report);
     }
     report["identical"]=equal;
-    report["backend"]=o.tz?"TZ":"MCTF";
+    report["backend"]=automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
     auto tmp=temp.root/"output.mkv";
     if(equal){
         auto t=Clock::now();int tracks=mux(o,last,tmp);report["mux_ms"]=elapsed(t);

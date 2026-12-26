@@ -14,6 +14,17 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
 <b>VulkanVVC &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
      <<first["width"]<<" × "<<first["height"]<<" · "<<first["frames"]<<" fotogramas · "<<report["preset"].get<string>()
      <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<first["decoder"].get<string>()<<"</p>";
+    if(report.contains("tuning")){
+        auto& a=report["tuning"];
+        f<<"<p>Selección automática · <b>"<<a["selected"].get<string>()<<"</b> · calibración "
+         <<a["calibration_ms"].get<double>()/1000<<" s</p>";
+        for(auto& c:a["candidates"]){
+            f<<"<p>"<<c["name"].get<string>()<<" · ";
+            if(c.contains("median_ms"))f<<c["median_ms"].get<double>()/1000<<" s de mediana";
+            else f<<"descartado (ver JSON)";
+            f<<"</p>";
+        }
+    }
     if(runs.size()>1)f<<"<b>"<<(report["identical"].get<bool>()?"Los flujos de video coinciden byte por byte.":"Los flujos difieren. No se publicó el MKV.")<<"</b>";
     f<<"<section><table><tr><th>Pasada</th><th>Total (s)</th><th>FPS</th><th>Lectura y decode (s)</th><th>YUV (s)</th><th>VVenC (s)</th><th>Shader (ms)</th></tr>";
     int i=0;
