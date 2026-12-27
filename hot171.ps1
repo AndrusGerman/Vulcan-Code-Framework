@@ -70,7 +70,16 @@ $code=Set-HotHook $code 'processStates[ ctuRsAddr - ctuStride     ] <= CTU_ENCOD
 $code=Set-HotHook $code 'processStates[ ctuRsAddr - ctuStride + 1 ] <= CTU_ENCODE && !wppSyncEnabled' '!wppSyncEnabled && ::ready171::waiting(processStates[ctuRsAddr-ctuStride+1],CTU_ENCODE,watch171)'
 [IO.File]::WriteAllText((Resolve-Path $path),$code)
 $path='src/source/Lib/Utilities/NoMallocThreadPool.h'
-$code=(Get-Content $path -Raw)
+$code='#include "multi.hpp"'+"`n"+(Get-Content $path -Raw)
+$code=Set-HotHook $code '  void signalProgress()' @'
+  // A new slot is the only way to introduce a more urgent priority.
+  inline static std::atomic<uint64_t> additions171{1};
+  void signalProgress()
+'@
+$code=Set-HotHook $code '          t.state      = WAITING;' @'
+          t.state      = WAITING;
+          if(::multi13::balance)additions171.fetch_add(1,std::memory_order_release);
+'@
 $code=Set-HotHook $code 'bool* rescheduled = nullptr );' 'bool* rescheduled = nullptr, bool spinning = false );'
 $code=Set-HotHook $code 'std::atomic<TaskState> state     { FREE };' @'
 std::atomic<TaskState> state     { FREE };
@@ -90,7 +99,31 @@ if($index -lt 0 -or $code.LastIndexOf($idle) -le $index){throw 'Idle scans'}
 $code=$code.Remove($index,$idle.Length).Insert($index,'taskIt = findNextTask( threadId, startSearch, nullptr, true );')
 $code=Set-HotHook $code '  TaskIterator best;' @'
   const bool useHints=(::multi13::balance && (rescheduled || spinning));
+  // Cache a lower bound from a *complete* scan. Include running slots, even
+  // blocked ones, because they can become WAITING without another add.
+  struct Floor171 { const void* pool=nullptr; uint64_t generation=0; int64_t priority=0; };
+  static thread_local Floor171 last;
+  const uint64_t start171=useHints?additions171.load(std::memory_order_acquire):0;
+  const int64_t bound171=useHints && last.pool==this && last.generation==start171 ? last.priority : 0;
+  int64_t minimum171=std::numeric_limits<int64_t>::max();
   TaskIterator best;
+'@
+$code=Set-HotHook $code '    if( t.state.load( std::memory_order_relaxed ) != WAITING || t.priority.load( std::memory_order_relaxed ) >= bestPriority )' @'
+    const auto state171=t.state.load(std::memory_order_relaxed);
+    if(state171==FREE)continue;
+    const auto rank171=t.priority.load(std::memory_order_relaxed);
+    if(useHints)minimum171=std::min<int64_t>(minimum171,state171==PREPARING?0:rank171);
+    if(state171!=WAITING || rank171>=bestPriority)
+'@
+$code=Set-HotHook $code '    if( priority == 0 )' @'
+    if(priority==0 || (useHints && priority<=bound171 &&
+        additions171.load(std::memory_order_acquire)==start171))
+'@
+$code=Set-HotHook $code 'break;   // nothing is more urgent' 'return (best);   // partial scan cannot establish a new bound'
+$code=Set-HotHook $code '  return best;' @'
+  if(useHints && additions171.load(std::memory_order_acquire)==start171)
+    last={this,start171,minimum171==std::numeric_limits<int64_t>::max()?0:minimum171};
+  return best;
 '@
 $code=Set-HotHook $code '    auto expected = WAITING;' @'
     if(useHints && ::ready171::unchanged(t.blockedEpoch.load(std::memory_order_relaxed)))continue;
