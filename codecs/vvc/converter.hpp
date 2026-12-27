@@ -327,7 +327,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     double wall=elapsed(begin);
     e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!opt.mctf23&&!v.calls&&!fsME.sends&&!filters::dispatches[filters::Dmvr]&&!filters::dispatches[filters::SaoAll]?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
-        {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
+        {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"direct_vk_frames",d.directFrames},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
         {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"steady_ms",wall-setup},{"steady_fps",wall>setup?1000*d.n/(wall-setup):0.0},{"decode_ms",d.decodeMs},
         {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},

@@ -1,0 +1,22 @@
+#version 450
+// FFmpeg NV12 / P010 -> planar 10-bit 4:2:0. Each invocation owns a
+// pair of destination samples. Chroma pairs never cross a plane boundary.
+layout(local_size_x=256) in;
+layout(binding=0,std430) readonly buffer Src { uint src[]; };
+layout(binding=1,std430) writeonly buffer Dst { uint dst[]; };
+layout(push_constant) uniform Shape {uint count;uint ten;} p;
+uint loadSample(uint i){
+    if(p.ten!=0)return (src[i>>1]>>((i&1)*16+6))&1023;
+    return ((src[i>>2]>>((i&3)*8))&255)<<2;
+}
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if (i>=p.count/2)return;
+    uint k=i*2;
+    dst[i]=loadSample(k)|(loadSample(k+1)<<16);
+    if(i<p.count/8){
+        uint j=p.count+i*4;
+        dst[p.count/2+i]=loadSample(j)|(loadSample(j+2)<<16);
+        dst[p.count/2+p.count/8+i]=loadSample(j+1)|(loadSample(j+3)<<16);
+    }
+}

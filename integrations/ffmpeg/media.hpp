@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "direct.hpp"
 #include "../../core/channel.hpp"
 #include <emmintrin.h>
 #include <vvenc/vvenc.h>
@@ -50,7 +51,7 @@ struct Options{
     bool filterAudit=false,fuse=false;
     bool planner=false,energy=false,scenes=false,fieldME=false,fieldFast=false,fieldAudit=false;
     bool dense=false,frameCache=false,inter=false,fastRaster=false,pipeline=false,serialControl=false;
-    bool vkdecode=false,nvdec=false,profile=true,bitrate=false;
+    bool directVk=false,vkdecode=false,nvdec=false,profile=true,bitrate=false;
     bool hierarchy=false,tz=false,audit=false;
     bool tuneRTX=false;
     int perPicture=0;
@@ -108,6 +109,8 @@ struct Decoder{
     Packet packet;
     SwsContext* sws=nullptr;
     bool videoVk=false;
+    std::unique_ptr<vkcf::Direct> vkInput;
+    int directFrames=0;
     bool fastInput=false;
     int packedFrames=0;
     bool drain=false;
@@ -123,6 +126,7 @@ struct Decoder{
             codec=avcodec_find_decoder_by_name(name.c_str());
         }else if(opt.vkdecode){
             videoVk=true;
+            if(opt.directVk)vkInput=std::make_unique<vkcf::Direct>();
             codec=avcodec_find_decoder_by_name(avcodec_get_name(id));
         }else codec=avcodec_find_decoder(id);
         require(codec,"Decodificador no disponible");
@@ -166,6 +170,17 @@ struct Decoder{
         decodeMs+=elapsed(t);t=Clock::now();
         if(videoVk){
             require(frame->format==AV_PIX_FMT_VULKAN,"No se activo Vulkan Video");
+            if(vkInput){
+                require(frame->width==in.v->codecpar->width&&frame->height==in.v->codecpar->height,"Resolucion variable");
+                uint8_t* planes[3];int pitch[3];
+                for(int i=0;i<3;i++){planes[i]=(uint8_t*)yuv->planes[i].ptr;pitch[i]=2*yuv->planes[i].stride;}
+                if(vkInput->unpack(frame,planes,pitch)){
+                    ++directFrames;
+                    av_frame_unref(frame);
+                    yuv->sequenceNumber=n;yuv->cts=n++;yuv->ctsValid=true;
+                    convertMs+=elapsed(t);return true;
+                }
+            }
             AVFrame* host=av_frame_alloc();
             require(host!=nullptr,"Descarga Vulkan");
             int rc=av_hwframe_transfer_data(host,frame,0);
