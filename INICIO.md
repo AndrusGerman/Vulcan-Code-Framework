@@ -1,6 +1,16 @@
-# VulkanVVC Studio 19.0.0-rc1 · Windows x64
+# VulkanVVC Studio 20.0.0-rc1 · Windows x64
 
-**RD 19** añade cuatro perfiles experimentales al final de la lista. RD 19 N2 (1080p) y N3 (4K) conservan las decisiones de RD 18 y aprovechan las referencias reconstruidas para calcular costes de bloques inter. Las variantes rápidas pueden omitir la prueba de residuo en bloques de bajo error y cambiar el vídeo. Consulta RD-1900.md y RD19.html para ver las medidas y los límites.
+**RD 20** añade al final de la lista los perfiles N2 para 1080p y N3 para 4K, cada uno con variante intensiva. Son experimentales y pueden cambiar el vídeo. El nivel normal usa fuerza 2 y el intensivo fuerza 3. La opción inicial sigue siendo CPU. Consulta RD-2000.md y RD20.html.
+
+El banco compara RD 18 y RD 20. Con -Comparar19 incluye la ruta exacta anterior. Con -Auditar comprueba los costes contra C++ y el hash del vídeo frente al perfil normal de la misma fuerza. Requiere PowerShell 7 y una carpeta nueva.
+
+```powershell
+./banco20.ps1 -Entrada clip.mkv -Directorio resultados20 -Nivel 2 -Fuerza 2 -Segundos 10 -Auditar -Comparar19 -Calidad -FFmpegCPU
+```
+
+En --cola15 usa motor rd20 y los campos nivel, fuerza, fijo y auditar. Los valores de fuerza van de 1 a 3. El modo fijo procesa la franja en todas las imágenes elegibles y permite que las pruebas adicionales influyan en el vídeo. Con -FFmpegCPU y -Calidad, el banco calcula la ganancia de FPS, el cambio de tamaño y la pérdida VMAF frente al control directo de libvvenc.
+
+**RD 19** incluye cuatro perfiles experimentales. RD 19 N2 (1080p) y N3 (4K) conservan las decisiones de RD 18 y aprovechan las referencias reconstruidas para calcular costes de bloques inter. Las variantes rápidas pueden omitir la prueba de residuo en bloques de bajo error y cambiar el vídeo. Consulta RD-1900.md y RD19.html para ver las medidas y los límites.
 
 En PowerShell 7 el siguiente banco contrasta la salida de RD 19 con RD 18 mediante SHA-256 y verifica las distorsiones con CPU. Usa una carpeta nueva para cada prueba.
 

@@ -54,6 +54,11 @@ struct Encoder{
                 }
             }
         }
+        if(o.rd20){
+            c.m_SearchRange=64;c.m_minSearchWindow=40;
+            c.m_MinQT[0]=8;
+            if(o.strength20>=3&&v->width<3840)c.m_MinQT[1]=16;
+        }
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){
@@ -124,6 +129,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
     rd18::start(gpu&&opt.rd18,opt.qp);
+    multi13::bank20=recon19::v20=gpu&&opt.rd20;
+    recon19::fixed20=opt.fixed20;recon19::level20=opt.strength20;
     subpel172::begin(multi13::balance!=0,multi13::audit17);
     multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
@@ -169,6 +176,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
     filters::group173=lotes173::capacity && opt.dmvr>=64;
     filters::defer173=lotes173::capacity && filters::audit;
+    Decoder d(opt);
+    multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
+    if(multi13::active)regional::audit=opt.verify12;
     filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
     std::future<bool> init173;
     if(lotes173::capacity)init173=std::async(std::launch::async,[]{
@@ -177,9 +187,6 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     });
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
-    Decoder d(opt);
-    multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
-    if(multi13::active)regional::audit=opt.verify12;
     recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
@@ -365,6 +372,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
+                    if(recon19::v20){
+                        const auto& z20=recon19::s20;
+                        e.report["rd20"]={{"bank_mask",recon19::bankMask()},{"resident",recon19::resident20()},
+                            {"fast_matches",z20.bypass.load()},{"fractional_used",z20.frac.load()},{"guided",z20.guided.load()},
+                            {"leaves",z20.leaves.load()},{"veto",z20.quantVeto.load()},{"skipped",z20.skipped.load()},
+                            {"trial_maps",z20.probes.load()},{"avoided",z20.avoided.load()},{"checked",z20.audited},
+                            {"ema_ms",z20.avgMs.load()},{"strength",opt.strength20},{"fixed",opt.fixed20}};
+                    }
                     if(recon19::enabled){
                         auto& r=recon19::stats;
                         e.report["rd19"]={{"submissions",r.submissions},{"tiles",r.tiles},{"upload",r.upload},{"download",r.download},
