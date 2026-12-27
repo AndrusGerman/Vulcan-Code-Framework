@@ -1,4 +1,17 @@
-# VulkanVVC Studio 29.0.0-rc1 · Windows x64
+# VulkanVVC Studio 30.0.0-rc1 · Windows x64
+
+**RD 30 · Doble cola** es experimental y se usa con un solo segmento. El perfil conserva las protecciones UHD y la política de calidad de RD29. Añade una segunda cola para preanalizar fotogramas cuando hay memoria y trabajo pendiente, una caché de distorsión por CTU y selección rotativa de tareas listas. CPU sigue siendo la opción inicial de Studio. Para continuar con la versión anterior, seleccionar RD 29 · Compacto.
+
+```powershell
+./vulkanvvc.exe entrada.mkv salida.mkv --modo vulkan --rd30 --flujo --segundos 60 --preset faster --qp 30 --hilos 8 --sin-perfil
+./vulkanvvc.exe entrada.mkv perfil.mkv --modo vulkan --rd30 --flujo --segundos 8 --medir30 --sin-perfil
+./banco30.ps1 -Entrada entrada.mkv -Directorio resultados-nuevos -Segundos 60 -Calidad
+./diagnostico30.ps1 -Directorio controles-nuevos
+```
+
+El banco compara CPU, RD29 y RD30. Si las pistas difieren, el banco muestra un aviso y requiere -Calidad para medirlas por separado. -ExigirIdentidad hace fallar la prueba ante cualquier diferencia, incluso si se midió la calidad. Para perfilar las dependencias usa -MedirCTU en una ejecución aparte. Para una prueba de auditoría corta añade -Auditar. El diagnóstico requiere la capa de validación de Khronos y PowerShell 7. Consulta RD-3000.md para conocer las mediciones y límites. Los ejecutables están en bin en el repositorio y en la raíz del ZIP.
+
+## Perfil de v29
 
 **RD 29 · Compacto** reutiliza la predicción de VVenC al reconstruir bloques sin residuo. El mapa trae costes e identificadores de modo y, en HD, las decisiones del árbol. Los originales y referencias de los mapas usan 10 bits empaquetados en anchos múltiplos de 48. En 4K el motor admite hasta cuatro bandas por espera si hay semáforos de línea temporal. Conserva un segmento, selecciona un destino nuevo y elige RD 29 en Studio. CPU sigue siendo la opción inicial. RD 27 mantiene su protección UHD.
 
