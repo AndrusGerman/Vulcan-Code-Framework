@@ -1,4 +1,18 @@
-# VulkanVVC Studio 25.0.0-rc1 · Windows x64
+# VulkanVVC Studio 26.0.0-rc1 · Windows x64
+
+**RD 26 · Equilibrado** evalúa movimiento entero y de medio píxel en Vulkan para decidir qué pruebas de VVenC puede ahorrar. **RD 26 · Entero (prueba)** permite omitir la búsqueda fraccionaria cuando se confirma el vector y cambia las particiones mínimas. **RD 26 · Rápido** tolera mayor pérdida de detalle. **RD 26 · Auditoría** comprueba el cálculo con una referencia escalar y puede ser mucho más lento.
+
+La CPU sigue a cargo de la decisión final del codificador. El análisis se realiza por parejas de cuadros originales sobre la luma. Las opciones RD cambian la compresión. Si necesitas conservar la salida del control, elige CPU optimizada. Para comparar perfiles consulta RD-2600.md.
+
+```powershell
+./vulkanvvc.exe entrada.mkv muestra.mkv --modo vulkan --rd26 --flujo --segundos 60 --preset faster --hilos 8 --qp 30 --sin-perfil
+./vulkanvvc.exe entrada.mkv entero.mkv --modo vulkan --rd26 --politica26 4 --flujo --segundos 60 --preset faster --hilos 8 --qp 30 --sin-perfil
+./banco26.ps1 -Entrada entrada.mkv -Directorio prueba26 -Inicio 0 -Segundos 60 -Rondas 2 -Entero -Auditar -Calidad
+```
+
+El banco necesita PowerShell 7 y una carpeta nueva. Incluye CPU, RD25 y RD26 equilibrado. `-Conservador` usa el nivel 1 con fuerza 1. `-Entero` añade la política 4 y `-Rapido` añade la política 3. La política 1 deja activado el análisis nuevo sin los recortes adicionales. La auditoría del banco usa el primer segundo. Para un vídeo completo en Studio selecciona un segmento y duración completa.
+
+## Versión 25
 
 Para conservar la salida del codificador de referencia, selecciona **CPU optimizada** o prueba **MCTF 25 · Cola**. Este último mantiene hasta tres búsquedas pendientes en la GPU. **MCTF 25 · Auditoría** repite el cálculo en CPU para comprobar los vectores, las métricas y los píxeles. La auditoría añade trabajo.
 
