@@ -39,7 +39,7 @@ $rows=foreach($run in $r.runs){
         métricas_ms=$m.metrics_gpu_ms;filtro_ms=$m.blend_gpu_ms
     }
 }
-$rows|Export-Csv -LiteralPath "$dir/pasadas.csv" -NoTypeInformation -Encoding utf8
+$rows|Export-Csv -LiteralPath "$dir/pasadas.csv" -Encoding utf8
 if($Auditar){
     $a=(Invoke-MctfCheck 'auditoria' @('--modo','vulkan','--auditar23')).runs[-1]
     $m=$a.mctf23
