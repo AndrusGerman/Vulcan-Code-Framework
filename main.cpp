@@ -338,7 +338,15 @@ static int convertOne(int argc,wchar_t** argv)try{
     return 0;
 }catch(const exception& e){cerr<<"Error: "<<e.what()<<endl;return 1;}
 
+// Keep the warm caches for --cola15, release them before CRT static teardown.
+namespace filters {void shutdown27();}
+namespace raster {void shutdown27();}
+namespace multi13 {void shutdown27();}
+struct Shutdown27 {
+    ~Shutdown27(){raster::shutdown27();filters::shutdown27();multi13::shutdown27();}
+};
 int wmain(int argc,wchar_t** argv)try{
+    Shutdown27 shutdown;
     if(argc<2||wstring(argv[1])!=L"--cola15")return convertOne(argc,argv);
     require(argc==3,"Uso: vulkanvvc --cola15 lista.json");
     auto path=fs::absolute(argv[2]);

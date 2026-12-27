@@ -378,6 +378,7 @@ void loop(){
     }
 }
 }
+void shutdown27(){owner.reset();}
 std::shared_ptr<motionvk::Engine> acquire(){
     std::unique_lock<std::mutex> lock(mu);
     ready.wait(lock,[]{return initialized;});

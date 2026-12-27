@@ -21,13 +21,19 @@ std::mutex mu;
 std::condition_variable ready;
 std::deque<Job*> pending;
 bool busy=false;
+struct Client27 {
+    std::shared_ptr<motionvk::Engine> parent;
+    std::unique_ptr<motionvk::Engine> child;
+    void release(){child.reset();parent.reset();}
+};
+Client27 filters27,lattice27;
 motionvk::Engine& filterEngine(){
     static const uint32_t shader[]=
 #include "filters.inc"
     ;
     if(multi13::bank20){
-        static std::shared_ptr<motionvk::Engine> held;
-        static std::unique_ptr<motionvk::Engine> shared;
+        auto& held=filters27.parent;
+        auto& shared=filters27.child;
         auto p=multi13::acquire();
         if(!p)throw std::runtime_error("Filters: no Vulkan owner");
         if(p!=held){shared.reset();held=p;}
@@ -114,8 +120,8 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
 #include "lattice16.inc"
         ;
         static std::unique_ptr<motionvk::Engine> instances[2];
-        static std::shared_ptr<motionvk::Engine> retained;
-        static std::unique_ptr<motionvk::Engine> shared;
+        auto& retained=lattice27.parent;
+        auto& shared=lattice27.child;
         const bool use=multi13::bank20&&!narrowStripe;
         if(use){
             auto p=multi13::acquire();
@@ -223,3 +229,5 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
 }
 
 #include "flow.inc"
+
+namespace filters {void shutdown27(){lattice27.release();filters27.release();}}

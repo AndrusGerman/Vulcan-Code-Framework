@@ -340,7 +340,7 @@ struct Engine {
         vk::WriteDescriptorSet w[]={{ds,0,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[0]},
             {ds,2,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[1]}};
         dev->updateDescriptorSets(2,w,0,nullptr);
-        dev->unmapMemory(*input.mem);
+        if(input.ptr)dev->unmapMemory(*input.mem);
         auto old=std::move(input);
         input=std::move(next);
         storageBytes=bytes;cacheSlots=slots;
@@ -357,12 +357,20 @@ struct Engine {
         copyQueue.submit(job,vk::Fence{});copyPending=true;
     }
     ~Engine(){
-        if(copyPending){try{copyQueue.waitIdle();}catch(...){}}
+        // A failed submit/wait can leave a command buffer in flight.
+        // A borrowed device may still have other users. Serialize only this queue.
+        if(owner){
+            const auto rc=vkDeviceWaitIdle(VkDevice(handle));
+            if(rc!=VK_SUCCESS)std::fprintf(stderr,"[vk-close] idle=%d\n",int(rc));
+        }else if(queue){
+            std::lock_guard<std::mutex> lock(*queueLock);
+            (void)vkQueueWaitIdle(VkQueue(queue));
+        }
         if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
         if(stageOutput.ptr)dev->unmapMemory(*stageOutput.mem);
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
         dev->unmapMemory(*input.mem);
-        if(!lane20)dev->unmapMemory(*output.mem);
+        if(!lane20&&output.ptr)dev->unmapMemory(*output.mem);
         if(bank20.ptr)dev->unmapMemory(*bank20.mem);
         if(cached20.ptr)dev->unmapMemory(*cached20.mem);
     }

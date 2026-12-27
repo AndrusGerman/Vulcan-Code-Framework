@@ -363,6 +363,7 @@ void Session::finish(){
     for(auto& lane:pool)if(lane&&lane->engine.borrowed&&!lane->engine.linked)lane.reset();
 }
 Session::~Session(){finish();}
+void shutdown27(){for(auto& lane:pool)lane.reset();}
 unsigned currentCTU(){return currentAddress;}
 Region::Region(int poc,unsigned address):picture(poc){
     if(!active)return;

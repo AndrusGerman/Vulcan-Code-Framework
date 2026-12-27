@@ -142,10 +142,20 @@ Session::Session(bool use,bool quick,bool check){
     if(!use)return;
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
-    initMapDevice();
-    if(isolated25)mapQueue=std::make_unique<MapQueue25>();
+    try{
+        if(isolated25){
+            mapQueue=std::make_unique<MapQueue25>();
+            mapQueue->submit(std::packaged_task<void()>(initMapDevice)).get();
+        }else initMapDevice();
+    }catch(...){mapQueue.reset();gpu.reset();parent.reset();throw;}
 }
-Session::~Session(){mapQueue.reset();gpu.reset();parent.reset();enabled=false;}
+Session::~Session(){
+    // Flush the FIFO and release the isolated device on its submitting thread.
+    if(mapQueue)try{
+        mapQueue->submit(std::packaged_task<void()>([]{gpu.reset();})).get();
+    }catch(...){std::fprintf(stderr,"[rd] queue close fallback\n");}
+    mapQueue.reset();gpu.reset();parent.reset();enabled=false;
+}
 std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes* future,int poc,int qp){
     Planes org=frame;
     const int w=org.c[0].w;
@@ -196,6 +206,8 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
        if(exhausted25)return;
        if(!gpu)throw std::runtime_error("RD25 unavailable");
        for(;;)try{
+        if(isolated25 && !s22.restarts25 && !stats.submissions && std::getenv("VVC_TEST_REBUILD27"))
+            throw vk::DeviceLostError("synthetic map replay test");
         const auto start=trace::Clock::now();
         const size_t bytes=size_t(w)*h*3;
         const unsigned limit=std::min(16u,unsigned((gpu->storageBytes-(v21?1344*4:0))/bytes)-1);
