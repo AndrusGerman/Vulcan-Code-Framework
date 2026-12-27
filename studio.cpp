@@ -129,6 +129,10 @@ void launch(){
     else if(m==50)args+=L" --balance17 --lotes173 1024 --dmvr 2048";
     else if(m==51)args+=L" --balance17 --nivel17 3 --lotes173 2048 --dmvr 2048";
     else if(m==52)args+=L" --rd18 --lotes173 1024 --dmvr 2048";
+    else if(m==54||m==55||m==56||m==57){
+        args+=m>=56?L" --rd19-rapido":L" --rd19";
+        args+=(m&1)?L" --nivel17 3 --lotes173 2048 --dmvr 2048":L" --nivel17 2 --lotes173 1024 --dmvr 2048";
+    }
     else if(m==53)args+=L" --rd18 --nivel17 3 --lotes173 2048 --dmvr 2048";
     else if(m==41||m==42)args+=L" --hibrido15";
     else if(m==37||m==38)args+=L" --autonomo";
@@ -194,13 +198,13 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
     label(L"VulkanVVC",28,16,264,45,title);
-    label(L"STUDIO     /     18.0.0-rc1",574,31,190,22,bold);
+    label(L"STUDIO     /     19.0.0-rc1",574,31,190,22,bold);
     label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
     dest=edit(30,191,560);button(L"Guardar en…",606,188,130,Save);
-    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional",L"CPU regional",L"Vulkan regional",L"Comparar cotas",L"Vulkan cotas",L"Comparar persistente",L"Vulkan persistente",L"Comparar multi auto",L"Multi auto",L"Multi 4 · Ahorro",L"Multi 6 · Equilibrado",L"Multi 8",L"Comparar autónomo",L"Autónomo · Auto",L"Autónomo · 16",L"Autónomo · 32",L"Comparar híbrido 15",L"Híbrido 15",L"Auditar Pool 16",L"Pool 16 · Exacto",L"Pool 16 · Intensivo",L"Rápido 16 · Con pérdida",L"Sprint 16 · Con pérdida",L"Balance 17 · N2 (prueba)",L"Balance 17 · N3 (prueba)",L"Lotes 17.3 · N2",L"Lotes 17.3 · N3",L"RD 18 · N2 (prueba)",L"RD 18 · N3 (prueba)"},0,Mode);
+    mode=choice(L"Codificación",30,245,221,{L"CPU optimizada",L"Automática",L"Vulkan híbrido",L"Comparar CPU y GPU",L"Vulkan + pirámide",L"Vulkan + VRAM",L"Banco CPU y GPU",L"Ajuste RTX",L"Perfil CPU y TZ",L"Vulkan TZ continuo",L"Vulkan CTU + MCTF",L"Comparar CTU + MCTF",L"Original / SIMD / GPU",L"Vulkan 5.0",L"Comparar inter SIMD / GPU",L"Inter VRAM experimental",L"Comparar inter denso",L"Comparar campo exacto",L"Campo Turbo (con pérdida)",L"Escenas (con pérdida)",L"Plan7 (experimental)",L"Comparar directo (512)",L"Comparar lotes",L"Comparar continuo (16)",L"Comparar adaptativo",L"Comparar regional",L"CPU regional",L"Vulkan regional",L"Comparar cotas",L"Vulkan cotas",L"Comparar persistente",L"Vulkan persistente",L"Comparar multi auto",L"Multi auto",L"Multi 4 · Ahorro",L"Multi 6 · Equilibrado",L"Multi 8",L"Comparar autónomo",L"Autónomo · Auto",L"Autónomo · 16",L"Autónomo · 32",L"Comparar híbrido 15",L"Híbrido 15",L"Auditar Pool 16",L"Pool 16 · Exacto",L"Pool 16 · Intensivo",L"Rápido 16 · Con pérdida",L"Sprint 16 · Con pérdida",L"Balance 17 · N2 (prueba)",L"Balance 17 · N3 (prueba)",L"Lotes 17.3 · N2",L"Lotes 17.3 · N3",L"RD 18 · N2 (prueba)",L"RD 18 · N3 (prueba)",L"RD 19 · N2",L"RD 19 · N3",L"RD 19 rápido · N2 (prueba)",L"RD 19 rápido · N3 (prueba)"},0,Mode);
     decoder=choice(L"Decodificación",265,245,187,{L"NVIDIA NVDEC",L"CPU",L"Vulkan Video"});
     preset=choice(L"Preset",466,245,130,{L"faster",L"fast",L"medium",L"slow"});
     quality=choice(L"Calidad · QP",610,245,126,{L"22",L"26",L"28",L"30",L"32",L"35",L"38"},3);
@@ -279,11 +283,13 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 18.0.0-rc1",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 19.0.0-rc1",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
-    if(n==4&&(wstring(args[1])==L"--smoke-rd18"||wstring(args[1])==L"--smoke-rd18-3"||wstring(args[1])==L"--smoke-lotes173"||wstring(args[1])==L"--smoke-lotes173-3"||wstring(args[1])==L"--smoke-balance3"||wstring(args[1])==L"--smoke-balance"||wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+    if(n==4&&(wstring(args[1])==L"--smoke-rd19"||wstring(args[1])==L"--smoke-rd19-3"||wstring(args[1])==L"--smoke-rd18"||wstring(args[1])==L"--smoke-rd18-3"||wstring(args[1])==L"--smoke-lotes173"||wstring(args[1])==L"--smoke-lotes173-3"||wstring(args[1])==L"--smoke-balance3"||wstring(args[1])==L"--smoke-balance"||wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+        if(wstring(args[1])==L"--smoke-rd19"){SendMessageW(mode,CB_SETCURSEL,54,0);refresh();}
+        if(wstring(args[1])==L"--smoke-rd19-3"){SendMessageW(mode,CB_SETCURSEL,57,0);refresh();}
         if(wstring(args[1])==L"--smoke-rd18"){SendMessageW(mode,CB_SETCURSEL,52,0);refresh();}
         if(wstring(args[1])==L"--smoke-rd18-3"){SendMessageW(mode,CB_SETCURSEL,53,0);refresh();}
         if(wstring(args[1])==L"--smoke-lotes173"){SendMessageW(mode,CB_SETCURSEL,50,0);refresh();}

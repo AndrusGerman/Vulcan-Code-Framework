@@ -1,4 +1,6 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
+target_sources(vvenc PRIVATE "${LAB}/recon19.cpp")
+set_property(SOURCE "${LAB}/recon19.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/recon19.inc;${LAB}/recon19.hpp")
 target_compile_options(vvenc PRIVATE /GT)
 target_sources(vvenc PRIVATE "${LAB}/pool16.cpp" "${LAB}/multi.cpp" "${LAB}/resident.cpp" "${LAB}/bounds.cpp" "${LAB}/filters.cpp" "${LAB}/tz.cpp" "${LAB}/field.cpp")
 set_property(SOURCE "${LAB}/multi.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/multi.inc;${LAB}/multi18.inc;${LAB}/check18.hpp;${LAB}/rd18.hpp;${LAB}/gpu.hpp")

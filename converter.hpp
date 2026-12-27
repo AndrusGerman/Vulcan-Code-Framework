@@ -3,6 +3,7 @@
 #include "subpel172.hpp"
 #include "lotes173.hpp"
 #include "rd18.hpp"
+#include "recon19.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -179,6 +180,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     Decoder d(opt);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
+    recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
@@ -363,6 +365,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
+                    if(recon19::enabled){
+                        auto& r=recon19::stats;
+                        e.report["rd19"]={{"submissions",r.submissions},{"tiles",r.tiles},{"upload",r.upload},{"download",r.download},
+                            {"prep_ms",r.prepMs},{"matches",r.hits.load()},{"rejected",r.miss.load()},{"pixels",r.samples.load()},
+                            {"reuse",r.reuse.load()},{"fast",r.fast.load()},{"errors",r.errors.load()},{"checked",r.checked.load()}};
+                        require(!r.errors,"RD19 difiere de la referencia CPU");
+                    }
                     if(rd18::enabled){
                         const auto& r=rd18::totals;
                         auto t=subpel172::totals();

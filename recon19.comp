@@ -1,0 +1,33 @@
+#version 450
+// One invocation per 8x8 Y + 4x4 Cb + 4x4 Cr tile. All samples are 10 bit.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer Pixels { uint p[]; };
+layout(binding=1,std430) writeonly buffer Scores { uint score[]; };
+layout(push_constant) uniform Config { uint w,h,mask,reserved; };
+ivec2 pair16(uint i) {
+    uint v=p[i]; return ivec2(v&65535u,v>>16);
+}
+void main(){
+    uvec2 xy=gl_GlobalInvocationID.xy;
+    if(xy.x>=w/8||xy.y>=h/8)return;
+    uint tile=xy.y*(w/8)+xy.x, n=w*h/2, plane=n+n/2;
+    uint tiles=(w/8)*(h/8);
+    for(uint k=0;k<3;k++){
+        uint width=k==0?w/2:w/4, side=k==0?8:4;
+        uint start=(k==0?0:n+(k-1)*n/4)+xy.y*side*width+xy.x*(side/2);
+        uvec3 cost=uvec3(0);
+        for(uint y=0;y<side;y++)for(uint x=0;x<side/2;x++){
+            uint i=start+y*width+x;
+            ivec2 org=pair16(i);
+            ivec2 a=pair16(plane+i);
+            ivec2 b=mask==3?pair16(2*plane+i):a;
+            ivec2 d=org-a,e=org-b,f=org-((a+b+1)>>1);
+            cost+=uvec3(d.x*d.x+d.y*d.y,e.x*e.x+e.y*e.y,f.x*f.x+f.y*f.y);
+        }
+        score[3*tile+k]=cost.x;
+        if(mask==3){
+            score[3*(tiles+tile)+k]=cost.y;
+            score[3*(2*tiles+tile)+k]=cost.z;
+        }
+    }
+}
