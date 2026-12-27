@@ -1,0 +1,38 @@
+# The encoder thread alone owns picture lists and the Vulkan submission ring.
+$path24='src/source/Lib/CommonLib/MCTF.cpp'
+$code24=[IO.File]::ReadAllText((Resolve-Path $path24)).Replace("`r","")
+$code24=Set-HotHook $code24 '      filter( picFifo, filterIdx );' @'
+      filter( picFifo, filterIdx );
+      // Also runs after the early BIM return. Do not publish the picture first.
+      if(::mctf23::overlap)
+        ::mctf23::finishBlend(m_filterPoc,*picFifo[filterIdx],[this]{pollStartStage();});
+'@
+$code24=Set-HotHook $code24 '  m_filterPoc += 1;' @'
+  m_filterPoc += 1;
+  // The FIFO is POC ordered. Only prime the first eligible future search,
+  // and only after the entire initial reference window has arrived.
+  if(::mctf23::overlap && !m_encCfg->m_fga &&
+     m_encCfg->m_vvencMCTF.MCTFFutureReference && !::mctf23::busy()){
+    for(auto next:picList){
+      int p=next->poc;
+      if(p<m_filterPoc)continue;
+      if(m_encCfg->m_framesToBeEncoded>0 && p>=m_encCfg->m_framesToBeEncoded)break;
+      if(!next->gopEntry || next->gopEntry->m_mctfIndex<0 ||
+         (!next->useMCTF && !next->gopEntry->m_isStartOfGop))continue;
+      const int level=m_encCfg->m_vvencMCTF.numFrames-next->gopEntry->m_mctfIndex-1;
+      if(level<0||level>9)break;
+      const int drop=(m_MCTFSpeedVal>>(level*3))&7;
+      if(drop>=VVENC_MCTF_RANGE)continue;
+      const int reach=VVENC_MCTF_RANGE-2-drop;
+      if(reach<1 || (picList.back()->poc<p+reach && !picList.back()->isFlush))break;
+      std::vector<Picture*> ahead;
+      for(auto r:picList)if(r->poc!=p && std::abs(r->poc-p)<=reach)ahead.push_back(r);
+      if(!ahead.empty())
+        ::mctf23::prefetch(p,next->getOrigBuffer(),ahead,m_mctfUnitSize,m_area.width>=1920,
+          m_searchPttrn,m_interpolationFilter4,m_interpolationFilter8);
+      break;
+    }
+  }
+'@
+$code24=Set-HotHook $code24 'sigmaSqCh,m_chromaFactor,m_encCfg->m_QP<=32,[this]' 'sigmaSqCh,m_chromaFactor,m_encCfg->m_QP<=32,!m_encCfg->m_fga,[this]'
+[IO.File]::WriteAllText((Resolve-Path $path24),$code24.Replace("`r",""))

@@ -8,7 +8,7 @@
 
 namespace mctf23 {
 Stats stats;
-bool active=false,audit=false;
+bool active=false,audit=false,overlap=false;
 namespace {
 using namespace std::chrono;
 using Clock=steady_clock;
@@ -70,6 +70,20 @@ struct Engine {
     Meta* meta=nullptr;
     Job job{};
     int bound=-1;
+    enum State {Idle,SearchPending,BlendPending};
+    State state=Idle;
+    int target=0,numRefs=0;
+    bool extraLevel=false;
+    Clock::time_point submitted{};
+    bool same(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,int b,bool extra,int pattern)const{
+        if(state!=SearchPending||p!=target||int(refs.size())!=numRefs||B!=b||
+           extra!=extraLevel||pattern!=job.pattern||address[slot(p)]!=org.Y().buf)return false;
+        for(int i=0;i<numRefs;i++){
+            int s=meta->refs[i];
+            if(refs[i]->poc!=poc[s]||address[s]!=refs[i]->getOrigBuffer().Y().buf)return false;
+        }
+        return true;
+    }
     Engine(int w,int h,int b):W(w),H(h),B(b),N(((w+b-1)/b)*((h+b-1)/b)){
         auto begin=Clock::now();
         check(w>=128&&h>=64&&w%8==0&&h%8==0&&w<=4096&&h<=2304&&(b==16||b==8),"MCTF23: dimensiones o bloque incompatibles");
@@ -144,7 +158,7 @@ struct Engine {
         if(valid)timer=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,32});
         stats.init+=elapsed(begin);
     }
-    ~Engine(){for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
+    ~Engine(){if(state!=Idle)vkDeviceWaitIdle(VkDevice(*device));for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
     static int slot(int p){return (p%Slots+Slots)%Slots;}
     int upload(int p,const vvenc::PelStorage& frame,int& fresh){
         int s=slot(p);
@@ -161,7 +175,8 @@ struct Engine {
         return s;
     }
     void begin(int p){
-        bound=-1;job={};job.original=slot(p);job.pitch=pitch;job.capacity=capacity;
+        check(state==Idle,"MCTF24: pending command buffer");
+        target=p;bound=-1;job={};job.original=slot(p);job.pitch=pitch;job.capacity=capacity;
         job.planeSize=W*H;
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         queries=0;
@@ -183,14 +198,33 @@ struct Engine {
     void endKernel(){
         if(timer)cb.writeTimestamp(vk::PipelineStageFlagBits::eComputeShader,*timer,queries++);
     }
-    void submit(const Poll& poll){
+    void launch(State next){
         cb.end();device->resetFences(*fence);
         vk::SubmitInfo info;info.setCommandBuffers(cb);
         queue.submit(info,*fence);stats.submits++;
-        try{poll();}catch(...){queue.waitIdle();throw;}
-        auto t=Clock::now();
-        check(device->waitForFences(*fence,true,UINT64_MAX)==vk::Result::eSuccess,"MCTF23: fence");
-        stats.wait+=elapsed(t);
+        state=next;submitted=Clock::now();
+    }
+    bool ready() const{return device->getFenceStatus(*fence)==vk::Result::eSuccess;}
+    void join(const Poll& poll){
+        check(state!=Idle,"MCTF24: no work to join");
+        bool complete=overlap&&ready();
+        for(;;){
+            if(poll&&!complete){
+                auto start=Clock::now();
+                poll();
+                stats.polls++;stats.pollMs+=elapsed(start);
+            }
+            auto start=Clock::now();
+            // Keep VVenC's main thread available to start newly ready pictures.
+            auto result=device->waitForFences(*fence,true,overlap&&poll?1500000ull:UINT64_MAX);
+            double dt=elapsed(start);
+            stats.wait+=dt;
+            (state==BlendPending?stats.blendWait:stats.searchWait)+=dt;
+            if(result==vk::Result::eSuccess)break;
+            check(result==vk::Result::eTimeout,"MCTF24: fence");
+            complete=false;
+        }
+        state=Idle;
         uint64_t ticks[32]{};
         if(timer&&vkGetQueryPoolResults(VkDevice(*device),VkQueryPool(*timer),0,queries,sizeof(ticks),
            ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT)==VK_SUCCESS){
@@ -202,25 +236,31 @@ struct Engine {
 };
 std::unique_ptr<Engine> engine;
 }
-Session::Session(bool enable,bool verify){stats={};active=enable;audit=enable&&verify;}
-Session::~Session(){active=audit=false;engine.reset();}
-void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,List& list,int bs,bool extra,int pattern,
-            const int16_t (*a)[4],const int16_t (*b)[8],const Poll& poll){
+Session::Session(bool enable,bool verify,bool async){
+    stats={};active=enable;audit=enable&&verify;overlap=enable&&async;
+}
+Session::~Session(){active=audit=overlap=false;engine.reset();}
+bool busy(){return engine&&engine->state!=Engine::Idle;}
+void drain(){
+    if(!busy())return;
+    check(engine->state==Engine::SearchPending,"MCTF24: unfinished output");
+    engine->join({});stats.discarded++;
+}
+static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
+            int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8]){
     if(!engine)engine=std::make_unique<Engine>(org.Y().width,org.Y().height,bs);
     auto& e=*engine;
     auto t=Clock::now();
     int count=int(refs.size()),fresh=0;
-    check(count>0&&list.size()<Slots&&e.B==bs,"MCTF23: referencias");
-    e.begin(p);e.upload(p,org,fresh);
+    check(count>0&&count<Slots&&e.B==bs,"MCTF23: referencias");
+    e.begin(p);e.numRefs=count;e.extraLevel=extra;e.upload(p,org,fresh);
     for(int i=0;i<16;i++){
         for(int j=0;j<4;j++)e.meta->f4[4*i+j]=a[i][j];
         for(int j=0;j<8;j++)e.meta->f8[8*i+j]=b[i][j];
     }
     for(int i=0;i<count;i++){
-        auto& ref=list[list.size()-count+i];
         check(std::abs(refs[i]->poc-p)<=VVENC_MCTF_RANGE,"MCTF23: ventana");
-        e.meta->refs[i]=e.upload(refs[i]->poc,ref.picBuffer,fresh);
-        ref.vkGeneration=e.meta->refs[i];
+        e.meta->refs[i]=e.upload(refs[i]->poc,refs[i]->getOrigBuffer(),fresh);
     }
     auto& j=e.job;
     int top=extra?3:2;j.pattern=pattern;
@@ -256,8 +296,32 @@ void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*
         vk::BufferCopy region(size_t(e.meta->refs[i])*e.capacity*sizeof(Candidate),size_t(i)*e.N*sizeof(Candidate),e.N*sizeof(Candidate));
         e.cb.copyBuffer(*e.bank[1].buf,*e.bank[3].buf,1,&region);
     }
-    e.submit(poll);
+    e.launch(Engine::SearchPending);
+    stats.search+=elapsed(t);
+}
+void prefetch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
+              int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8]){
+    if(!overlap||busy())return;
+    startSearch(p,org,refs,bs,extra,pattern,a,b);
+    stats.ahead++;
+}
+void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,List& list,int bs,bool extra,int pattern,
+            const int16_t (*a)[4],const int16_t (*b)[8],const Poll& poll){
+    check(list.size()<Slots&&list.size()>=refs.size(),"MCTF24: reference list");
+    if(busy()&&engine->same(p,org,refs,bs,extra,pattern)){
+        stats.consumed++;stats.leadMs+=elapsed(engine->submitted);
+        if(engine->ready())stats.ready++;
+    }else{
+        drain();
+        startSearch(p,org,refs,bs,extra,pattern,a,b);
+    }
+    auto& e=*engine;
+    auto& j=e.job;
+    int count=int(refs.size());
+    auto t=Clock::now();
+    e.join(poll);
     for(int i=0;i<count;i++){
+        list[list.size()-count+i].vkGeneration=e.meta->refs[i];
         auto& field=list[list.size()-count+i].mvs;
         auto* data=static_cast<const Candidate*>(e.bank[3].ptr)+i*e.N;
         check(field.w()==j.nx&&field.h()==j.ny,"MCTF23: rejilla nativa");
@@ -273,7 +337,8 @@ void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*
     }
     stats.refs+=count;stats.blocks+=count*e.N;stats.search+=elapsed(t);
 }
-void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double* table,const double* sigma,double chroma,bool correct,const Poll& poll){
+static void readBlend(vvenc::PelStorage& dst,const Poll& poll);
+void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double* table,const double* sigma,double chroma,bool correct,bool canDefer,const Poll& poll){
     auto t=Clock::now();
     check(engine&&list.size()<Slots,"MCTF23: sin referencias");
     auto& e=*engine;e.begin(p);
@@ -288,7 +353,22 @@ void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double*
     for(int c=0;c<2;c++){e.meta->scale[c]=strength*(c?chroma:0.4);e.meta->sigma[c]=sigma[c];}
     e.dispatch(Blend,j.nx,j.ny,3);
     e.endKernel();
-    e.submit(poll);
+    e.launch(Engine::BlendPending);
+    stats.blend+=elapsed(t);
+    if(overlap&&canDefer){stats.lateBlend++;return;}
+    readBlend(dst,poll);
+}
+void finishBlend(int p,vvenc::Picture& picture,const Poll& poll){
+    if(!engine||engine->state!=Engine::BlendPending)return;
+    check(engine->target==p&&picture.poc==p,"MCTF24: stale blend");
+    stats.blendLeadMs+=elapsed(engine->submitted);
+    if(engine->ready())stats.readyBlend++;
+    readBlend(picture.getFilteredOrigBuffer(),poll);
+}
+static void readBlend(vvenc::PelStorage& dst,const Poll& poll){
+    auto& e=*engine;
+    auto t=Clock::now();
+    e.join(poll);
     auto* src=static_cast<const int16_t*>(e.bank[3].ptr);
     for(int c=0;c<3;c++){
         auto& plane=dst.bufs[c];

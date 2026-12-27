@@ -13,18 +13,25 @@ struct Stats {
     double init=0,search=0,blend=0,wait=0;
     double times[6]={};
     uint64_t timed=0;
+    uint64_t ahead=0,consumed=0,discarded=0,ready=0,lateBlend=0,readyBlend=0,polls=0;
+    double searchWait=0,blendWait=0,pollMs=0,leadMs=0,blendLeadMs=0;
     bool local=false;
 };
 extern Stats stats;
-extern bool active,audit;
+extern bool active,audit,overlap;
 struct Session {
-    Session(bool enable,bool check);
+    Session(bool enable,bool check,bool async);
     ~Session();
     Session(const Session&)=delete;
 };
 using List=std::deque<vvenc::TemporalFilterSourcePicInfo>;
 using Poll=std::function<void()>;
+bool busy();
+void drain();
+void finishBlend(int poc,vvenc::Picture&,const Poll&);
+void prefetch(int poc,const vvenc::PelStorage&,const std::vector<vvenc::Picture*>&,int bs,bool extra,int pattern,
+              const int16_t (*)[4],const int16_t (*)[8]);
 void search(int poc,const vvenc::PelStorage&,const std::vector<vvenc::Picture*>&,List&,int bs,bool extra,int pattern,
             const int16_t (*)[4],const int16_t (*)[8],const Poll&);
-void blend(int poc,List&,vvenc::PelStorage&,double,const double*,const double*,double,bool,const Poll&);
+void blend(int poc,List&,vvenc::PelStorage&,double,const double*,const double*,double,bool,bool,const Poll&);
 }

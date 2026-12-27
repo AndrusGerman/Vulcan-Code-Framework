@@ -184,7 +184,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::group173=lotes173::capacity && opt.dmvr>=64;
     filters::defer173=lotes173::capacity && filters::audit;
     Decoder d(opt);
-    mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23);
+    mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23,opt.overlap24);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
     filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
@@ -254,6 +254,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         }
         if(elapsed(tick)>2000){cout<<"  "<<fed<<" leidos, "<<e.units.size()<<" codificados"<<endl;tick=Clock::now();}
     }
+    if(mctf23::overlap)mctf23::drain();
     pipe.reset();
     out.close();
     int rc=vvenc_encoder_close(enc.handle);enc.handle=nullptr;
@@ -314,6 +315,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"timed",a.timed},{"pyramid_gpu_ms",a.times[0]},{"integer_gpu_ms",a.times[1]},{"fractional_gpu_ms",a.times[2]},
             {"neighbors_gpu_ms",a.times[3]},{"metrics_gpu_ms",a.times[4]},{"blend_gpu_ms",a.times[5]},
             {"init_ms",a.init},{"search_ms",a.search},{"blend_ms",a.blend},{"wait_ms",a.wait}};
+        if(mctf23::overlap){
+            require(a.ahead==a.consumed+a.discarded,"MCTF24: lotes pendientes");
+            e.report["overlap24"]={{"prefetched",a.ahead},{"consumed",a.consumed},{"discarded",a.discarded},
+                {"ready",a.ready},{"deferred_blends",a.lateBlend},{"ready_blends",a.readyBlend},
+                {"polls",a.polls},{"poll_ms",a.pollMs},{"search_lead_ms",a.leadMs},{"blend_lead_ms",a.blendLeadMs},
+                {"search_wait_ms",a.searchWait},{"blend_wait_ms",a.blendWait}};
+        }
         if(!opt.rd22){
             auto& base=e.report["gpu"];
             base["device"]=a.name;base["batches"]=a.submits;base["blocks"]=a.blocks;base["init_ms"]=a.init;
@@ -321,7 +329,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             base["submit_wait_ms"]=a.wait;
         }
         if(opt.audit23)cout<<"Diferencias MCTF23: vectores "<<a.mvDiff<<", metricas "<<a.metricDiff<<", YUV "<<a.diff[0]+a.diff[1]+a.diff[2]<<endl;
-        cout<<"MCTF23 "<<a.name<<", "<<a.frames<<" filtrados, "<<a.refs<<" referencias, "<<a.submits<<" envios"<<endl;
+        cout<<(mctf23::overlap?"MCTF24 ":"MCTF23 ")<<a.name<<", "<<a.frames<<" filtrados, "<<a.refs<<" referencias, "<<a.submits<<" envios"<<endl;
     }
     if(field::planner){
         auto& z=fsME;
