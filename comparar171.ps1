@@ -20,7 +20,9 @@ $rows=@()
 $events=@()
 $reference=$null
 $flags=@('--modo','vulkan','--balance17','--nivel17',"$Nivel",'--qp','30','--hilos',"$Hilos",'--inicio',"$Inicio",'--segundos',"$Segundos")
-for($i=1;$i -le $Rondas+[int]$Perfilar;$i++){
+$passes=$Rondas
+if($Perfilar){$passes++}
+for($i=1;$i -le $passes;$i++){
     $profile=$i -gt $Rondas
     $order=if($i%2){'antes','ahora'}else{'ahora','antes'}
     foreach($key in $order){

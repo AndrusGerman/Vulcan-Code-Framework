@@ -1,4 +1,6 @@
-# VulkanVVC Studio 17.0.0-rc1 · Windows x64
+# VulkanVVC Studio 17.1.0-rc1 · Windows x64
+
+**Rendimiento 17.1** separa el tiempo de arranque del rendimiento de la conversión, reduce los recorridos de la cola de CTU y compacta los mapas en Vulkan. Consulta RENDIMIENTO-171.md y Rendimiento171.html. Para comparar dos compilaciones con el mismo vídeo usa comparar171.ps1.
 
 **Balance 17** ofrece los niveles experimentales N2 y N3 al final de la lista. Usa dos referencias temporales, SATD y una estimación del coste de codificar la luminancia en Vulkan. Cambia las decisiones de VVenC y puede alterar la calidad. Para comparar cada fotograma con CPU regional usa balance17.ps1 en PowerShell 7. Consulta BALANCE-1700.md para los resultados y las limitaciones.
 
