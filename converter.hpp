@@ -368,7 +368,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     if(recon19::enabled){
                         auto& r=recon19::stats;
                         e.report["rd19"]={{"submissions",r.submissions},{"tiles",r.tiles},{"upload",r.upload},{"download",r.download},
-                            {"late",r.late.load()},{"waits",r.waits.load()},{"saved",r.saved},{"copy_ms",r.copyMs},{"device_ms",r.deviceMs},
+                            {"leaves",r.leaves.load()},{"late",r.late.load()},{"waits",r.waits.load()},{"saved",r.saved},{"copy_ms",r.copyMs},{"device_ms",r.deviceMs},
                             {"wait_ms",r.waitMs},{"prep_ms",r.prepMs},{"matches",r.hits.load()},{"rejected",r.miss.load()},{"pixels",r.samples.load()},
                             {"reuse",r.reuse.load()},{"fast",r.fast.load()},{"errors",r.errors.load()},{"checked",r.checked.load()}};
                         require(!r.errors,"RD19 difiere de la referencia CPU");

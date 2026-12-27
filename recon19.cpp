@@ -27,7 +27,7 @@ static Slot slots[17];
 static int storedW=0,storedH=0;
 Session::Session(bool use,bool quick,bool check){
     enabled=use;fast=quick;audit=check;
-    stats.hits=stats.miss=stats.checked=stats.errors=stats.reuse=stats.late=stats.fast=stats.samples=stats.waits=0;
+    stats.hits=stats.leaves=stats.miss=stats.checked=stats.errors=stats.reuse=stats.late=stats.fast=stats.samples=stats.waits=0;
     stats.submissions=stats.tiles=stats.upload=stats.download=0;
     stats.prepMs=stats.copyMs=stats.waitMs=stats.deviceMs=0;stats.saved=0;
     timing={};storedW=storedH=0;

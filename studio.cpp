@@ -107,11 +107,12 @@ void launch(){
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
     auto exe=root/L"vulkanvvc.exe";
-    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan"};
-    static_assert(sizeof(modes)/sizeof(*modes)==54);
+    const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan"};
+    static_assert(sizeof(modes)/sizeof(*modes)==58);
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
+    if(m<0 || unsigned(m)>=sizeof(modes)/sizeof(*modes))throw runtime_error("Perfil no válido");
     wstring args=L"\""+exe.wstring()+L"\" \""+in.wstring()+L"\" \""+out.wstring()+L"\" --modo "+modes[m]
         +dec[indexOf(decoder)]+L" --qp "+text(quality)+L" --hilos "+text(threads)+L" --preset "+text(preset)
         +L" --inicio "+start+L" --segundos "+lengths[indexOf(rangeBox)]+L" --segmentos "+text(parts)

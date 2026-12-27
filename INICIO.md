@@ -1,6 +1,14 @@
-# VulkanVVC Studio 18.0.0-rc1 · Windows x64
+# VulkanVVC Studio 19.0.0-rc1 · Windows x64
 
-**RD 18** ofrece dos perfiles experimentales al final de la lista. Usa N2 en 1080p o N3 en 4K para reproducir el banco. El preanálisis calcula en Vulkan la tasa estimada y el error reconstruido de cuatro opciones de luminancia. VVenC conserva la selección final y CABAC. El resultado puede cambiar respecto a Lotes. Consulta RD-1800.md y RD18.html. El script banco18.ps1 mide ambos perfiles y permite comprobar las puntuaciones con C++.
+**RD 19** añade cuatro perfiles experimentales al final de la lista. RD 19 N2 (1080p) y N3 (4K) conservan las decisiones de RD 18 y aprovechan las referencias reconstruidas para calcular costes de bloques inter. Las variantes rápidas pueden omitir la prueba de residuo en bloques de bajo error y cambiar el vídeo. Consulta RD-1900.md y RD19.html para ver las medidas y los límites.
+
+En PowerShell 7 el siguiente banco contrasta la salida de RD 19 con RD 18 mediante SHA-256 y verifica las distorsiones con CPU. Usa una carpeta nueva para cada prueba.
+
+```powershell
+./banco19.ps1 -Entrada clip.mkv -Directorio resultados19 -Nivel 2 -Segundos 5 -Auditar -Rapido -Calidad
+```
+
+**RD 18** ofrece dos perfiles experimentales. Usa N2 en 1080p o N3 en 4K para reproducir el banco. El preanálisis calcula en Vulkan la tasa estimada y el error reconstruido de cuatro opciones de luminancia. VVenC conserva la selección final y CABAC. El resultado puede cambiar respecto a Lotes. Consulta RD-1800.md y RD18.html. El script banco18.ps1 mide ambos perfiles y permite comprobar las puntuaciones con C++.
 
 Para comparar con la CPU de FFmpeg usa PowerShell 7 y un directorio de resultados nuevo. El control directo usa libvvenc con el mismo número de fotogramas. Compara la columna fps_total, que incluye el arranque.
 

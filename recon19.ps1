@@ -31,7 +31,7 @@ $code='#include "recon19.hpp"'+"`n"+(Read-ReconSource $path)
 $code=Set-HotHook $code '  pic->skipAlf16=false;' @'
   pic->skipAlf16=false;
   pic->recon19Map.reset();
-  if(::recon19::enabled && !slice->isIntra() && slice->sps->chromaFormatIdc==VVENC_CHROMA_420 &&
+  if(::recon19::enabled && (!::recon19::fast || slice->TLayer>=3) && !slice->isIntra() && slice->sps->chromaFormatIdc==VVENC_CHROMA_420 &&
      slice->sps->bitDepths[CH_L]==10 && slice->sps->bitDepths[CH_C]==10){
     ::recon19::Planes org{},refs[2]{};
     const ::recon19::Planes* ready[2]{};
@@ -58,6 +58,50 @@ $code=Set-HotHook $code '  pic->m_ctuLineBottoms = nullptr;' @'
   pic->m_ctuLineBottoms = nullptr;
   pic->recon19Map.reset();
 '@
+Write-ReconSource $path $code
+
+$path='EncoderLib/EncCu.cpp'
+$code='#include "recon19.hpp"'+"`n"+(Read-ReconSource $path)
+$code=Set-HotHook $code '    int qp                        = cs.baseQP;' @'
+    int qp                        = cs.baseQP;
+    bool leaf19=false;
+'@
+$code=Set-HotHook $code '            auto advice=::multi13::action(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height);' @'
+            // Fast profile only. Check the winning merge's actual reconstruction
+            // before pruning any of the remaining ME, IMV or partition trials.
+            if(::recon19::fast && cs.picture->recon19Map && !cuECtx.qtEnforced &&
+               cu->skip && !cu->rootCbf && !cu->ciip && !cu->geo && !cu->affine &&
+               slice.TLayer>=3 && !slice.isIRAP() && qp>=22 && qp<=42 &&
+               fieldPos.y>=int(cs.picture->getOrigBuf(COMP_Y).height/4) &&
+               fieldArea.width>=16 && fieldArea.height>=16 &&
+               bestCS->cost<double((uint64_t(12)+fieldArea.area()/8)<<SCALE_BITS)){
+              ::recon19::Planes prediction{};
+              for(int c=0;c<3;c++){
+                const CPelBuf b=bestCS->getRecoBuf(ComponentID(c));
+                prediction.c[c]={b.buf,b.stride,int(b.width),int(b.height)};
+              }
+              uint64_t sums[3]{};
+              if(::recon19::lookup(*cs.picture->recon19Map,cu->interDir,fieldPos.x,fieldPos.y,prediction,sums)){
+                Distortion cost=0;
+                for(int c=0;c<3;c++){
+                  const auto id=ComponentID(c);
+                  const auto part=m_cRdCost.weight19(id,sums[c]);
+                  if(::recon19::audit){
+                    ++::recon19::stats.checked;
+                    if(part!=m_cRdCost.getDistPart(bestCS->getOrgBuf(id),bestCS->getRecoBuf(id),10,id,DF_SSE))
+                      ++::recon19::stats.errors;
+                  }
+                  cost+=part;
+                }
+                if(cost==bestCS->dist){
+                  leaf19=true;reuseMerge=true;++::recon19::stats.leaves;
+                }
+              }
+            }
+            auto advice=::multi13::action(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height);
+'@
+$code=Set-HotHook $code '        if( !partitioner.isConsInter() && xTryIntraMode( cs, partitioner ) )' '        if( !leaf19 && !partitioner.isConsInter() && xTryIntraMode( cs, partitioner ) )'
+$code=Set-HotHook $code '    for( int i = firstSplit; i < firstSplit + 5; i++ )' '    for( int i = firstSplit; !leaf19 && i < firstSplit + 5; i++ )'
 Write-ReconSource $path $code
 
 $path='EncoderLib/InterSearch.h'
@@ -105,7 +149,7 @@ $code=Set-HotHook $code '  if( skipResidual ) //  No residual coding : SKIP mode
         if(cached19 && ::recon19::fast && cu.Y().y>=int(cs.picture->getOrigBuf(COMP_Y).height/4) && !skipResidual && cu.mergeFlag && !cu.mmvdMergeFlag &&
            cs.slice->TLayer>=3 && cu.qp>=22 && cu.qp<=42){
           const auto total=parts19[0]+parts19[1]+parts19[2];
-          const uint64_t budget=2+cu.lwidth()*cu.lheight()/32;
+          const uint64_t budget=4+cu.lwidth()*cu.lheight()/12;
           skip19=m_pcRdCost->calcRdCost(0,total)<double(budget<<SCALE_BITS);
           if(skip19)++::recon19::stats.fast;
         }
