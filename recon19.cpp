@@ -1,5 +1,6 @@
 #include "recon19.hpp"
 #include "gpu.hpp"
+#include "CommonLib/Rom.h"
 #include "multi.hpp"
 #include <emmintrin.h>
 #include <future>
@@ -11,6 +12,13 @@ static const uint32_t program[]=
 static const uint32_t program20[]=
 #include "recon20.inc"
 ;
+static const uint32_t program21[]=
+#include "recon21.inc"
+;
+static const uint32_t treeProgram21[]=
+#include "tree21.inc"
+;
+Counts21 s21;
 Counts20 s20;
 struct Map {
     int top=0;
@@ -24,6 +32,17 @@ struct Map {
     ~Map(){if(pending.valid())pending.wait();}
 };
 #include "check20.hpp"
+#include "check21.hpp"
+bool protect21(const Map& m,int x,int y,int size){
+    if(!m.trial||(size!=16&&size!=32)||x<0||y<0||((x|y)&(size-1))||x/32>=m.cols/2||y/32>=m.rows/2)return false;
+    if(!m.done.load(std::memory_order_acquire)){
+        ++stats.waits;m.pending.wait();
+        if(!m.done.load(std::memory_order_acquire))return false;
+    }
+    ++s21.votes;
+    auto shape=m.scores[57*m.cols*m.rows+2*((y/32)*(m.cols/2)+x/32)];
+    return (shape & (size==32?16u:1u<<((x/16%2)+2*(y/16%2))))!=0;
+}
 Totals stats;
 static std::mutex dispatchLock;
 static std::shared_ptr<motionvk::Engine> parent;
@@ -36,6 +55,9 @@ unsigned bankMask(){return parent?parent->clients20.load():0;}
 bool resident20(){return gpu&&gpu->input.local;}
 Session::Session(bool use,bool quick,bool check){
     s20.bypass=s20.frac=s20.guided=s20.skipped=s20.avoided=s20.maps=s20.leaves=s20.quantVeto=s20.probes=0;
+    s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
+    s21.restored=0;
+    s21.trees=s21.tested=s21.capacity=0;
     s20.audited=0;s20.avgMs=0;
     enabled=use;fast=quick;audit=check;
     stats.hits=stats.leaves=stats.miss=stats.checked=stats.errors=stats.reuse=stats.late=stats.fast=stats.samples=stats.waits=0;
@@ -45,7 +67,8 @@ Session::Session(bool use,bool quick,bool check){
     if(!use)return;
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
-    gpu=std::make_unique<motionvk::Engine>(false,v20?program20:program,v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
+    gpu=std::make_unique<motionvk::Engine>(false,v21?program21:v20?program20:program,v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
+    if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
     // Submit to the same queue under the same external synchronization as the frame analysis.
     std::fprintf(stderr,"[rd19] inLocal=%d outLocal=%d cacheOut=%d\n",gpu->input.local,gpu->output.local,gpu->stageOutput.cached);
     gpu->queue=parent->queue;gpu->queueLock=parent->queueLock;
@@ -70,11 +93,15 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         }
         if(trial)++s20.probes;
     }
+    // Complete pictures only. The consumer falls back at partial right/bottom tiles.
+    if(v21 && (w<32||h<32||uint64_t(w/16)*(h/16)*232>motionvk::Engine::OUT))return {};
     auto m=std::make_shared<Map>();m->trial=trial;
     m->cols=w/8;m->rows=h/8;m->mask=(past?1:0)|(future?2:0);
     if(past)m->refs[0]=*past;
     if(future)m->refs[1]=*future;
-    if(v20){
+    if(v21){
+        m->cols=w/16;m->rows=h/16;++s20.maps;
+    }else if(v20){
         const int full=h;
         h=std::min(full,w>=3000?192:128);
         m->top=((full-h)/16)*8;m->rows=h/8;
@@ -83,10 +110,10 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         }
         ++s20.maps;s20.avoided+=uint64_t(w)*(full-h)*3;
     }
-    const unsigned modes=v20?11u:(m->mask==3?3u:1u);
+    const unsigned modes=v21?19u:v20?11u:(m->mask==3?3u:1u);
     const unsigned count=m->cols*m->rows*modes;
     const unsigned coeffQP=unsigned(std::clamp(qp+12,0,75));
-    m->scores.resize((v20?4:3)*count);
+    m->scores.resize(v21?3*count+2*(w/32)*(h/32):(v20?4:3)*count);
     // The picture owns the future and joins it before VVenC releases its references.
     // No encoder context is accessed on this worker.
     m->pending=std::async(std::launch::async,[map=m.get(),org,w,h,count,coeffQP,modes]{
@@ -94,10 +121,18 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         std::lock_guard<std::mutex> guard(dispatchLock);
         const auto start=trace::Clock::now();
         const size_t bytes=size_t(w)*h*3;
-        const unsigned limit=std::min(16u,unsigned(gpu->storageBytes/bytes)-1);
+        const unsigned limit=std::min(16u,unsigned((gpu->storageBytes-(v21?1344*4:0))/bytes)-1);
+        const unsigned table=unsigned(bytes*(limit+1)/4);
         if(storedW!=w||storedH!=h){
             for(auto& s:slots)s={};
             storedW=w;storedH=h;
+            if(v21){
+                s21.capacity=limit;
+                int* dst=static_cast<int*>(gpu->input.ptr)+table;
+                auto add=[&](const auto& matrix){for(auto& row:matrix)for(auto value:row)*dst++=value;};
+                add(vvenc::g_trCoreDCT2P8[0]);add(vvenc::g_trCoreDCT2P16[0]);add(vvenc::g_trCoreDCT2P32[0]);
+                stats.upload+=1344*4;
+            }
         }
         auto copy=[&](unsigned slot,const Planes& src){
             auto* dst=static_cast<int16_t*>(gpu->input.ptr)+slot*(bytes/2);
@@ -129,8 +164,11 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         const unsigned b=map->mask==3?cache(map->refs[1],a):0;
         _mm_sfence();
         stats.copyMs+=trace::elapsed(start);
-        const unsigned readback=count*(v20?16:12);
-        if(v20)gpu->dispatch((map->cols+7)/8,(map->rows+3)/4,modes,{unsigned(w),unsigned(h),map->mask,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
+        const unsigned readback=unsigned(map->scores.size()*4);
+        if(v21){
+            gpu->dispatch(map->cols,map->rows,modes,{unsigned(w),unsigned(h),table,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
+            s21.trees+=(w/32)*(h/32);
+        }else if(v20)gpu->dispatch((map->cols+7)/8,(map->rows+3)/4,modes,{unsigned(w),unsigned(h),map->mask,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
         else gpu->dispatch((map->cols+7)/8,(map->rows+7)/8,1,{unsigned(w),unsigned(h),map->mask,a+(b<<8)},timing,0,readback);
         std::memcpy(map->scores.data(),gpu->stageOutput.ptr,readback);
         stats.submissions++;stats.tiles+=count;stats.download+=readback;
@@ -141,15 +179,20 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
             s20.avgMs=prev>0?prev*0.8+0.2*duration:duration;
             if(audit){
                 int n=map->cols*map->rows;
-                for(int k=0;k<11;k++)for(int j=0;j<12;j++){
+                if(v21)for(int j=0;j<3;j++){
+                    if(!oracle21::tree(*map,org.c[0],coeffQP,(int(stats.submissions)*73+j*991)%((w/32)*(h/32))))++stats.errors;
+                    ++s21.tested;
+                }
+                for(int k=0;k<(v21?19:11);k++)for(int j=0;j<12;j++){
                     int i=j==0?0:j==1?n-1:(j*7919+int(stats.submissions%4093)*79)%n;
-                    if(!oracle20::check(*map,org,coeffQP,k,i))++stats.errors;
+                    if(!(v21?oracle21::score(*map,org,k,i):oracle20::check(*map,org,coeffQP,k,i)))++stats.errors;
                     ++s20.audited;
                 }
             }
         }
         map->done.store(true,std::memory_order_release);
-      }catch(...){++stats.errors;}
+      }catch(const std::exception& e){std::fprintf(stderr,"[recon] Vulkan: %s\n",e.what());++stats.errors;}
+      catch(...){std::fprintf(stderr,"[recon] unknown error\n");++stats.errors;}
     }).share();
     return m;
 }
@@ -182,14 +225,16 @@ static bool matches(const Map& m,int mode,int x,int y,const Planes& pred){
 bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* sum,bool direct,int dx,int dy,uint64_t* coded){
     if(v20)y-=m.top;
     const int w=pred.c[0].w,h=pred.c[0].h;
-    if(!dir||dir>3||(dir&m.mask)!=dir||x<0||y<0||w<8||h<8||((w|h|x|y)&7)||x+w>8*m.cols||y+h>8*m.rows)return false;
+    const int tile=v21?16:8;
+    if(!dir||dir>3||(dir&m.mask)!=dir||x<0||y<0||w<tile||h<tile||((w|h|x|y)&(tile-1))||x+w>tile*m.cols||y+h>tile*m.rows)return false;
     int mode=m.mask==3?int(dir-1):0;
     const bool half=dx||dy;
     if(half){
-        if(!v20||dir>2||std::abs(dx)+std::abs(dy)!=8||(dx&&dy))return false;
-        mode=3+(dir==2?4:0)+(dy?2:0)+((dx+dy)<0);
+        const bool quarter=v21&&std::abs(dx)+std::abs(dy)==4;
+        if(!v20||dir>2||(!quarter&&std::abs(dx)+std::abs(dy)!=8)||(dx&&dy))return false;
+        mode=(quarter?11:3)+(dir==2?4:0)+(dy?2:0)+((dx+dy)<0);
         // The stripe contains no vertical margins from the neighbouring rows.
-        if(dy&&(y<8||y+h>8*m.rows-8))return false;
+        if(!v21&&dy&&(y<8||y+h>8*m.rows-8))return false;
     }
     if(v20&&!m.done.load(std::memory_order_acquire)&&!m.trial){++stats.late;return false;}
     if(half){
@@ -198,6 +243,7 @@ bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* s
             for(int j=0;j<p.h;j++)for(int i=0;i<p.w;i++)
                 if(p.p[j*p.pitch+i]!=oracle20::pred(m,mode,c,x/(c?2:1)+i,y/(c?2:1)+j)){++stats.miss;return false;}
         }
+        if(mode>=11)++s21.quarter;
         ++s20.frac;
     }else if(v20&&direct&&dir<3&&!audit){++s20.bypass;}
     else if(!matches(m,dir,x,y,pred)){++stats.miss;return false;}
@@ -208,12 +254,12 @@ bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* s
         ++stats.waits;m.pending.wait();
         if(!m.done.load(std::memory_order_acquire))return false;
     }
-    const int stride=v20?4:3;
-    auto* base=m.scores.data()+stride*(mode*m.cols*m.rows+(y/8)*m.cols+x/8);
-    if(v20&&coded&&m.trial)*coded=0;
-    for(int j=0;j<h/8;j++)for(int i=0;i<w/8;i++){
+    const int stride=v20&&!v21?4:3;
+    auto* base=m.scores.data()+stride*(mode*m.cols*m.rows+(y/tile)*m.cols+x/tile);
+    if(v20&&!v21&&coded&&m.trial)*coded=0;
+    for(int j=0;j<h/tile;j++)for(int i=0;i<w/tile;i++){
         auto* v=base+stride*(j*m.cols+i);
-        if(v20&&coded&&m.trial)*coded+=v[3];
+        if(v20&&!v21&&coded&&m.trial)*coded+=v[3];
         for(int c=0;c<3;c++)sum[c]+=v[c];
     }
     ++stats.hits;stats.samples+=uint64_t(w)*h*3/2;

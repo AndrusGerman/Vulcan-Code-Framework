@@ -130,6 +130,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::audit17=gpu&&opt.audit17;
     rd18::start(gpu&&opt.rd18,opt.qp);
     multi13::bank20=recon19::v20=gpu&&opt.rd20;
+    recon19::v21=gpu&&opt.rd21;
     recon19::fixed20=opt.fixed20;recon19::level20=opt.strength20;
     subpel172::begin(multi13::balance!=0,multi13::audit17);
     multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
@@ -373,6 +374,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
                     if(recon19::v20){
+                        if(recon19::v21){
+                            const auto& z=recon19::s21;
+                            e.report["rd21"]={{"quarter",z.quarter.load()},{"saved",z.eligible.load()},{"replayed",z.reused.load()},
+                                {"replayed_fractional",z.fractional.load()},{"replayed_gpu",z.fromGpu.load()},{"restored",z.restored.load()},{"checked",z.verified.load()},
+                                {"protected",z.protectedRD.load()},{"votes",z.votes.load()},{"trees",z.trees},{"checked_trees",z.tested},{"slots",z.capacity}};
+                        }
                         const auto& z20=recon19::s20;
                         e.report["rd20"]={{"bank_mask",recon19::bankMask()},{"resident",recon19::resident20()},
                             {"fast_matches",z20.bypass.load()},{"fractional_used",z20.frac.load()},{"guided",z20.guided.load()},
@@ -386,7 +393,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                             {"leaves",r.leaves.load()},{"late",r.late.load()},{"waits",r.waits.load()},{"saved",r.saved},{"copy_ms",r.copyMs},{"device_ms",r.deviceMs},
                             {"wait_ms",r.waitMs},{"prep_ms",r.prepMs},{"matches",r.hits.load()},{"rejected",r.miss.load()},{"pixels",r.samples.load()},
                             {"reuse",r.reuse.load()},{"fast",r.fast.load()},{"errors",r.errors.load()},{"checked",r.checked.load()}};
-                        require(!r.errors,"RD19 difiere de la referencia CPU");
+                        if(r.errors)throw runtime_error(string("RD: error en calculo o auditoria ")+e.report["rd19"].dump());
                     }
                     if(rd18::enabled){
                         const auto& r=rd18::totals;

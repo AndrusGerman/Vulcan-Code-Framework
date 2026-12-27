@@ -1,7 +1,7 @@
 // Reference implementation for RD20. CPU verification is opt-in.
 namespace oracle20 {
 inline int pred(const Map& m,int mode,int c,int x,int y){
-    const auto& a=m.refs[(mode==1||mode>=7)?1:0].c[c];
+    const auto& a=m.refs[(mode==1||(mode>=3&&((mode-3)&4)))?1:0].c[c];
     if(mode<2)return a.p[y*a.pitch+x];
     if(mode==2){
         const auto& b=m.refs[1].c[c];
@@ -9,6 +9,8 @@ inline int pred(const Map& m,int mode,int c,int x,int y){
     }
     static constexpr int luma[8]={-1,4,-11,40,40,-11,4,-1};
     static constexpr int chroma[2][4]={{-4,54,16,-2},{-2,16,54,-4}};
+    static constexpr int qY[8]={-1,4,-10,58,17,-5,1,0};
+    static constexpr int qC[4]={-2,58,10,-2};
     const int axis=(mode-3)%4,negative=axis%2;
     const int n=c?4:8;
     int value=32;
@@ -16,7 +18,8 @@ inline int pred(const Map& m,int mode,int c,int x,int y){
         int d=k-n/2+1-negative;
         int u=std::clamp(x+(axis<2?d:0),0,a.w-1);
         int v=std::clamp(y+(axis>=2?d:0),0,a.h-1);
-        value+=(c?chroma[negative][k]:luma[k])*a.p[v*a.pitch+u];
+        int index=negative?n-k-1:k;
+        value+=(mode>=11?(c?qC[index]:qY[index]):(c?chroma[negative][k]:luma[k]))*a.p[v*a.pitch+u];
     }
     return std::clamp(value>>6,0,1023);
 }

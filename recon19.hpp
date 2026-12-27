@@ -13,6 +13,21 @@ struct Totals {
     double prepMs=0,copyMs=0,waitMs=0,deviceMs=0;
 };
 extern Totals stats;
+inline bool v21=false;
+struct Counts21 {
+    std::atomic<uint64_t> quarter{0}, reused{0}, fractional{0}, protectedRD{0}, votes{0}, eligible{0}, verified{0}, fromGpu{0};
+    std::atomic<uint64_t> restored{0};
+    uint64_t trees=0, tested=0, capacity=0;
+};
+extern Counts21 s21;
+struct Saved21 { uint64_t dist; bool valid, fractional, gpu, deferred; };
+inline thread_local Saved21* current21=nullptr;
+struct Scope21 {
+    Saved21* old;
+    explicit Scope21(Saved21* next):old(current21){current21=next;}
+    ~Scope21(){current21=old;}
+};
+bool protect21(const Map& m,int x,int y,int size);
 inline bool v20=false,fixed20=false;
 inline int level20=0;
 struct Counts20 {

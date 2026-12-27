@@ -6,6 +6,10 @@ tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
 glslc --target-env=vulkan1.1 -O -DBW -mfmt=c field.comp -o field_bw.inc
 if($LASTEXITCODE){throw 'GLSL field BW'}
+glslc -O -DTREE -mfmt=c recon21.comp -o tree21.inc
+if($LASTEXITCODE){throw 'GLSL tree21'}
+glslc -O -mfmt=c recon21.comp -o recon21.inc
+if($LASTEXITCODE){throw 'GLSL recon21'}
 glslc -O -mfmt=c recon20.comp -o recon20.inc
 if($LASTEXITCODE){throw 'GLSL RD20'}
 glslc -O -mfmt=c recon19.comp -o recon19.inc
@@ -51,6 +55,7 @@ Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./lotes173.ps1
 . ./rd18.ps1
 . ./recon19.ps1
+. ./recon21.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")

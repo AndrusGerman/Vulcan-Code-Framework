@@ -1,4 +1,14 @@
-# VulkanVVC Studio 20.0.0-rc1 · Windows x64
+# VulkanVVC Studio 21.0.0-rc1 · Windows x64
+
+**RD 21** es experimental. Los cuatro perfiles al final de la lista activan los mapas completos y la reutilización de costes inter. Prueba N2 para 1080p y N3 para UHD. Intensivo usa fuerza 3 y puede sacrificar calidad. CPU sigue siendo la opción inicial. El motor usa Vulkan Compute, sin NVENC.
+
+En modo consola se activa con --rd21 o --auditar21. Se conservan los controles --fuerza20 y --fijo20. La opción fija procesa todas las imágenes elegibles, aumenta el tráfico y puede cambiar el vídeo. En --cola15 usa el motor rd21 y los mismos campos que rd20. Los resultados se guardan en rd19, rd20 y rd21 dentro del JSON. Consulta RD-2100.md para las limitaciones y la comparación con FFmpeg.
+
+```powershell
+./banco21.ps1 -Entrada clip.mkv -Directorio prueba21 -Nivel 3 -Fuerza 2 -Segundos 10 -Auditar -Calidad -FFmpegCPU
+```
+
+Usa una carpeta nueva. El banco verifica la equivalencia del vídeo con y sin auditoría y mide las coincidencias en GPU por separado de las reutilizaciones del segundo pase. El banco no cambia la configuración de Windows ni del controlador gráfico.
 
 **RD 20** añade al final de la lista los perfiles N2 para 1080p y N3 para 4K, cada uno con variante intensiva. Son experimentales y pueden cambiar el vídeo. El nivel normal usa fuerza 2 y el intensivo fuerza 3. La opción inicial sigue siendo CPU. Consulta RD-2000.md y RD20.html.
 

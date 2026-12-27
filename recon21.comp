@@ -1,0 +1,120 @@
+#version 450
+// The original and both complete reconstructed references share one address space.
+// One workgroup per 16x16 block and prediction, plus one per 32x32 tree.
+#ifdef TREE
+layout(local_size_x=16,local_size_y=16) in;
+#else
+layout(local_size_x=8,local_size_y=4) in;
+#endif
+layout(binding=0,std430) readonly buffer Pixels { uint samples[]; };
+layout(binding=1,std430) writeonly buffer Results { uint outv[]; };
+layout(push_constant) uniform Config { uint w,h,tableOffset,config; };
+#ifdef TREE
+shared int mat[1024],a[1024],b[1024];
+shared uint acc[1024],child[16],shape;
+const int scale[6]=int[](26214,23302,20560,18396,16384,14564);
+const int inv[6]=int[](40,45,51,57,64,72);
+#endif
+const int fy[16]=int[](-1,4,-11,40,40,-11,4,-1, -1,4,-10,58,17,-5,1,0);
+const int fc[8]=int[](-4,54,16,-2, -2,58,10,-2);
+int at(uint i){return int((samples[i>>1]>>((i&1)*16))&65535u);}
+int predict(uint l,uint r,uint idx,int x,int y,int width,int height,int c,int m){
+    if(m==0)return at(l+idx);
+    if(m==1)return at(r+idx);
+    if(m==2)return (at(l+idx)+at(r+idx)+1)>>1;
+    int axis=(m-3)%4,n=c==0?8:4;
+    bool neg=(axis&1)!=0,vert=axis>=2;
+    int p=vert?y:x,stepY=vert?width:1;
+    int sum=32;
+    for(int j=0;j<n;j++){
+        int k=(neg?n-j-1:j)+(m>=11?n:0);
+        int z=clamp(p+j-n/2+1-(neg?1:0),0,(vert?height:width)-1);
+        sum+=(c==0?fy[k]:fc[k])*at((((m-3)&4)==0?l:r)+uint(int(idx)+(z-p)*stepY));
+    }
+    return clamp(sum>>6,0,1023);
+}
+#ifdef TREE
+void tree(uint l,uint t,uint id,uint base){
+    int qp=int(config>>16),per=qp/6;
+    uint lambda=1u<<uint(clamp((qp-24)/3,0,13));
+    if(t==0)shape=0;
+    for(int lg=3;lg<=5;lg++){
+        int n=1<<lg,nn=n*n;
+        // Store each node contiguously. Children of a 16x16 node are in Morton order.
+        for(int j=int(t);j<1024;j+=256){
+            int i=j/nn,k=j%nn;
+            int x=lg==3?((i&1)*8+(i&4)*4):(i&1)*16;
+            int y=lg==3?((i&2)*4+(i&8)*2):(i>>1)*16;
+            uint idx=base+uint(y+k/n)*w+uint(x+k%n);
+            a[j]=at(idx)-at(l+idx);
+            if(j<nn)mat[j]=int(samples[tableOffset+(lg==3?0:lg==4?64:320)+j]);
+        }
+        barrier();
+        for(int j=int(t);j<1024;j+=256){
+            int s=1<<lg;
+            for(int k=0;k<n;k++)s+=a[j-j%n+k]*mat[(j%n)*n+k];
+            b[j]=s>>(lg+1);
+        }
+        barrier();
+        for(int j=int(t);j<1024;j+=256){
+            int s=1<<(lg+5),p=j-j%nn+j%n;
+            for(int k=0;k<n;k++)s+=b[p+k*n]*mat[(j%nn)/n*n+k];
+            int v=clamp(s>>(lg+6),-32768,32767);
+            int bits=19-lg+per,sh=lg+1-per;
+            int level=(abs(v)*scale[qp%6]+(171<<(bits-9)))>>bits;
+            int r=level*inv[qp%6];
+            r=sh>0?(r+(1<<(sh-1)))>>sh:r<<(-sh);
+            int err=abs(v)-r;
+            acc[j]=(uint(err*err)>>(2*(5-lg)))+lambda*uint(level>0?2+2*findMSB(level):0);
+        }
+        barrier();
+        for(int step=nn/2;step>0;step>>=1){
+            for(int j=int(t);j<512;j+=256){
+                if(j>=step*(1024/nn))break;
+                int p=j/step*nn+j%step;
+                acc[p]+=acc[p+step];
+            }
+            barrier();
+        }
+        uint value=0;
+        if(t<1024/nn){
+            value=acc[t*nn]+lambda*3;
+            if(lg>3){
+                uint q=4*t;
+                uint split=child[q]+child[q+1]+child[q+2]+child[q+3]+lambda;
+                if(split<value){value=split;atomicOr(shape,1u<<(lg==5?4u:t));}
+            }
+        }
+        barrier();
+        if(t<1024/nn)child[t]=value;
+        barrier();
+    }
+    if(t==0){outv[id]=shape;outv[id+1]=child[0];}
+}
+void main(){
+    uint col=gl_WorkGroupID.x,row=gl_WorkGroupID.y;
+    uint total=(w/16)*(h/16);
+    tree((config&255u)*(w*h*3/2),gl_LocalInvocationIndex,
+         total*57+2*(row*(w/32)+col),row*32*w+col*32);
+}
+#else
+// No shared memory or workgroup barriers on the dense fractional path.
+void main(){
+    uint n=w*h,stride=n+n/2;
+    uint l=(config&255u)*stride,r=((config>>8)&255u)*stride;
+    uint col=gl_GlobalInvocationID.x,row=gl_GlobalInvocationID.y,mode=tableOffset+gl_WorkGroupID.z;
+    if(col>=w/16||row>=h/16)return;
+    uint total=(w/16)*(h/16);
+    for(int c=0;c<3;c++){
+        uint side=c==0?16:8,ww=c==0?w:w/2;
+        uint v=0;
+        for(uint dy=0;dy<side;dy++)for(uint dx=0;dx<side;dx++){
+            uint x=col*side+dx,y=row*side+dy;
+            uint idx=y*ww+x+(c==0?0:n+uint(c-1)*n/4);
+            int d=at(idx)-predict(l,r,idx,int(x),int(y),int(ww),int(c==0?h:h/2),c,int(mode));
+            v+=uint(d*d);
+        }
+        outv[3*(mode*total+row*(w/16)+col)+c]=v;
+    }
+}
+#endif
