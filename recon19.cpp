@@ -18,11 +18,21 @@ static const uint32_t program21[]=
 static const uint32_t treeProgram21[]=
 #include "tree21.inc"
 ;
+static const uint32_t winner22[]=
+#include "winner22.inc"
+;
+static const uint32_t treeProgram22[]=
+#include "tree22.inc"
+;
+static const uint32_t residualProgram22[]=
+#include "residual22.inc"
+;
 Counts21 s21;
 Counts20 s20;
 struct Map {
     int top=0;
     bool trial=false;
+    mutable std::atomic<bool> started{false},claimed{false};
     Planes refs[2];
     unsigned mask;
     int cols,rows;
@@ -34,13 +44,13 @@ struct Map {
 #include "check20.hpp"
 #include "check21.hpp"
 bool protect21(const Map& m,int x,int y,int size){
-    if(!m.trial||(size!=16&&size!=32)||x<0||y<0||((x|y)&(size-1))||x/32>=m.cols/2||y/32>=m.rows/2)return false;
+    if((v22 && y<m.rows*8)||!m.trial||(size!=16&&size!=32)||x<0||y<0||((x|y)&(size-1))||x/32>=m.cols/2||y/32>=m.rows/2)return false;
     if(!m.done.load(std::memory_order_acquire)){
         ++stats.waits;m.pending.wait();
         if(!m.done.load(std::memory_order_acquire))return false;
     }
     ++s21.votes;
-    auto shape=m.scores[57*m.cols*m.rows+2*((y/32)*(m.cols/2)+x/32)];
+    auto shape=m.scores[(v22?3*(m.cols*m.rows+(m.cols/2)*(m.rows/2)):57*m.cols*m.rows)+2*((y/32)*(m.cols/2)+x/32)];
     return (shape & (size==32?16u:1u<<((x/16%2)+2*(y/16%2))))!=0;
 }
 Totals stats;
@@ -48,6 +58,7 @@ static std::mutex dispatchLock;
 static std::shared_ptr<motionvk::Engine> parent;
 static std::unique_ptr<motionvk::Engine> gpu;
 static trace::Vulkan timing;
+#include "recon22.hpp"
 struct Slot {int poc;const int16_t* ptr;uint64_t last;};
 static Slot slots[17];
 static int storedW=0,storedH=0;
@@ -56,6 +67,9 @@ bool resident20(){return gpu&&gpu->input.local;}
 Session::Session(bool use,bool quick,bool check){
     s20.bypass=s20.frac=s20.guided=s20.skipped=s20.avoided=s20.maps=s20.leaves=s20.quantVeto=s20.probes=0;
     s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
+    s22.missed=s22.direct=s22.idChecks=s22.pending=s22.overlap=s22.copies=s22.restored=0;
+    s22.hits=s22.winners=s22.checked=s22.tus=s22.samples=s22.verified=0;
+    s22.residualMs=0;residualTime={};
     s21.restored=0;
     s21.trees=s21.tested=s21.capacity=0;
     s20.audited=0;s20.avgMs=0;
@@ -67,8 +81,11 @@ Session::Session(bool use,bool quick,bool check){
     if(!use)return;
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
-    gpu=std::make_unique<motionvk::Engine>(false,v21?program21:v20?program20:program,v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
-    if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
+    gpu=std::make_unique<motionvk::Engine>(false,v22?winner22:v21?program21:v20?program20:program,v22?sizeof(winner22):v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
+    if(v22){
+        gpu->addTree21(treeProgram22,sizeof(treeProgram22));
+        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
+    }else if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
     // Submit to the same queue under the same external synchronization as the frame analysis.
     std::fprintf(stderr,"[rd19] inLocal=%d outLocal=%d cacheOut=%d\n",gpu->input.local,gpu->output.local,gpu->stageOutput.cached);
     gpu->queue=parent->queue;gpu->queueLock=parent->queueLock;
@@ -83,18 +100,20 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         const auto& p=f->c[c];
         if(!p.p||p.w!=(c?w/2:w)||p.h!=(c?h/2:h))return {};
     }
-    const bool trial=v20 && (fixed20 || (poc&15)==1);
+    // Adjacent B pictures 1 and 3 share the completed reference at POC 2.
+    // Keep the same number of deterministic maps per GOP as RD21.
+    const bool trial=v20 && (fixed20 || (v22?((poc&31)==1||(poc&31)==3):(poc&15)==1));
     if(v20){
         if(!past||!future)return {};
         // Only extra, bit-exact lookups depend on time. The trial set
         // is deterministic across machines, schedules and audit runs.
-        if(!trial && s20.avgMs.load()>0.28*double(w)/1920.0){
+        if(!trial && (v22||s20.avgMs.load()>0.28*double(w)/1920.0)){
             ++s20.skipped;s20.avoided+=uint64_t(w)*h*3;return {};
         }
         if(trial)++s20.probes;
     }
     // Complete pictures only. The consumer falls back at partial right/bottom tiles.
-    if(v21 && (w<32||h<32||uint64_t(w/16)*(h/16)*232>motionvk::Engine::OUT))return {};
+    if(v21 && (w<32||h<32||uint64_t(w/16)*(h/16)*(v22?17:232)>motionvk::Engine::OUT))return {};
     auto m=std::make_shared<Map>();m->trial=trial;
     m->cols=w/8;m->rows=h/8;m->mask=(past?1:0)|(future?2:0);
     if(past)m->refs[0]=*past;
@@ -113,7 +132,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     const unsigned modes=v21?19u:v20?11u:(m->mask==3?3u:1u);
     const unsigned count=m->cols*m->rows*modes;
     const unsigned coeffQP=unsigned(std::clamp(qp+12,0,75));
-    m->scores.resize(v21?3*count+2*(w/32)*(h/32):(v20?4:3)*count);
+    m->scores.resize(v21?3*(v22?count/modes+(w/32)*(h/32):count)+2*(w/32)*(h/32):(v20?4:3)*count);
     // The picture owns the future and joins it before VVenC releases its references.
     // No encoder context is accessed on this worker.
     m->pending=std::async(std::launch::async,[map=m.get(),org,w,h,count,coeffQP,modes]{
@@ -153,6 +172,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
             unsigned pick=exclude==1?2:1;
             for(unsigned i=1;i<=limit;i++)if(i!=exclude){
                 if(slots[i].ptr==src.c[0].p&&slots[i].poc==src.poc){
+                    if(v22)++s22.hits;
                     slots[i].last=stats.submissions+1;stats.saved+=bytes;return i;
                 }
                 if(slots[i].last<slots[pick].last)pick=i;
@@ -167,6 +187,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         const unsigned readback=unsigned(map->scores.size()*4);
         if(v21){
             gpu->dispatch(map->cols,map->rows,modes,{unsigned(w),unsigned(h),table,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
+            if(v22)s22.winners+=count/modes+(w/32)*(h/32);
             s21.trees+=(w/32)*(h/32);
         }else if(v20)gpu->dispatch((map->cols+7)/8,(map->rows+3)/4,modes,{unsigned(w),unsigned(h),map->mask,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
         else gpu->dispatch((map->cols+7)/8,(map->rows+7)/8,1,{unsigned(w),unsigned(h),map->mask,a+(b<<8)},timing,0,readback);
@@ -183,7 +204,12 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
                     if(!oracle21::tree(*map,org.c[0],coeffQP,(int(stats.submissions)*73+j*991)%((w/32)*(h/32))))++stats.errors;
                     ++s21.tested;
                 }
-                for(int k=0;k<(v21?19:11);k++)for(int j=0;j<12;j++){
+                if(v22)for(int j=0;j<6;j++){
+                    int idx=j==0?0:j==1?n-1:(j*7919+int(stats.submissions%4093)*79)%n;
+                    if(!checkWinner22(*map,org,idx,false)||!checkWinner22(*map,org,idx%((w/32)*(h/32)),true))++stats.errors;
+                    s20.audited+=38;
+                }
+                else for(int k=0;k<(v21?19:11);k++)for(int j=0;j<12;j++){
                     int i=j==0?0:j==1?n-1:(j*7919+int(stats.submissions%4093)*79)%n;
                     if(!(v21?oracle21::score(*map,org,k,i):oracle20::check(*map,org,coeffQP,k,i)))++stats.errors;
                     ++s20.audited;
@@ -235,6 +261,40 @@ bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* s
         mode=(quarter?11:3)+(dir==2?4:0)+(dy?2:0)+((dx+dy)<0);
         // The stripe contains no vertical margins from the neighbouring rows.
         if(!v21&&dy&&(y<8||y+h>8*m.rows-8))return false;
+    }
+    if(v22){
+        // Selection is advisory. If one tile lost or has not finished, let
+        // VVenC evaluate this block. Never combine partial CPU/GPU sums.
+        if(!candidate22(m)){++s22.pending;return false;}
+        uint64_t cost[3]{};
+        const bool large=((x|y|w|h)&31)==0;
+        const int n=large?32:16,cols=large?m.cols/2:m.cols;
+        const auto* origin=m.scores.data()+(large?3*m.cols*m.rows:0);
+        for(int j=0;j<h/n;j++)for(int i=0;i<w/n;i++){
+            const uint32_t* v=origin+3*((y/n+j)*cols+x/n+i);
+            if(int(((v[0]>>30)<<4)|(v[1]>>28))!=mode){++s22.missed;return false;}
+            cost[0]+=v[0]&0x3fffffffu;cost[1]+=v[1]&0xfffffffu;cost[2]+=v[2];
+        }
+        if(half){
+            if(direct&&!audit)++s22.direct;
+            else {
+                for(int c=0;c<3;c++){
+                    auto& p=pred.c[c];
+                    for(int j=0;j<p.h;j++)for(int i=0;i<p.w;i++)
+                        if(p.p[j*p.pitch+i]!=oracle20::pred(m,mode,c,x/(c?2:1)+i,y/(c?2:1)+j)){
+                            if(direct&&audit)++stats.errors;
+                            ++stats.miss;return false;
+                        }
+                }
+                if(direct&&audit)++s22.idChecks;
+            }
+            if(mode>=11)++s21.quarter;
+            ++s20.frac;
+        }else if(direct&&dir<3&&!audit)++s20.bypass;
+        else if(!matches(m,dir,x,y,pred)){++stats.miss;return false;}
+        for(int c=0;c<3;c++)sum[c]+=cost[c];
+        ++stats.hits;stats.samples+=uint64_t(w)*h*3/2;
+        return true;
     }
     if(v20&&!m.done.load(std::memory_order_acquire)&&!m.trial){++stats.late;return false;}
     if(half){

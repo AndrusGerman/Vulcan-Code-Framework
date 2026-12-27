@@ -1,8 +1,11 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 // The original and both complete reconstructed references share one address space.
 // One workgroup per 16x16 block and prediction, plus one per 32x32 tree.
 #ifdef TREE
 layout(local_size_x=16,local_size_y=16) in;
+#elif defined(RD22)
+layout(local_size_x=152) in;
 #else
 layout(local_size_x=8,local_size_y=4) in;
 #endif
@@ -95,8 +98,14 @@ void main(){
     uint col=gl_WorkGroupID.x,row=gl_WorkGroupID.y;
     uint total=(w/16)*(h/16);
     tree((config&255u)*(w*h*3/2),gl_LocalInvocationIndex,
+         #ifdef RD22
+         (total+(w/32)*(h/32))*3+2*(row*(w/32)+col),row*32*w+col*32);
+#else
          total*57+2*(row*(w/32)+col),row*32*w+col*32);
+#endif
 }
+#elif defined(RD22)
+#include "winner22.glsl"
 #else
 // No shared memory or workgroup barriers on the dense fractional path.
 void main(){

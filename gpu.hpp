@@ -68,7 +68,13 @@ struct Engine {
     vk::UniqueDescriptorPool pool;
     vk::DescriptorSet ds;
     vk::UniquePipelineLayout layout;
-    vk::UniquePipeline pipeline,tree21;
+    vk::UniquePipeline pipeline,tree21,residual22;
+    void addResidual22(const uint32_t* program,size_t bytes){
+        auto module=dev->createShaderModuleUnique({{},bytes,program});
+        auto stage=vk::ShaderStageFlagBits::eCompute;
+        auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*module,"main"},*layout);
+        residual22=dev->createComputePipelineUnique({},ci).value;
+    }
     void addTree21(const uint32_t* program,size_t bytes){
         auto module=dev->createShaderModuleUnique({{},bytes,program});
         auto stage=vk::ShaderStageFlagBits::eCompute;
@@ -439,7 +445,20 @@ struct Engine {
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
         }
         // Pack heterogeneous TZ grids in one dimension, then reduce by CTU.
-        if(tree21){
+        if(residual22 && p.block==65527){
+            cb.bindPipeline(vk::PipelineBindPoint::eCompute,*residual22);
+            cb.dispatch(1,1,1);
+        }else if(residual22){
+            // Disjoint bands; no host waits between bands and the tree.
+            for(uint32_t row=0;row<(ny+1)/2;row+=4){
+                auto sp=p;sp.block=row;
+                cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(sp),&sp);
+                cb.dispatch((nx+1)/2,std::min(4u,(ny+1)/2-row),1);
+            }
+            cb.bindPipeline(vk::PipelineBindPoint::eCompute,*tree21);
+            cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
+            cb.dispatch(nx/2,ny/2,1);
+        }else if(tree21){
             // One queue submission, disjoint output ranges. Limit each dense
             // dispatch to two modes. The tree has its own workgroup layout.
             for(uint32_t mode=0;mode<nz;mode+=2){

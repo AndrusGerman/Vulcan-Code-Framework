@@ -1,0 +1,32 @@
+#version 450
+// Real inter TU. Inverse-transformed residuals and the winning prediction
+// come from VVenC. Return reconstructed 10-bit pixels and exact per-plane SSE.
+layout(local_size_x=128) in;
+layout(binding=0,std430) readonly buffer Input22 { uint data[]; };
+layout(binding=1,std430) writeonly buffer Output22 { uint outv[]; };
+layout(push_constant) uniform Config { uint side,count,op,flags; };
+shared uvec3 sums[128];
+void main(){
+    uint t=gl_LocalInvocationIndex;
+    uvec3 err=uvec3(0);
+    for(uint i=t;i<count/2;i+=128){
+        uint p=data[i],r=data[count/2+i],o=data[count+i];
+        uint c=i<side*side/2?0:i<side*side*5/8?1:2;
+        uint pair=0;
+        for(int j=0;j<2;j++){
+            int d=bitfieldExtract(int(r),16*j,16);
+            int v=clamp(int(bitfieldExtract(p,16*j,16))+d,0,1023);
+            int e=int(bitfieldExtract(o,16*j,16))-v;
+            err[c]+=uint(e*e);
+            pair|=uint(v)<<(16*j);
+        }
+        outv[3+i]=pair;
+    }
+    sums[t]=err;
+    barrier();
+    for(uint s=64;s>0;s>>=1){
+        if(t<s)sums[t]+=sums[t+s];
+        barrier();
+    }
+    if(t<3)outv[t]=sums[0][t];
+}

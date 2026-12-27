@@ -59,6 +59,10 @@ struct Encoder{
             c.m_MinQT[0]=8;
             if(o.strength20>=3&&v->width<3840)c.m_MinQT[1]=16;
         }
+        // RD22's faster profile limits regular merge trials. Leave other
+        // presets and the conservative strength at the chosen VVenC defaults.
+        if(o.rd22 && o.strength20>=2 && modes.at(o.preset)==VVENC_FASTER && !c.m_Geo)
+            c.m_maxNumMergeCand=3;
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){
@@ -130,6 +134,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::audit17=gpu&&opt.audit17;
     rd18::start(gpu&&opt.rd18,opt.qp);
     multi13::bank20=recon19::v20=gpu&&opt.rd20;
+    recon19::v22=gpu&&opt.rd22;
     recon19::v21=gpu&&opt.rd21;
     recon19::fixed20=opt.fixed20;recon19::level20=opt.strength20;
     subpel172::begin(multi13::balance!=0,multi13::audit17);
@@ -374,6 +379,14 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
                     if(recon19::v20){
+                        if(recon19::v22){
+                            const auto& z=recon19::s22;
+                            e.report["rd22"]={{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
+                                {"fallback",z.missed.load()},{"identity",z.direct.load()},{"identity_checked",z.idChecks.load()},
+                                {"cpu_while_pending",z.pending.load()},{"overlap_maps",z.overlap.load()},
+                                {"deferred",z.copies.load()},{"materialized",z.restored.load()},
+                                {"gpu_tu",z.tus},{"gpu_pixels",z.samples},{"verified_pixels",z.verified},{"residual_ms",z.residualMs}};
+                        }
                         if(recon19::v21){
                             const auto& z=recon19::s21;
                             e.report["rd21"]={{"quarter",z.quarter.load()},{"saved",z.eligible.load()},{"replayed",z.reused.load()},

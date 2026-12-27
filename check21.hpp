@@ -40,7 +40,7 @@ bool tree(const Map& m,const Plane& org,int qp,int i){
     }
     uint32_t whole=node<32>(org,r,x,y,qp,vvenc::g_trCoreDCT2P32[0]);
     if(root<whole)mask|=16;
-    auto* scores=m.scores.data()+57*m.cols*m.rows+2*i;
+    auto* scores=m.scores.data()+(v22?3*(m.cols*m.rows+(m.cols/2)*(m.rows/2)):57*m.cols*m.rows)+2*i;
     return scores[0]==mask&&scores[1]==std::min(root,whole);
 }
 bool score(const Map& m,const Planes& org,int mode,int idx){

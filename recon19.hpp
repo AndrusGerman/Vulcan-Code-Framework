@@ -13,14 +13,29 @@ struct Totals {
     double prepMs=0,copyMs=0,waitMs=0,deviceMs=0;
 };
 extern Totals stats;
-inline bool v21=false;
+inline bool v21=false,v22=false;
+struct Counts22 {
+    std::atomic<uint64_t> missed{0},direct{0},idChecks{0},pending{0},overlap{0},copies{0},restored{0};
+    uint64_t hits=0,winners=0,checked=0,tus=0,samples=0,verified=0;
+    double residualMs=0;
+};
+extern Counts22 s22;
+struct Plane22 {const int16_t *p,*r,*o;int16_t* dst;ptrdiff_t pp,rp,op,dp;};
+bool claim22(Map& m);
+bool reconstruct22(const Plane22 planes[3],unsigned side,uint32_t* dist);
+bool candidate22(const Map& m);
+
 struct Counts21 {
     std::atomic<uint64_t> quarter{0}, reused{0}, fractional{0}, protectedRD{0}, votes{0}, eligible{0}, verified{0}, fromGpu{0};
     std::atomic<uint64_t> restored{0};
     uint64_t trees=0, tested=0, capacity=0;
 };
 extern Counts21 s21;
-struct Saved21 { uint64_t dist; bool valid, fractional, gpu, deferred; };
+struct Saved21 {
+    uint64_t dist;
+    bool valid, fractional, gpu, deferred;
+    void* source;
+};
 inline thread_local Saved21* current21=nullptr;
 struct Scope21 {
     Saved21* old;

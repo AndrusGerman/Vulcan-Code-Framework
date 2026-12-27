@@ -1,4 +1,14 @@
-# VulkanVVC Studio 21.0.0-rc1 · Windows x64
+# VulkanVVC Studio 22.0.0-rc1 · Windows x64
+
+**RD 22** añade cuatro perfiles experimentales al final de la lista. Para reproducir las mediciones elige N2 intensivo en 1080p y N3 normal en 4K. En ambos casos usa decodificación CPU, ocho hilos, preset faster y QP 30. El perfil inicial de la aplicación sigue siendo CPU. Se mantienen los perfiles anteriores.
+
+La opción --rd22 activa los mapas compactos en Vulkan Compute. --auditar22 comprueba ganadores y reconstrucciones con CPU. Los niveles de fuerza 2 y 3 limitan a tres los candidatos de fusión regular del preset faster sin GEO. Con --fuerza20 1 se conserva el límite del preset. --fijo20 amplía las pruebas a todas las imágenes elegibles y puede cambiar tanto el tiempo como el vídeo. En la cola se admite el motor rd22 y los mismos campos que rd21.
+
+```powershell
+./banco22.ps1 -Entrada clip.mkv -Directorio control22 -Nivel 3 -Fuerza 2 -Segundos 5 -Hilos 8 -Auditar -Calidad -FFmpegCPU
+```
+
+Usa PowerShell 7 y una carpeta nueva. El banco compara RD 18, RD 21 y RD 22. Incluye RD 19 con -Comparar19. El CSV distingue entre modos ganadores, coincidencias, píxeles reconstruidos y verificaciones. Consulta RD-2200.md para interpretar las mediciones y los límites de la ruta híbrida.
 
 **RD 21** es experimental. Los cuatro perfiles al final de la lista activan los mapas completos y la reutilización de costes inter. Prueba N2 para 1080p y N3 para UHD. Intensivo usa fuerza 3 y puede sacrificar calidad. CPU sigue siendo la opción inicial. El motor usa Vulkan Compute, sin NVENC.
 
