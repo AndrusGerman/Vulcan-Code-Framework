@@ -21,6 +21,9 @@ ivec4 inverse18(ivec4 x,int m,int sh){
     for(int i=0;i<4;i++)v+=x[i]*basis18[m+i];
     return clamp(v>>sh,ivec4(-32768),ivec4(32767));
 }
+#ifdef RD26
+#include "rd26.glsl"
+#endif
 void score18(uint id){
     if(id>=a[1])return;
     uint lane=gl_LocalInvocationID.x,tile=lane%16u,mode=lane/16u;
@@ -31,10 +34,23 @@ void score18(uint id){
     // Fetch each sample once and broadcast the tile to all four modes.
     ivec2 o=origin+ivec2(lane/4u%4u,lane/16u)*4+ivec2(0,lane%4u);
     ivec4 org,pred;
+#ifdef RD26
+    // Integer plus four half-sample alternatives for ambiguous motion.
+    // Compare full reconstructed costs with a two-bit fractional penalty.
+    uint variants=maps[id].y>=128u&&maps[id].y<=8192u?5u:1u;
+    load26(lane,b,origin+mv);
+    uint bestCost=0xffffffffu,bestDir=0u;
+    uvec4 bestSet=uvec4(0);
+    for(int x=0;x<4;x++)org[x]=int(pel(64u,pos(o)+x));
+    for(uint dir=0u;dir<variants;dir++){
+        int addr=(o.y-origin.y+4)*24+(o.x-origin.x+4);
+        for(int x=0;x<4;x++)pred[x]=predict26(addr+x,dir);
+#else
     for(int x=0;x<4;x++){
         org[x]=int(pel(64u,pos(o)+x));
         pred[x]=int(pel(b,pos(o+mv)+x));
     }
+#endif
     residual18[lane]=org-pred;pred18[lane]=pred;
     barrier();
     ivec4 rows[4];
@@ -75,11 +91,29 @@ void score18(uint id){
         if(tile<s)scores18[lane]+=scores18[lane+s];
         barrier();
     }
+#ifdef RD26
+    if(lane==0u){
+        uvec4 totals=uvec4(scores18[0],scores18[16],scores18[32],scores18[48])+lambda*uvec4(1,3,3,3);
+        uint rd=min(min(totals.x,totals.y),min(totals.z,totals.w))+(dir==0u?0u:2u*lambda);
+        if(rd<bestCost){bestCost=rd;bestSet=totals;bestDir=dir;}
+    }
+    barrier();
+    }
+    if(lane==0u){
+        uint k=a[36]+2u*id;
+        maps[k]=bestSet.xy;
+        maps[k+1u]=bestSet.zw;
+        maps[id].x=xy|(bestDir<<12u);
+        if(variants==5u)atomicAdd(a[45],1u);
+        atomicAdd(a[46u+bestDir],1u);
+    }
+#else
     if(lane==0u){
         uint k=a[36]+2u*id;
         maps[k]=uvec2(scores18[0]+lambda,scores18[16]+3u*lambda);
         maps[k+1]=uvec2(scores18[32],scores18[48])+3u*lambda;
     }
+#endif
 }
 uint winner18(uint i){
     uint offset=a[36]+i*2u;

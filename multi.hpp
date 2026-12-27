@@ -18,6 +18,9 @@ struct Stats {
 inline bool active=false,audit=false,autonomous=false;
 inline bool shared15=false,rapid=false,sprint=false;
 inline int balance=0;
+inline unsigned policy26=0;
+inline std::atomic<uint64_t> skip26{0},integer26{0},merge26{0},search26{0},leaf26{0};
+inline uint64_t alternatives26=0,confident26=0,directions26[5]{};
 inline bool audit17=false;
 inline unsigned quant17=0;
 inline std::atomic<uint64_t> directPixels{0},averagePixels{0};

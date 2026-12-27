@@ -90,6 +90,7 @@ struct Cache {
         const auto planeBytes=j.org->data.size()*2;
         head[0]=uint32_t(pixels*3/4);
         head[1]=m.offsets[5];head[3]=balance?3u:sprint?2u:rapid?1u:0u;
+        head[52]=policy26;
         head[31]=quant17;head[32]=m.offsets[5]*m.n;
         head[36]=head[32]*(audit17?2:1);
         head[34]=head[36]+(rd18::enabled?2u*m.offsets[5]:0u);
@@ -239,6 +240,12 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
             unsigned count=0;
             for(int k=0;k<4;++k){rd.choices[k]+=head[40+k];count+=head[40+k];}
             if(count!=n||head[44]>n)throw std::runtime_error("RD18 histogram");
+            if(policy26){
+                unsigned sum=0;
+                for(int k=0;k<5;k++){directions26[k]+=head[46+k];sum+=head[46+k];}
+                if(sum!=n||head[45]>n||head[51]>n)throw std::runtime_error("RD26 histogram");
+                alternatives26+=head[45];confident26+=head[51];
+            }
             rd.changed+=head[44];rd.grids+=n;++rd.frames;
             rd.peak=std::max<uint64_t>(rd.peak,n);
         }
@@ -258,11 +265,12 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
                     if(mode && level>=3)level=2;
                     if(!mode && level==2 && results[i].score<=2304 &&
                        (m->n==1 || (results[n+i].xy>>16)>=2))level=3;
+                    if(policy26&&!mode&&level>=3&&p[0].xy<=16384)level=p[0].xy<=4096?(policy26==4&&!(w&0xf000u)?7:6):5;
                     changes+=(level!=before);
                     if(level!=before)level|=8u;
                     // Full scalar reconstruction for every block during audit.
                     rd.checks+=4;
-                    if(!oracle18::check(j,i,w,p)){++rd.errors;++stats.errors;}
+                    if(!(policy26?oracle18::check26(j,i,w,results[i].score,p):oracle18::check(j,i,w,p))){++rd.errors;++stats.errors;}
                 }
                 if(m->hints[i]!=((w&4095u)|(level<<12)))++stats.errors;
             }
@@ -303,15 +311,18 @@ void loop(){
         static const uint32_t code18[]=
 #include "multi18.inc"
         ;
-        static bool previousShare=false,lastRD=false;
+        static const uint32_t code26[]=
+#include "multi26.inc"
+        ;
+        static bool previousShare=false,lastRD=false,last26=false;
         static size_t previous=0;
         static unsigned lastProfile=0;
         static bool lastAuto=false;
-        bool cold=(owner && bool(owner->lane20)!=bank20)||lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
+        bool cold=last26!=bool(policy26)||(owner && bool(owner->lane20)!=bank20)||lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
-            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15,rd18::enabled,false,bank20?1u:0u);
-            lastRD=rd18::enabled;
+            owner=std::make_shared<motionvk::Engine>(false,policy26?code26:rd18::enabled?code18:code,policy26?sizeof(code26):rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15,rd18::enabled,false,bank20?1u:0u);
+            last26=bool(policy26);lastRD=rd18::enabled;
             previousShare=shared15;
             previous=pixels;lastProfile=profile;lastAuto=autonomous;
         }

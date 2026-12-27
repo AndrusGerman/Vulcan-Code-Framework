@@ -21,6 +21,14 @@ uint hint17(uint i){
     if(mode!=0u && level>=3u)level=2u;
     if(mode==0u && level==2u && maps[i].y<=2304u &&
        (a[32]==a[1] || (maps[a[1]+i].x>>16)>=2u))level=3u;
+#ifdef RD26
+    // Reserve 5 and 6 for reconstructed zero-residual winners, with
+    // independent confidence gates on the integer reference field.
+    if(mode==0u&&level>=3u){
+        uint err=maps[a[36]+2u*i].x;
+        if(err<=16384u){level=err<=4096u?(a[52]==4u&&(first&0xf000u)==0u?7u:6u):5u;atomicAdd(a[51],1u);}
+    }
+#endif
     if(before!=level){atomicAdd(a[44],1u);level|=8u;}
 #endif
     return (first&4095u)|(level<<12);

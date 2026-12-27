@@ -30,6 +30,8 @@ glslc -O -mfmt=c recon19.comp -o recon19.inc
 if($LASTEXITCODE){throw 'GLSL RD19'}
 glslc -O -DRD18 -mfmt=c multi.comp -o multi18.inc
 if($LASTEXITCODE){throw 'GLSL RD18'}
+glslc -O -DRD18 -DRD26 -mfmt=c multi.comp -o multi26.inc
+if($LASTEXITCODE){throw 'GLSL RD26'}
 glslc -O -mfmt=c multi.comp -o multi.inc
 if($LASTEXITCODE){throw 'GLSL multi'}
 glslc -O -mfmt=c resident.comp -o resident.inc
@@ -73,6 +75,7 @@ Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./recon22.ps1
 . ./mctf23.ps1
 . ./overlap24.ps1
+. ./rd26.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")

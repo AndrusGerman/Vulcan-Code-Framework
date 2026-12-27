@@ -64,6 +64,10 @@ struct Encoder{
         // presets and the conservative strength at the chosen VVenC defaults.
         if(o.rd22 && o.strength20>=2 && modes.at(o.preset)==VVENC_FASTER && !c.m_Geo)
             c.m_maxNumMergeCand=3;
+        if(o.policy26==4){
+            c.m_MinQT[0]=4;
+            c.m_MinQT[1]=16;
+        }
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){
@@ -134,6 +138,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::balance=gpu?opt.balance17:0;
     multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
+    multi13::policy26=gpu?opt.policy26:0;
+    multi13::integer26=multi13::skip26=multi13::merge26=multi13::leaf26=multi13::search26=0;
+    multi13::alternatives26=multi13::confident26=0;
+    for(auto& d:multi13::directions26)d=0;
     rd18::start(gpu&&opt.rd18,opt.qp);
     multi13::bank20=recon19::v20=gpu&&opt.rd20;
     recon19::v22=gpu&&opt.rd22;
@@ -449,6 +457,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     }
                     if(rd18::enabled){
                         const auto& r=rd18::totals;
+                        if(multi13::policy26){
+                            const auto n=multi13::alternatives26;
+                            const auto& dirs=multi13::directions26;
+                            require(r.grids&&dirs[0]+dirs[1]+dirs[2]+dirs[3]+dirs[4]==r.grids,"RD26 incompleto");
+                            e.report["rd26"]={{"policy",multi13::policy26},{"expanded",n},{"blocks",r.grids},
+                                {"options",r.grids*4+16*n},{"fractional",r.grids-dirs[0]},{"directions",dirs},
+                                {"checked_options",multi13::audit17?r.grids*4+16*n:0},{"confident",multi13::confident26},
+                                {"integer_confirmed",multi13::integer26.load()},{"merge_short",multi13::merge26.load()},{"skip_residual",multi13::skip26.load()},
+                                {"search_short",multi13::search26.load()},{"extra_leaf",multi13::leaf26.load()}};
+                        }
                         auto t=subpel172::totals();
                         require(!r.errors && (!multi13::audit17 || r.checks==4*r.grids),"RD18 no coincide con CPU");
                         e.report["rd18"]={{"maps",r.frames},{"blocks",r.grids},{"options",4*r.grids},{"peak_blocks",r.peak},
