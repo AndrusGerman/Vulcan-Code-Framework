@@ -215,6 +215,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     const bool uhdGuard27=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
     recon19::uhd27=uhdGuard27;
     recon19::shared28=gpu&&opt.rd28;
+    const auto basePoolResets=diag28::poolResets.load();
     const auto baseBands28=diag28::bands.load();
     const auto baseCopies28=diag28::copies.load();
     recon19::isolated25=false;
@@ -472,7 +473,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                                     {"children",diag28::children.load()},{"queue0_shared",true},{"paced_maps",uhdGuard27},
                                     {"offered",slot28::offered.load()},{"ran",slot28::ran.load()},
                                     {"cancelled",slot28::expired.load()},{"bypassed",slot28::bypassed.load()},{"nvtx_compiled",diag28::nvtxAvailable()},{"reads",recon19::bytes28},
-                                    {"bands",diag28::bands.load()-baseBands28},{"copies",diag28::copies.load()-baseCopies28}};
+                                    {"pool_resets",diag28::poolResets.load()-basePoolResets},{"bands",diag28::bands.load()-baseBands28},{"copies",diag28::copies.load()-baseCopies28}};
                             }
                             e.report["rd22"]={{"uhd_guard",uhdGuard27&&!recon19::isolated25&&!recon19::shared28},{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
                                 {"fallback",z.missed.load()},{"identity",z.direct.load()},{"identity_checked",z.idChecks.load()},

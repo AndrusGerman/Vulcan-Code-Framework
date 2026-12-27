@@ -11,7 +11,7 @@ namespace diag28 {
 inline bool compact29=false;
 inline std::string mode="off";
 inline std::atomic<unsigned> manifestIssues{0},errors{0},warnings{0},owners{0},children{0},callbacks{0};
-inline std::atomic<uint64_t> submits{0},copies{0},bands{0},faults{0};
+inline std::atomic<uint64_t> poolResets{0},submits{0},copies{0},bands{0},faults{0};
 inline std::atomic<bool> tracing{false};
 bool nvtxAvailable();
 void push(const char*);

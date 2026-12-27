@@ -92,9 +92,12 @@ struct Engine {
     uint64_t sequence=0;
     std::vector<vk::CommandBuffer> batch29;
     bool separate30=false,pending30=false;
+    bool resetGroup=false;
     bool omitTree29=false,timelineCapable29=false;
     void enableBands29(Engine& parent){
         if(!parent.timelineCapable29)return;
+        const char* experiment=std::getenv("VKCF_RESET_POOL");
+        resetGroup=experiment && std::strcmp(experiment,"1")==0;
         vk::SemaphoreTypeCreateInfo type(vk::SemaphoreType::eTimeline,0);
         vk::SemaphoreCreateInfo info;
         info.pNext=&type;
@@ -427,7 +430,12 @@ struct Engine {
         auto cb=batch29.empty()?defaultCmd:batch29.at(index29);
         diag28::Scope scope(lane20==1?"Source submit + wait":lane20==2?(p.block==65527?"TU submit + wait":"Map band submit + wait"):lane20==3?"TZ submit + wait":lane20==4?"Filter submit + wait":"Subpel submit + wait");
         auto submit=trace::Clock::now();
-        cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        // Experimental: this reconstruction-only pool has no independent
+        // copy buffer. Index zero follows a completed timeline group.
+        if(resetGroup && !batch29.empty() && !copyCB){
+            if(!index29){dev->resetCommandPool(*cmdPool);++diag28::poolResets;}
+        }else cb.reset();
+        cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         labels->start(cb,lane20==1?"RD source":lane20==2?(p.block==65527?"Residual TU":"RD reconstructed"):lane20==3?"TZ":lane20==4?"Filters":lane20==5?"Subpel":"Compute");
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
         cb.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*layout,0,1,&ds,0,nullptr);
