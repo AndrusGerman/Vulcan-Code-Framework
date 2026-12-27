@@ -34,7 +34,7 @@ bool submit(Job** batch,unsigned n){
     auto& m=meters[k];
     try{
         auto& engine=filterEngine();
-        bool row=k==Fraction||k==Subpel;
+        bool row=k==Fraction||k==Subpel||k==Cov17;
         // The submitter owns this mapped range until its fence signals.
         // Separate it from the first MiB used by per-row metadata.
         static uint64_t generation=0;
@@ -166,7 +166,7 @@ bool run(Kind k,const std::vector<int16_t>& src,unsigned x,unsigned y,unsigned g
             if((*it)->k==k){batch[n++]=*it;it=pending.erase(it);}
             else ++it;
         }
-    }else if(k==Fraction){
+    }else if(k==Fraction||k==Cov17){
         // Resident rows require a common generation. Packed rows are independent.
         unsigned maxRows=unsigned(std::min<size_t>(capacity,std::min<size_t>(
             (motionvk::Engine::OUT/4)/dst.size(),filterSpace(refs!=nullptr)/(16+4*((src.size()+1)/2)))));

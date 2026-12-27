@@ -277,7 +277,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
-    if(n==4&&(wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+    if(n==4&&(wstring(args[1])==L"--smoke-balance"||wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+        if(wstring(args[1])==L"--smoke-balance"){SendMessageW(mode,CB_SETCURSEL,48,0);refresh();}
         if(wstring(args[1])==L"--smoke-regional"){SendMessageW(mode,CB_SETCURSEL,25,0);refresh();}
         if(wstring(args[1])==L"--smoke-regional-cpu"){SendMessageW(mode,CB_SETCURSEL,26,0);refresh();}
         if(wstring(args[1])==L"--smoke-regional-vk"){SendMessageW(mode,CB_SETCURSEL,27,0);refresh();}

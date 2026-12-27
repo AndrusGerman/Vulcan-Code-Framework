@@ -37,7 +37,19 @@ struct Encoder{
         c.m_FrameRate=in.fps.num;c.m_FrameScale=in.fps.den;c.m_TicksPerSecond=-1;
         c.m_numThreads=o.threads;c.m_IntraPeriod=120;c.m_framesToBeEncoded=limit;c.m_RCNumPasses=1;
         if(o.frameLimit)c.m_maxParallelFrames=o.frameLimit;
-        if(o.balance17)c.m_IBCMode=0;
+        if(o.balance17){
+            c.m_IBCMode=0;
+            if(o.balance17>=2){
+                c.m_MinQT[1]=8;
+                c.m_ccalf=false;
+                if(o.balance17==3){
+                    // Keep fine intra detail. At UHD retain decoder refinement
+                    // but bound the number of very small inter partitions.
+                    if(v->width>=3840)c.m_MinQT[1]=16;
+                    else c.m_DMVR=false;
+                }
+            }
+        }
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){

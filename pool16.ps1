@@ -39,7 +39,7 @@ $text=$text.Insert($text.IndexOf($key)+$key.Length,@'
             if(::multi13::balance && prune){
               // Protect all references and coded residuals. A low temporal
               // difference between originals does not certify a merge mode.
-              prune=::multi13::balance>1 && advice>=2 && slice.TLayer>=2 && (!cu->rootCbf || (::multi13::balance==3 && advice>=3 && slice.TLayer>=4));
+              prune=::multi13::balance>1 && advice>=2 && slice.TLayer>=2 && (!cu->rootCbf || (advice>=4 && slice.TLayer>=4));
               if(!prune)++::multi13::protectedRD;
             }
             if(prune){
@@ -66,17 +66,17 @@ $idx=$text.IndexOf($pattern,$start)
 if($idx -lt 0){throw 'Merge RD loop hook'}
 $text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
 uint32_t beginPass16=0;
-  if(!::multi13::balance && ::multi13::sprint && stopCand>0 && slice.TLayer>=3 &&
+  if(::multi13::sprint && stopCand>0 && slice.TLayer>=3 &&
      partitioner.chType==CH_L && !partitioner.isConsIntra()){
     const auto pos=partitioner.currArea().lumaPos();
     const auto size=partitioner.currArea().lumaSize();
     auto hint=::multi13::action(slice.poc,pos.x,pos.y,size.width,size.height);
     auto item=m_mergeItemList.getMergeItemInList(0);
-    if(hint>=2 && item && item->mergeItemType==MergeItem::MergeItemType::REGULAR){
+    if(hint>=(::multi13::balance?3u:2u) && item && item->mergeItemType==MergeItem::MergeItemType::REGULAR){
       if(stopCand>1){stopCand=1;++::multi13::singleRD;}
       // Do not suppress residual evaluation on the lower layers or on an
       // expensive prediction, even if the source-frame field was quiet.
-      if(slice.TLayer>=4 && item->cost<=double(size.area())*(hint==4?10.0:hint==3?5.0:2.0)){
+      if(!::multi13::balance && slice.TLayer>=4 && item->cost<=double(size.area())*(hint==4?10.0:hint==3?5.0:2.0)){
         beginPass16=1;++::multi13::skipPass;
       }
     }
@@ -133,9 +133,9 @@ $text=$text.Insert($pos,@'
       const auto area=uint64_t(size.width)*size.height;
       auto error=cStruct.uiBestSad/area;
       // Full search for poor predictors and divergent local motion.
-      if(level16==0||error>=(::multi13::balance==3?90u:56u)){
+      if(level16==0||error>=(::multi13::balance==3?72u:56u)){
         level16=0;++::multi13::protectedSearch;
-      }else if(::multi13::balance==1 || error>=(::multi13::balance==3?9u:4u) ||
+      }else if(::multi13::balance==1 || error>=(::multi13::balance==3?7u:4u) ||
                cu.slice->TLayer<3 || level16<3)level16=1;
     }
     if(level16>=2 && cStruct.uiBestSad!=MAX_DISTORTION){
@@ -192,9 +192,30 @@ $header=$header.Replace('bool                          useSAO;', "bool          
 [IO.File]::WriteAllText((Resolve-Path $picture),$header)
 $alf='src/source/Lib/EncoderLib/EncAdaptiveLoopFilter.cpp'
 $filter='#include "filters.hpp"'+"`n"+(Get-Content $alf -Raw)
-$idx=$filter.IndexOf('if( numDistinctBins <= 2 )')
-if($idx -lt 0){throw 'ALF covariance hook'}
+$s=$filter.IndexOf('void EncAdaptiveLoopFilter::getPreBlkStats(')
+$idx=$filter.IndexOf('for( int i = 0; i < areaDst.height; i += 4 )',$s)
+if($idx -lt 0){throw 'ALF area hook'}
 $filter=$filter.Insert($idx,(Get-Content cov17.hpp -Raw)+"`n")
+$idx=$filter.IndexOf('// with non-linear ALF most blocks',$s)
+if($idx -lt 0){throw 'ALF covariance hook'}
+$filter=$filter.Insert($idx,@'
+if(collect17){
+        size_t start=rows17.size();
+        rows17.resize(start+16*n17);
+        auto* rows=rows17.data()+start;
+        for(int b=0;b<numBins;b++)for(int k=0;k<width17;k++)
+          std::memcpy(rows+16*(b*width17+k),&GET_ALF_COVAR(ELocal,b,k,0),32);
+        std::memcpy(rows+16*(n17-1),yLocal,32);
+        classes17.push_back(classIdx);
+        // 512 x 53 x 53 int32 fits in the 8 MiB readback buffer.
+        if(classes17.size()==512)flush17();
+        continue;
+      }
+
+'@)
+$idx=$filter.IndexOf('int numClasses = classifier ? MAX_NUM_ALF_CLASSES : 1;',$idx)
+if($idx -lt 0){throw 'ALF flush hook'}
+$filter=$filter.Insert($idx,"`n  if(collect17)flush17();`n")
 $key='if( !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers'
 if(!$filter.Contains($key)){throw 'ALF picture hook'}
 $filter=$filter.Replace($key,'if( pic.skipAlf16 || !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers')

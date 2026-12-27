@@ -1,4 +1,6 @@
-# VulkanVVC Studio 16.0.0-rc3 · Windows x64
+# VulkanVVC Studio 17.0.0-rc1 · Windows x64
+
+**Balance 17 · Experimental** usa dos referencias temporales, SATD y una estimación del coste de codificar la luminancia en Vulkan. Cambia las decisiones de VVenC y puede alterar la calidad. Para comparar cada fotograma con CPU regional usa balance17.ps1 en PowerShell 7. Consulta BALANCE-1700.md para los resultados y las limitaciones.
 
 **Pool 16 · Exacto** permite reanudar CTU entre hilos y reducir los candidatos TZ en Vulkan. **Auditar Pool 16** contrasta los costes con SIMD. **Rápido 16** y **Sprint 16** alteran la búsqueda y pueden aumentar el tamaño del vídeo o reducir su calidad. Consulta POOL-1600.md y pool16-banco.ps1 para reproducir las pruebas.
 

@@ -10,7 +10,7 @@ void main(){
     int lane=int(gl_LocalInvocationIndex),g=int(gl_WorkGroupID.x);
     int w=pc.w,h=pc.h;
     int outBase=0;
-    if(pc.kind==1||pc.kind==9){
+    if(pc.kind==1||pc.kind==9||pc.kind==11){
         int row=int(gl_WorkGroupID.y)*4;
         origin=int(src[row+2]);outBase=int(src[row+3]);
         if(pc.kind==9){
@@ -138,6 +138,8 @@ void main(){
     }
     if(pc.kind==11){
         int n=w*h+1;
+        origin+=g*n*16;
+        outBase+=g*n*n;
         for(int k=lane;k<n*n;k+=128){
             int sum=0;
             for(int j=0;j<16;j++)sum+=pel(16*(k/n)+j)*pel(16*(k%n)+j);
