@@ -1,5 +1,6 @@
 #include "filters.hpp"
 #include "gpu.hpp"
+#include "multi.hpp"
 #include <condition_variable>
 #include <deque>
 namespace filters {
@@ -24,6 +25,15 @@ motionvk::Engine& filterEngine(){
     static const uint32_t shader[]=
 #include "filters.inc"
     ;
+    if(multi13::bank20){
+        static std::shared_ptr<motionvk::Engine> held;
+        static std::unique_ptr<motionvk::Engine> shared;
+        auto p=multi13::acquire();
+        if(!p)throw std::runtime_error("Filters: no Vulkan owner");
+        if(p!=held){shared.reset();held=p;}
+        if(!shared)shared=std::make_unique<motionvk::Engine>(false,shader,sizeof(shader),false,false,nullptr,0,p.get(),0,0,true,false,false,4);
+        return *shared;
+    }
     static motionvk::Engine engine(false,shader,sizeof(shader));
     return engine;
 }
@@ -104,9 +114,17 @@ bool refine(const std::vector<int16_t>& input,unsigned count,std::vector<int>& r
 #include "lattice16.inc"
         ;
         static std::unique_ptr<motionvk::Engine> instances[2];
-        auto& slot=instances[narrowStripe?1:0];
+        static std::shared_ptr<motionvk::Engine> retained;
+        static std::unique_ptr<motionvk::Engine> shared;
+        const bool use=multi13::bank20&&!narrowStripe;
+        if(use){
+            auto p=multi13::acquire();
+            if(!p)throw std::runtime_error("Lattice: no Vulkan owner");
+            if(p!=retained){shared.reset();retained=p;}
+        }
+        auto& slot=use?shared:instances[narrowStripe?1:0];
         if(!slot)slot=std::make_unique<motionvk::Engine>(false,narrowStripe?narrowProgram:program,
-            narrowStripe?sizeof(narrowProgram):sizeof(program),narrowStripe);
+            narrowStripe?sizeof(narrowProgram):sizeof(program),narrowStripe,false,nullptr,0,use?retained.get():nullptr,0,0,use,false,false,use?5u:0u);
         auto& engine=*slot;
         if(!count&&input.empty())return true; // Prepare the pipeline before the first picture.
         if(!engine.input.local||!count||count>8192||input.size()*2>(64u<<20)||engine.storageBytes<(66u<<20))throw std::runtime_error("lattice VRAM");

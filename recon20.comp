@@ -1,0 +1,86 @@
+#version 450
+// 8x8 luma + 4x4 Cb/Cr per invocation. A single dispatch shares the same
+// immutable YUV slots for zero, half-sample and coded trial reconstruction.
+layout(local_size_x=8,local_size_y=4) in;
+layout(binding=0,std430) readonly buffer Pixels { uint samples[]; };
+layout(binding=1,std430) writeonly buffer Scores { uvec4 scores[]; };
+layout(push_constant) uniform Config { uint w,h,mask,config; };
+const int firY[8]=int[]( -1,4,-11,40,40,-11,4,-1 );
+const int firC[4]=int[]( -4,54,16,-2 );
+const ivec4 T[4]=ivec4[](ivec4(64),ivec4(83,36,-36,-83),ivec4(64,-64,-64,64),ivec4(36,-83,83,-36));
+const int scale[6]=int[](26214,23302,20560,18396,16384,14564);
+const int inv[6]=int[](40,45,51,57,64,72);
+int sampleAt(uint i){return int((samples[i>>1]>>((i&1)*16))&65535u);}
+int predicted(uint base,uint other,uint i,int x,int y,int width,int height,int c,int k){
+    if(k==0)return sampleAt(i+base);
+    if(k==1)return sampleAt(i+other);
+    if(k==2)return (sampleAt(i+base)+sampleAt(i+other)+1)>>1;
+    int axis=(k-3)%4;
+    bool neg=(axis&1)!=0,vert=axis>=2;
+    int n=c==0?8:4,coord=vert?y:x,stepY=vert?width:1;
+    int acc=32;
+    for(int j=0;j<n;j++){
+        int pos=clamp(coord+j-(n/2-1)-(neg?1:0),0,(vert?height:width)-1);
+        int coeff=c==0?firY[j]:firC[neg?3-j:j];
+        acc+=coeff*sampleAt((k<7?base:other)+uint(int(i)+(pos-coord)*stepY));
+    }
+    return clamp(acc>>6,0,1023);
+}
+ivec4 forward4(ivec4 a,int shift){
+    ivec4 outv;
+    for(int k=0;k<4;k++){
+        ivec4 p=a*T[k];outv[k]=(p.x+p.y+p.z+p.w+(1<<(shift-1)))>>shift;
+    }
+    return outv;
+}
+ivec4 inverse4(ivec4 a,int shift){
+    ivec4 p=ivec4(1<<(shift-1));
+    for(int k=0;k<4;k++)p+=T[k]*a[k];
+    return clamp(p>>shift,ivec4(-32768),ivec4(32767));
+}
+void main(){
+    uint col=gl_GlobalInvocationID.x,row=gl_GlobalInvocationID.y;
+    if(col>=w/8||row>=h/8)return;
+    int mode=int(gl_GlobalInvocationID.z);
+    uint n=w*h,stride=n+n/2,base=(config&255u)*stride,other=((config>>8)&255u)*stride;
+    int qp=int(config>>16),per=qp/6,bits=17+per;
+    uint coded=0,rate=0;
+    uvec3 sse=uvec3(0);
+    for(int c=0;c<3;c++){
+        int width=int(w)>>(c==0?0:1),height=int(h)>>(c==0?0:1);
+        int side=c==0?8:4;
+        uint start=c==0?0:n+uint(c-1)*n/4;
+        for(int tile=0;tile<(c==0?4:1);tile++){
+            ivec4 src[4],pred[4],tmp[4];
+            int x0=int(col)*side+4*(tile%2),y0=int(row)*side+4*(tile/2);
+            for(int j=0;j<4;j++){
+                for(int i=0;i<4;i++){
+                    uint idx=start+uint((y0+j)*width+x0+i);
+                    src[j][i]=sampleAt(idx);
+                    pred[j][i]=predicted(base,other,idx,x0+i,y0+j,width,height,c,mode);
+                }
+                ivec4 d=src[j]-pred[j],sq=d*d;
+                sse[c]+=uint(sq.x+sq.y+sq.z+sq.w);
+                tmp[j]=forward4(d,3);
+            }
+            bool nz=false;
+            for(int i=0;i<4;i++){
+                ivec4 v=forward4(ivec4(tmp[0][i],tmp[1][i],tmp[2][i],tmp[3][i]),8);
+                ivec4 levels=(abs(v)*scale[qp%6]+(171<<(bits-9)))>>bits;
+                for(int j=0;j<4;j++)if(levels[j]>0){nz=true;rate+=2u+2u*uint(findMSB(levels[j]));}
+                v=sign(v)*levels*inv[qp%6];
+                if(per<3)v=(v+(1<<(2-per)))>>(3-per);else v*=1<<(per-3);
+                v=inverse4(clamp(v,ivec4(-32768),ivec4(32767)),7);
+                for(int j=0;j<4;j++)tmp[j][i]=v[j];
+            }
+            rate+=nz?5:1;
+            for(int j=0;j<4;j++){
+                ivec4 rec=clamp(pred[j]+inverse4(tmp[j],10),ivec4(0),ivec4(1023));
+                ivec4 err=src[j]-rec;
+                err*=err;coded+=uint(err.x+err.y+err.z+err.w);
+            }
+        }
+    }
+    uint lambda=1u<<uint(clamp((qp-24)/3,0,13));
+    scores[(uint(mode)*(h/8)+row)*(w/8)+col]=uvec4(sse,coded+lambda*rate);
+}

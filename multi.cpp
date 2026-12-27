@@ -307,10 +307,10 @@ void loop(){
         static size_t previous=0;
         static unsigned lastProfile=0;
         static bool lastAuto=false;
-        bool cold=lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
+        bool cold=(owner && bool(owner->lane20)!=bank20)||lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
-            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15,rd18::enabled);
+            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15,rd18::enabled,false,bank20?1u:0u);
             lastRD=rd18::enabled;
             previousShare=shared15;
             previous=pixels;lastProfile=profile;lastAuto=autonomous;

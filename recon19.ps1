@@ -51,7 +51,7 @@ $code=Set-HotHook $code '  pic->skipAlf16=false;' @'
       refs[k].poc=ref->poc;
       ready[k]=&refs[k];
     }
-    pic->recon19Map=::recon19::prepare(org,ready[0],ready[1]);
+    pic->recon19Map=::recon19::prepare(org,ready[0],ready[1],slice->poc,slice->sliceQp);
   }
 '@
 $code=Set-HotHook $code '  pic->m_ctuLineBottoms = nullptr;' @'
@@ -69,7 +69,7 @@ $code=Set-HotHook $code '    int qp                        = cs.baseQP;' @'
 $code=Set-HotHook $code '            auto advice=::multi13::action(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height);' @'
             // Fast profile only. Check the winning merge's actual reconstruction
             // before pruning any of the remaining ME, IMV or partition trials.
-            if(::recon19::fast && cs.picture->recon19Map && !cuECtx.qtEnforced &&
+            if(::recon19::fast && !::recon19::v20 && cs.picture->recon19Map && !cuECtx.qtEnforced &&
                cu->skip && !cu->rootCbf && !cu->ciip && !cu->geo && !cu->affine &&
                slice.TLayer>=3 && !slice.isIRAP() && qp>=22 && qp<=42 &&
                fieldPos.y>=int(cs.picture->getOrigBuf(COMP_Y).height/4) &&
@@ -99,6 +99,27 @@ $code=Set-HotHook $code '            auto advice=::multi13::action(slice.poc,fie
               }
             }
             auto advice=::multi13::action(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height);
+            if(::recon19::v20 && !cuECtx.qtEnforced && !slice.isIRAP() && !cu->ciip &&
+               fieldArea.width>=16 && fieldArea.height>=16 && qp>=20 && qp<=44){
+              // Decide only after the winning merge has been fully costed.
+              const auto layer=slice.TLayer;
+              const int level=::recon19::level20;
+              const double bits=bestCS->cost/double(uint64_t(1)<<SCALE_BITS);
+              const bool simple=cu->skip||!cu->rootCbf;
+              const bool quiet=advice>=2;
+              const bool upper=layer>=(level>=3?3:4);
+              const double cap=level==1?0.055:level==2?0.12:0.24;
+              if(upper && simple && bits<6.0+fieldArea.area()*cap &&
+                 (quiet||level>=2||layer>=5)){
+                reuseMerge=true;++::recon19::s20.guided;
+                if(quiet||bits<4.0+fieldArea.area()*cap*0.55){
+                  leaf19=true;++::recon19::s20.leaves;
+                }
+              }else if(upper && quiet && level>=2 && bits<6.0+fieldArea.area()*cap*0.5){
+                // Residual present: retain the split and intra trials.
+                reuseMerge=true;++::recon19::s20.guided;
+              }
+            }
 '@
 $code=Set-HotHook $code '        if( !partitioner.isConsInter() && xTryIntraMode( cs, partitioner ) )' '        if( !leaf19 && !partitioner.isConsInter() && xTryIntraMode( cs, partitioner ) )'
 $code=Set-HotHook $code '    for( int i = firstSplit; i < firstSplit + 5; i++ )' '    for( int i = firstSplit; !leaf19 && i < firstSplit + 5; i++ )'
@@ -126,14 +147,22 @@ $code=Set-HotHook $code '  if( skipResidual ) //  No residual coding : SKIP mode
     bool stationary=dir>0 && dir<=3;
     for(int k=0;k<2;k++)if(dir&(1u<<k))
       stationary=stationary && cu.refIdx[k]==0 && !cu.mv[k][0].hor && !cu.mv[k][0].ver;
-    if(stationary){
+    int dx20=0,dy20=0;
+    const bool plain20=::recon19::v20 && (dir==1||dir==2) &&
+      cu.mergeType==MRG_TYPE_DEFAULT_N && !cs.pps->weightPred && !cs.pps->weightedBiPred &&
+      !cu.mmvdMergeFlag && cu.refIdx[dir==2]==0;
+    if(plain20){
+      dx20=cu.mv[dir==2][0].hor;dy20=cu.mv[dir==2][0].ver;
+    }
+    if(stationary||(plain20&&(!dx20||!dy20)&&std::abs(dx20)+std::abs(dy20)==8)){
       ::recon19::Planes pred{};
       for(int c=0;c<3;c++){
         const CPelBuf b=cs.getPredBuf(ComponentID(c));
         pred.c[c]={b.buf,b.stride,int(b.width),int(b.height)};
       }
       uint64_t sums[3]{};
-      cached19=::recon19::lookup(*statsMap,dir,cu.Y().x,cu.Y().y,pred,sums);
+      uint64_t coded20=UINT64_MAX;
+      cached19=::recon19::lookup(*statsMap,dir,cu.Y().x,cu.Y().y,pred,sums,plain20,dx20,dy20,&coded20);
       if(cached19){
         for(int c=0;c<3;c++){
           const auto comp=ComponentID(c);
@@ -151,6 +180,10 @@ $code=Set-HotHook $code '  if( skipResidual ) //  No residual coding : SKIP mode
           const auto total=parts19[0]+parts19[1]+parts19[2];
           const uint64_t budget=4+cu.lwidth()*cu.lheight()/12;
           skip19=m_pcRdCost->calcRdCost(0,total)<double(budget<<SCALE_BITS);
+          if(skip19 && ::recon19::v20 && (coded20==UINT64_MAX || coded20<sums[0]+sums[1]+sums[2])){
+            if(coded20!=UINT64_MAX)++::recon19::s20.quantVeto;
+            skip19=false;
+          }
           if(skip19)++::recon19::stats.fast;
         }
       }

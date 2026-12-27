@@ -53,6 +53,13 @@ struct Engine {
     uint32_t family=0;
     vk::Queue queue;
     Buffer input,output,stageInput,stageOutput;
+    // One output bank on the active device. Each pipeline gets a disjoint
+    // descriptor range, and retains the parent until its last fence signals.
+    Buffer bank20,cached20;
+    vk::Buffer target20{};
+    size_t offset20=0;
+    unsigned lane20=0;
+    std::atomic<unsigned> clients20{0};
     vk::Queue copyQueue;
     vk::CommandBuffer copyCB;
     vk::UniqueSemaphore copyReady;
@@ -79,7 +86,7 @@ struct Engine {
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
     unsigned cacheSlots=0,budgetHeap=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false,bool readback19=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false,bool readback19=false,unsigned range20=0){
         auto start=trace::Clock::now();
         auto prev=start;
         auto stamp=[&](unsigned phase){
@@ -179,7 +186,26 @@ struct Engine {
             }
             if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
         }
-        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,(raster||custom)&&!localScores,readback19);
+        input.create(*dev,phys,storageBytes,false,slotBytes!=0);
+        lane20=range20;
+        if(range20){
+            // The analysis owns the storage. RD, TZ, filters and lattice
+            // never write one another's ranges, even when queues overlap.
+            if(range20>5 || ((range20==1)!=(parent==nullptr)))throw std::logic_error("Vulkan output range");
+            if(!parent)bank20.create(*dev,phys,2*OUT,false,true);
+            auto& root=parent?*parent:*this;
+            if(!root.bank20.ptr)throw std::logic_error("Vulkan parent has no output bank");
+            // Read-heavy consumers use a second cacheable bank.
+            auto& bank=range20<=2?root.bank20:root.cached20;
+            if(!parent)cached20.create(*dev,phys,3*OUT,true,true);
+            offset20=(range20<=2?range20-1:range20-3)*OUT;
+            target20=*bank.buf;output.ptr=static_cast<char*>(bank.ptr)+offset20;
+            output.local=bank.local;output.cached=bank.cached;
+            root.clients20.fetch_or(1u<<(range20-1));
+            if(parent&&range20!=3){queue=parent->queue;queueLock=parent->queueLock;}
+        }else{
+            output.create(*dev,phys,OUT,(raster||custom)&&!localScores,readback19);target20=*output.buf;
+        }
         if(readback19)stageOutput.create(*dev,phys,OUT,true,true);
         stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
@@ -189,7 +215,7 @@ struct Engine {
         vk::DescriptorPoolSize ps(type,3);
         pool=dev->createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev->allocateDescriptorSets({*pool,1,&*dsl})[0];
-        vk::DescriptorBufferInfo bi[]={{*input.buf,0,storageBytes},{*output.buf,0,OUT},
+        vk::DescriptorBufferInfo bi[]={{*input.buf,0,storageBytes},{target20,offset20,OUT},
             {parent&&!linked?*parent->input.buf:*input.buf,0,parent&&!linked?(128u<<20):std::min<uint64_t>(IN,storageBytes)}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,&bi[0]},{ds,1,0,1,type,nullptr,&bi[1]},{ds,2,0,1,type,nullptr,&bi[2]}};
         dev->updateDescriptorSets(3,writes,0,nullptr);
@@ -316,7 +342,10 @@ struct Engine {
         if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
         if(stageOutput.ptr)dev->unmapMemory(*stageOutput.mem);
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
-        dev->unmapMemory(*input.mem);dev->unmapMemory(*output.mem);
+        dev->unmapMemory(*input.mem);
+        if(!lane20)dev->unmapMemory(*output.mem);
+        if(bank20.ptr)dev->unmapMemory(*bank20.mem);
+        if(cached20.ptr)dev->unmapMemory(*cached20.mem);
     }
     void run(const std::vector<Plane>& planes,Params p,uint32_t nx,uint32_t ny,std::vector<Match>& result){
         auto start=std::chrono::steady_clock::now();
@@ -443,8 +472,8 @@ struct Engine {
             if(readback>OUT||!stageOutput.ptr)throw std::runtime_error("Invalid staged Vulkan readback");
             vk::MemoryBarrier visible(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
             cb.pipelineBarrier(compute,transfer,{},1,&visible,0,nullptr,0,nullptr);
-            vk::BufferCopy region(0,0,readback);
-            cb.copyBuffer(*output.buf,*stageOutput.buf,1,&region);
+            vk::BufferCopy region(offset20,0,readback);
+            cb.copyBuffer(target20,*stageOutput.buf,1,&region);
         }
         vk::MemoryBarrier barrier(readback?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(readback?transfer:compute,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);

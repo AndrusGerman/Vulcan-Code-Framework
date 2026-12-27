@@ -5,6 +5,7 @@ namespace motionvk {struct Engine;}
 #include <algorithm>
 #include <array>
 namespace multi13 {
+inline bool bank20=false;
 using resident12::Plane;
 struct Ref {int poc;Plane image;};
 struct Stats {

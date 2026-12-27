@@ -79,7 +79,7 @@ struct Slot {
     // Strong ownership keeps the device alive across session teardown.
     std::shared_ptr<motionvk::Engine> parent=multi13::shared15?multi13::acquire():nullptr;
     motionvk::Engine engine{true,nullptr,0,false,expanded&&!parent,nullptr,0,
-        parent?parent.get():field::sharedDevice(),0,0,bool(parent)};
+        parent?parent.get():field::sharedDevice(),0,0,bool(parent),false,false,parent&&parent->lane20?3u:0u};
     Rows rows;
     // 32 MiB row cache followed by four 24 MiB slots. Each contains a
     // 4096x2304 luma plane and a 2048x1152 decimated plane, both signed 16.
