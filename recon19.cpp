@@ -4,6 +4,9 @@
 #include "multi.hpp"
 #include <emmintrin.h>
 #include <future>
+#include <condition_variable>
+#include <deque>
+#include <thread>
 
 namespace recon19 {
 static const uint32_t program[]=
@@ -71,12 +74,62 @@ static int storedW=0,storedH=0;
 #include "recon22.hpp"
 unsigned bankMask(){return parent?parent->clients20.load():0;}
 bool resident20(){return gpu&&gpu->input.local;}
+// Keep UHD map submissions on one host thread and one isolated logical
+// device. Only CPU data crosses this boundary. The picture owns the future.
+struct MapQueue25 {
+    std::mutex lock;
+    std::condition_variable cv;
+    std::deque<std::packaged_task<void()>> jobs;
+    bool closed=false;
+    std::thread worker;
+    MapQueue25():worker([this]{
+        for(;;){
+            std::unique_lock<std::mutex> l(lock);
+            cv.wait(l,[&]{return closed||!jobs.empty();});
+            if(jobs.empty())return;
+            auto job=std::move(jobs.front());
+            jobs.pop_front();
+            l.unlock();
+            job();
+        }
+    }){}
+    std::shared_future<void> submit(std::packaged_task<void()> job){
+        auto result=job.get_future().share();
+        {std::lock_guard<std::mutex> l(lock);jobs.emplace_back(std::move(job));}
+        cv.notify_one();
+        return result;
+    }
+    ~MapQueue25(){
+        {std::lock_guard<std::mutex> l(lock);closed=true;}
+        cv.notify_one();worker.join();
+    }
+};
+static std::unique_ptr<MapQueue25> mapQueue;
+static void initMapDevice(){
+    if(isolated25){
+        gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:winner22,
+              compact25?sizeof(winner25):sizeof(winner22),false,false,nullptr,0,nullptr,0,0,true,true,true);
+        if(compact25)gpu->addTree21(treeProgram25,sizeof(treeProgram25));
+        else gpu->addTree21(treeProgram22,sizeof(treeProgram22));
+        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
+        return;
+    }
+    gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:v22?winner22:v21?program21:v20?program20:program,compact25?sizeof(winner25):v22?sizeof(winner22):v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
+    if(v22){
+        if(compact25)gpu->addTree21(treeProgram25,sizeof(treeProgram25));
+        else gpu->addTree21(treeProgram22,sizeof(treeProgram22));
+        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
+    }else if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
+    // Submit to the same queue under the same external synchronization as the frame analysis.
+    std::fprintf(stderr,"[rd19] inLocal=%d outLocal=%d cacheOut=%d\n",gpu->input.local,gpu->output.local,gpu->stageOutput.cached);
+    gpu->queue=parent->queue;gpu->queueLock=parent->queueLock;
+}
 Session::Session(bool use,bool quick,bool check){
     s20.bypass=s20.frac=s20.guided=s20.skipped=s20.avoided=s20.maps=s20.leaves=s20.quantVeto=s20.probes=0;
     s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
     s22.missed=s22.direct=s22.idChecks=s22.pending=s22.overlap=s22.copies=s22.restored=0;
     s22.hits=s22.winners=s22.checked=s22.tus=s22.samples=s22.verified=0;
-    s22.saved25=0;s22.residualMs=0;residualTime={};
+    s22.restarts25=s22.saved25=0;s22.residualMs=0;residualTime={};
     s21.restored=0;
     s21.trees=s21.tested=s21.capacity=0;
     s20.audited=0;s20.avgMs=0;
@@ -88,17 +141,10 @@ Session::Session(bool use,bool quick,bool check){
     if(!use)return;
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
-    gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:v22?winner22:v21?program21:v20?program20:program,compact25?sizeof(winner25):v22?sizeof(winner22):v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
-    if(v22){
-        if(compact25)gpu->addTree21(treeProgram25,sizeof(treeProgram25));
-        else gpu->addTree21(treeProgram22,sizeof(treeProgram22));
-        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
-    }else if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
-    // Submit to the same queue under the same external synchronization as the frame analysis.
-    std::fprintf(stderr,"[rd19] inLocal=%d outLocal=%d cacheOut=%d\n",gpu->input.local,gpu->output.local,gpu->stageOutput.cached);
-    gpu->queue=parent->queue;gpu->queueLock=parent->queueLock;
+    initMapDevice();
+    if(isolated25)mapQueue=std::make_unique<MapQueue25>();
 }
-Session::~Session(){gpu.reset();parent.reset();enabled=false;}
+Session::~Session(){mapQueue.reset();gpu.reset();parent.reset();enabled=false;}
 std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes* future,int poc,int qp){
     Planes org=frame;
     const int w=org.c[0].w;
@@ -143,9 +189,11 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     m->scores.resize(v21?3*(v22?count/modes+(w/32)*(h/32):count)+2*(w/32)*(h/32):(v20?4:3)*count);
     // The picture owns the future and joins it before VVenC releases its references.
     // No encoder context is accessed on this worker.
-    m->pending=std::async(std::launch::async,[map=m.get(),org,w,h,count,coeffQP,modes]{
+    auto calculate=[map=m.get(),org,w,h,count,coeffQP,modes]{
+      std::lock_guard<std::mutex> guard(dispatchLock);
       try{
-        std::lock_guard<std::mutex> guard(dispatchLock);
+       if(!gpu)throw std::runtime_error("RD25 unavailable");
+       for(;;)try{
         const auto start=trace::Clock::now();
         const size_t bytes=size_t(w)*h*3;
         const unsigned limit=std::min(16u,unsigned((gpu->storageBytes-(v21?1344*4:0))/bytes)-1);
@@ -254,9 +302,20 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
             }
         }
         map->done.store(true,std::memory_order_release);
+        break;
+       }catch(const vk::DeviceLostError&){
+           if(!isolated25||s22.restarts25)throw;
+           ++s22.restarts25;
+           std::fprintf(stderr,"[rd25] ErrorDeviceLost: rebuilding isolated device and replaying map\n");
+           gpu.reset();storedW=storedH=0;
+           initMapDevice();
+           // Re-enter the whole map, including table and reference uploads.
+       }
       }catch(const std::exception& e){std::fprintf(stderr,"[recon] Vulkan: %s\n",e.what());++stats.errors;}
       catch(...){std::fprintf(stderr,"[recon] unknown error\n");++stats.errors;}
-    }).share();
+    };
+    if(mapQueue)m->pending=mapQueue->submit(std::packaged_task<void()>(std::move(calculate)));
+    else m->pending=std::async(std::launch::async,std::move(calculate)).share();
     return m;
 }
 // Only consume the map if the *actual* motion-compensated pixels agree.
