@@ -36,7 +36,20 @@ std::shared_ptr<Map> plans[128];
 Image prior;
 uint64_t generation=0;
 std::mutex mu;
-std::condition_variable ready;
+std::condition_variable ready,progress18;
+int submitted18=-1,published18=-1;
+bool aborted18=false;
+// Only wait for a pair already accepted by the producer. A final unpaired
+// picture or unsupported geometry has no job and must never wait.
+std::shared_ptr<Map> plan18(int id){
+    auto& slot=plans[(unsigned(id)/2)%128];
+    auto p=std::atomic_load(&slot);
+    if(!rd18::enabled || (p&&p->poc==id))return p;
+    std::unique_lock<std::mutex> lk(mu);
+    if(id>submitted18)return {};
+    progress18.wait(lk,[id]{return aborted18||published18>=id;});
+    return std::atomic_load(&slot);
+}
 std::deque<Job> queue;
 std::thread worker;
 bool stop=false,initialized=false;
@@ -210,7 +223,14 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     if(!balance)std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
     if(balance){
         stats.trials+=4ull*total-static_cast<const uint32_t*>(engine.input.ptr)[33];
-        const auto results=static_cast<const Result*>(engine.output.ptr);
+        const auto* results=static_cast<const Result*>(engine.output.ptr);
+        std::vector<Result> snapshot18;
+        if(rd18::enabled && audit17){
+            // Take one contiguous snapshot rather than millions of uncached PCIe reads.
+            snapshot18.resize(packedOffset+(n+3)/4);
+            std::memcpy(snapshot18.data(),results,snapshot18.size()*sizeof(Result));
+            results=snapshot18.data();
+        }
         const auto veto=static_cast<const uint32_t*>(engine.input.ptr)[35];
         protectedBlocks+=veto;
         if(rd18::enabled){
@@ -239,6 +259,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
                     if(!mode && level==2 && results[i].score<=2304 &&
                        (m->n==1 || (results[n+i].xy>>16)>=2))level=3;
                     changes+=(level!=before);
+                    if(level!=before)level|=8u;
                     // Full scalar reconstruction for every block during audit.
                     rd.checks+=4;
                     if(!oracle18::check(j,i,w,p)){++rd.errors;++stats.errors;}
@@ -289,12 +310,14 @@ void loop(){
         bool cold=lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
-            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15);
+            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15,rd18::enabled);
             lastRD=rd18::enabled;
             previousShare=shared15;
             previous=pixels;lastProfile=profile;lastAuto=autonomous;
         }
-        auto& e=*owner;queueCount=e.queues;warm=!cold;
+        auto& e=*owner;
+        if(rd18::enabled)rd18::totals.local=e.output.local;
+        queueCount=e.queues;warm=!cold;
         stats.slots=e.cacheSlots;stats.heap=e.heapBytes;stats.budget=e.budgetBytes;
         stats.usage=e.usageBytes;stats.allocated=e.storageBytes;stats.local=e.input.local;
         stats.initial=stats.high=e.cacheSlots;stats.minBudget=e.availableNow();
@@ -311,10 +334,15 @@ void loop(){
             ready.wait(lock,[]{return stop||!queue.empty();});
             if(queue.empty())break;
             auto job=std::move(queue.front());queue.pop_front();lock.unlock();
+            if(rd18::enabled)progress18.notify_all();
             auto m=run(e,cache,job);
-            if(stats.errors)break;
+            if(stats.errors)throw std::runtime_error("GPU map validation");
             if(rapid){
                 std::atomic_store(&plans[(unsigned(m->poc)/2)%128],m);
+                if(rd18::enabled){
+                    {std::lock_guard<std::mutex> sync(mu);published18=m->poc;}
+                    progress18.notify_all();
+                }
                 continue;
             }
             if(shared15&&!audit&&stats.batches%16==0){
@@ -332,7 +360,8 @@ void loop(){
         }
     }catch(const std::exception& ex){
         stats.failed=true;
-        {std::lock_guard<std::mutex> lock(mu);initialized=true;}
+        {std::lock_guard<std::mutex> lock(mu);initialized=true;aborted18=true;}
+        progress18.notify_all();
         ready.notify_all();
         std::fprintf(stderr,"[multi] %s\n",ex.what());
     }
@@ -347,6 +376,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     active=on;audit=on&&verifyMode;profile=policy;
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
+    submitted18=published18=-1;aborted18=false;
     stats={};telemetry={};stop=initialized=false;limit=4;
     protectedBlocks=protectedSearch=protectedRD=0;
     ++generation;alfFrames=saoFrames=observedFrames=0;singleRD=skipPass=reducedME=0;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
@@ -377,7 +407,7 @@ void Session::finish(){
     for(auto& e:entries)e.map.reset();
 }
 // The decoder provides independent frame pairs far ahead of the WPP frontier.
-// A full input queue drops only speculative work. No encoder waits for a hint.
+// Legacy hints are speculative. RD18 preserves accepted frame pairs.
 void ahead(int poc,Plane org){
     if(!rapid||org.w<16||org.h<16||org.w>4096||org.h>2304||
         (org.w|org.h)&1||size_t(org.w)*org.h>pixels)return;
@@ -392,15 +422,19 @@ void ahead(int poc,Plane org){
     }
     prior.reset();
     {
-        std::lock_guard<std::mutex> lock(mu);
-        if(queue.size()>=(balance?24u:12u)){++drops;return;}
+        std::unique_lock<std::mutex> lock(mu);
+        if(rd18::enabled){
+            progress18.wait(lock,[]{return aborted18||queue.size()<24u;});
+            if(aborted18)return;
+            submitted18=poc;
+        }else if(queue.size()>=(balance?24u:12u)){++drops;return;}
         queue.push_back(std::move(j));
     }
     ready.notify_one();
 }
 unsigned quietShare(int poc){
     if(!sprint||poc<0)return 0;
-    auto m=std::atomic_load(&plans[(unsigned(poc)/2)%128]);
+    auto m=plan18(poc|1);
     if(!m||m->poc!=(poc|1))return 0;
     ++observedFrames;
     return m->quiet;
@@ -412,7 +446,7 @@ unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
     int id=poc|1;
     if(gen!=generation||!cached||cached->poc!=id){
         gen=generation;
-        cached=std::atomic_load(&plans[(unsigned(id)/2)%128]);
+        cached=plan18(id);
         if(!cached||cached->poc!=id)return 0;
     }
     auto& m=*cached;
@@ -421,7 +455,8 @@ unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
         if(col>=pitch||row>=(m.h>>4))return 0;
         unsigned packed=m.hints[row*pitch+col];
         if(vx&&vy){*vx=int(packed&63)-32;*vy=int((packed>>6)&63)-32;}
-        return packed>>12;
+        if(packed&0x8000u)++::subpel172::local().rdVisits;
+        return (packed>>12)&7u;
     }
     int shape=w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
     int bw=widths[shape],bh=heights[shape];

@@ -1,6 +1,14 @@
-# VulkanVVC Studio 17.3.0-rc1 · Windows x64
+# VulkanVVC Studio 18.0.0-rc1 · Windows x64
 
-**Lotes 17.3** añade dos opciones al final de la lista. Prueba N2 en 1080p y N3 en 4K. El motor adelanta el refinamiento de una referencia MCTF, agrupa los bloques de DMVR y conserva las decisiones de los perfiles Balance. La auditoría de transformadas se ejecuta en segundo plano. Las transformadas de la conversión normal conservan las dependencias de VVenC. Consulta LOTES-173.md y Lotes173.html. El script banco173.ps1 permite medir con y sin agrupación.
+**RD 18** ofrece dos perfiles experimentales al final de la lista. Usa N2 en 1080p o N3 en 4K para reproducir el banco. El preanálisis calcula en Vulkan la tasa estimada y el error reconstruido de cuatro opciones de luminancia. VVenC conserva la selección final y CABAC. El resultado puede cambiar respecto a Lotes. Consulta RD-1800.md y RD18.html. El script banco18.ps1 mide ambos perfiles y permite comprobar las puntuaciones con C++.
+
+Para comparar con la CPU de FFmpeg usa PowerShell 7 y un directorio de resultados nuevo. El control directo usa libvvenc con el mismo número de fotogramas. Compara la columna fps_total, que incluye el arranque.
+
+```powershell
+./banco18.ps1 -Entrada clip.mkv -Directorio resultados -Nivel 2 -Segundos 60 -FFmpegCPU -Calidad
+```
+
+**Lotes 17.3** ofrece dos opciones. Prueba N2 en 1080p y N3 en 4K. El motor adelanta el refinamiento de una referencia MCTF, agrupa los bloques de DMVR y conserva las decisiones de los perfiles Balance. La auditoría de transformadas se ejecuta en segundo plano. Las transformadas de la conversión normal conservan las dependencias de VVenC. Consulta LOTES-173.md y Lotes173.html. El script banco173.ps1 permite medir con y sin agrupación.
 
 **Rendimiento 17.2** añade refinamiento fraccionario DMVR, ventanas compartidas en MCTF y reutilización de matrices en Vulkan. Balance mantiene una cuota pequeña para estas operaciones y trabaja también en CPU. Consulta RENDIMIENTO-172.md y Rendimiento172.html. Usa validar172.ps1 para contrastar el flujo al aumentar la cuota de GPU.
 

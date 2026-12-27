@@ -2,6 +2,7 @@
 #include "pool16.hpp"
 #include "subpel172.hpp"
 #include "lotes173.hpp"
+#include "rd18.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -121,6 +122,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::balance=gpu?opt.balance17:0;
     multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
+    rd18::start(gpu&&opt.rd18,opt.qp);
     subpel172::begin(multi13::balance!=0,multi13::audit17);
     multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
@@ -361,6 +363,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
+                    if(rd18::enabled){
+                        const auto& r=rd18::totals;
+                        auto t=subpel172::totals();
+                        require(!r.errors && (!multi13::audit17 || r.checks==4*r.grids),"RD18 no coincide con CPU");
+                        e.report["rd18"]={{"maps",r.frames},{"blocks",r.grids},{"options",4*r.grids},{"peak_blocks",r.peak},
+                          {"zero",r.choices[0]},{"dct2",r.choices[1]},{"dst7",r.choices[2]},{"dct8",r.choices[3]},
+                          {"changed",r.changed},{"checked",r.checks},{"errors",r.errors},{"peak_scores_bytes",16*r.peak},
+                          {"tu_prepared",t.rdPrepared},{"tu_reused",t.rdReused},{"single",t.rdSingle},{"hint_reads",t.rdVisits},
+                          {"single_by_side",t.rdShape},{"scores_device_local",r.local}};
+                    }
                     auto c172=subpel172::totals();
                     e.report["subpel172"]={{"dmvr_grids",c172.dmvr},{"dmvr_interior",c172.interior},{"mctf_zero",c172.zero},{"mctf_columns",c172.grid},{"inverse_dc",c172.dc},{"forward_vk",c172.transforms},{"mctf_saved_bytes",c172.savedMctf},{"transform_saved_bytes",c172.savedTr}};
                     e.report["balance17"]={{"level",multi13::balance},{"average_pixels",multi13::averagePixels.load()},{"dmvr_direct_pixels",multi13::directPixels.load()},{"map_read_bytes",z.mapBytes},{"satd_trials",z.trials},{"rd_options",z.trials*2},{"audit",multi13::audit17},{"checked",z.checked},{"preserved",multi13::protectedBlocks.load()},

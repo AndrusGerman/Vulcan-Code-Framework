@@ -9,6 +9,8 @@ namespace subpel172 {
 struct alignas(64) Counts {
     uint64_t dmvr=0, interior=0, zero=0, grid=0, dc=0, savedMctf=0, transforms=0;
     int64_t savedTr=0;
+    uint64_t rdVisits=0,rdPrepared=0,rdReused=0,rdSingle=0;
+    uint64_t rdShape[4]{}; // <=4, 8, 16, 32+ (longer side)
 };
 inline bool active=false, audit=false;
 inline unsigned generation=0;
@@ -29,6 +31,8 @@ inline Counts& local(){
 inline Counts totals(){
     Counts sum{};
     for(auto& c:workers){
+        sum.rdVisits+=c.rdVisits;sum.rdPrepared+=c.rdPrepared;sum.rdReused+=c.rdReused;sum.rdSingle+=c.rdSingle;
+        for(int k=0;k<4;k++)sum.rdShape[k]+=c.rdShape[k];
         sum.dmvr+=c.dmvr; sum.interior+=c.interior; sum.zero+=c.zero;
         sum.transforms+=c.transforms; sum.grid+=c.grid; sum.dc+=c.dc; sum.savedMctf+=c.savedMctf; sum.savedTr+=c.savedTr;
     }

@@ -21,7 +21,7 @@ uint hint17(uint i){
     if(mode!=0u && level>=3u)level=2u;
     if(mode==0u && level==2u && maps[i].y<=2304u &&
        (a[32]==a[1] || (maps[a[1]+i].x>>16)>=2u))level=3u;
-    if(before!=level)atomicAdd(a[44],1u);
+    if(before!=level){atomicAdd(a[44],1u);level|=8u;}
 #endif
     return (first&4095u)|(level<<12);
 }

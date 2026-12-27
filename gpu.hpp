@@ -79,7 +79,7 @@ struct Engine {
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
     unsigned cacheSlots=0,budgetHeap=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false){
         auto start=trace::Clock::now();
         auto prev=start;
         auto stamp=[&](unsigned phase){
@@ -179,7 +179,7 @@ struct Engine {
             }
             if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
         }
-        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,raster||custom);
+        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,(raster||custom)&&!localScores);
         stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
