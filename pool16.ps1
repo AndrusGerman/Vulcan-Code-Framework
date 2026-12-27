@@ -158,10 +158,43 @@ if(::pool16::capacity && gpuTotal16!=MAX_DISTORTION && gpuTotal16==cStruct.uiBes
 
 '@)
 [IO.File]::WriteAllText((Resolve-Path $inter),$text)
+$picture='src/source/Lib/CommonLib/Picture.h'
+$header=Get-Content $picture -Raw
+if(!$header.Contains('bool                          useSAO;')){throw 'Picture flags hook'}
+$header=$header.Replace('bool                          useSAO;', "bool                          useSAO;`n  bool                          skipAlf16=false;")
+[IO.File]::WriteAllText((Resolve-Path $picture),$header)
+$alf='src/source/Lib/EncoderLib/EncAdaptiveLoopFilter.cpp'
+$filter=Get-Content $alf -Raw
+$key='if( !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers'
+if(!$filter.Contains($key)){throw 'ALF picture hook'}
+$filter=$filter.Replace($key,'if( pic.skipAlf16 || !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers')
+[IO.File]::WriteAllText((Resolve-Path $alf),$filter)
 $path='src/source/Lib/EncoderLib/EncSlice.cpp'
-$code='#include "pool16.hpp"'+"`n"+(Get-Content $path -Raw)
+$code='#include "multi.hpp"'+"`n"+'#include "pool16.hpp"'+"`n"+(Get-Content $path -Raw)
 $code=$code.Replace('::ctumeter::Task timing;', '::pool16::Context* continuation=nullptr; ::trace::Clock::time_point start16{}; ::ctumeter::Task timing;')
 $code=$code.Replace('m_sets.resize( numSets, nullptr );','m_sets.resize( numSets + ::pool16::capacity, nullptr );')
+$start=$code.IndexOf('void EncSlice::compressSlice( Picture* pic )')
+$j=$code.IndexOf('uint32_t  startCtuTsAddr',$start)
+if($j -lt 0){throw 'Per-picture plan hook'}
+$code=$code.Insert($j,@'
+pic->skipAlf16=false;
+  if(::multi13::sprint && !slice->isIntra() && !slice->isIRAP() && slice->TLayer>0){
+    const unsigned quiet=::multi13::quietShare(slice->poc);
+    if(quiet>=(slice->TLayer>=3?55u:80u)){
+      if(pic->useSAO && slice->sps->saoEnabled){
+        pic->useSAO=false;
+        for(auto* s:pic->slices)s->saoEnabled[CH_L]=s->saoEnabled[CH_C]=false;
+        ++::multi13::saoFrames;
+      }
+      if(slice->sps->alfEnabled &&
+          (slice->sps->maxTLayers<=1 || slice->TLayer<slice->sps->maxTLayers-m_pcEncCfg->m_alfSpeed)){
+        pic->skipAlf16=true;
+        ++::multi13::alfFrames;
+      }
+    }
+  }
+
+'@)
 $start=$code.IndexOf('bool EncSlice::xProcessCtuTask(')
 $j=$code.IndexOf('if( checkReadyState )',$start)
 if($j -lt 0){throw 'CTU ready hook'}

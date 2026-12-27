@@ -22,6 +22,7 @@ struct Job {Image org;std::vector<Image> refs;};
 struct Result {uint32_t xy,score;};
 struct Map {
     int poc,w,h,n;
+    unsigned quiet=0;
     int refs[8]{};
     unsigned offsets[6]{};
     std::vector<Result> data;
@@ -182,6 +183,11 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     v.upload+=trace::elapsed(start);
     engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),autonomous?65530u:65531u,0},v);
     auto read=trace::Clock::now();
+    if(sprint&&m->offsets[1]){
+        const auto votes=static_cast<const uint32_t*>(engine.input.ptr)[30];
+        if(votes>m->offsets[1])throw std::runtime_error("Invalid motion histogram");
+        m->quiet=100u*votes/m->offsets[1];
+    }
     std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
     if(autonomous)for(auto& r:m->data){
         stats.reusedSads+=r.score>>24;
@@ -271,7 +277,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
     stats={};telemetry={};stop=initialized=false;limit=4;
-    ++generation;singleRD=skipPass=reducedME=0;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
+    ++generation;alfFrames=saoFrames=observedFrames=0;singleRD=skipPass=reducedME=0;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
     mapInterval=1;bypassedMaps=0;mapChanges=0;
     for(auto& e:entries)e.owner=-1;
     for(auto& d:demand)d=0;
@@ -313,6 +319,13 @@ void ahead(int poc,Plane org){
         queue.push_back(std::move(j));
     }
     ready.notify_one();
+}
+unsigned quietShare(int poc){
+    if(!sprint||poc<0)return 0;
+    auto m=std::atomic_load(&plans[(unsigned(poc)/2)%128]);
+    if(!m||m->poc!=(poc|1))return 0;
+    ++observedFrames;
+    return m->quiet;
 }
 unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
     if(!rapid||poc<0||x<0||y<0)return 0;

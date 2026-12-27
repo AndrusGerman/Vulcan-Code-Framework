@@ -16,6 +16,8 @@ struct Stats {
 };
 inline bool active=false,audit=false,autonomous=false;
 inline bool shared15=false,rapid=false,sprint=false;
+unsigned quietShare(int poc);
+inline std::atomic<uint64_t> alfFrames{0},saoFrames{0},observedFrames{0};
 inline std::atomic<uint64_t> singleRD{0},skipPass{0},reducedME{0};
 inline std::atomic<uint64_t> shortcut{0},reuseMerge{0},prunedSplits{0},peakWork{0};
 void ahead(int poc,Plane org);

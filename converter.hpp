@@ -316,7 +316,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             }
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
-                e.report["pool16"]={{"sprint",multi13::sprint},{"single_rd",multi13::singleRD.load()},{"skip_pass",multi13::skipPass.load()},
+                e.report["pool16"]={{"sprint",multi13::sprint},{"histograms",multi13::observedFrames.load()},
+                    {"alf_skips",multi13::alfFrames.load()},{"sao_skips",multi13::saoFrames.load()},{"single_rd",multi13::singleRD.load()},{"skip_pass",multi13::skipPass.load()},
                     {"reduced_me",multi13::reducedME.load()},{"seeds",multi13::seeds.load()},{"intra",multi13::intraSkips.load()},{"rapid",multi13::rapid},{"shortcuts",multi13::shortcut.load()},{"merge",multi13::reuseMerge.load()},
                     {"splits",multi13::prunedSplits.load()},{"peak_map_blocks",multi13::peakWork.load()},{"groups",pool16::groups.load()},{"max_groups",pool16::maxGroups.load()},{"contexts",pool16::capacity},{"leases",pool16::leases.load()},{"peak",pool16::peak.load()},
                     {"full",pool16::misses.load()},{"parked",pool16::parked.load()},{"continued",pool16::continued.load()},
