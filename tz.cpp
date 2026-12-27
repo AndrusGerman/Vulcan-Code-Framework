@@ -222,10 +222,24 @@ Result submit(Job** jobs,unsigned n,unsigned slot){
         largest=std::max(largest,count);base+=count;
     }
     gpu.upload+=trace::elapsed(t);
+    unsigned tasks=0;
+    if(pool16::capacity&&engine.wave&&!hierarchical){
+        for(unsigned j=0;j<n;j++)tasks+=(meta[12*j]+3)/4;
+        if(tasks>65535)tasks=0;
+        if(tasks){
+            unsigned first=0;
+            for(unsigned j=0;j<n;j++){
+                meta[12*j+5]=first;first+=(meta[12*j]+3)/4;
+            }
+            pool16::groups+=tasks;
+            auto prev=pool16::maxGroups.load();
+            while(tasks>prev&&!pool16::maxGroups.compare_exchange_weak(prev,tasks)){}
+        }
+    }
     const bool pack=(inter||coop::enabled) && engine.wave && !hierarchical && base<=65535;
     if(coop::adaptive)coop::regions+=n;
     if(pack)r.padded=largest*n-base;
-    engine.dispatch(largest,n,1,{unsigned(audit),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,pack?base:0u);
+    engine.dispatch(largest,n,1,{unsigned(audit)|(tasks?2u:0u),unsigned(hierarchical),0,hierarchical?coarse:0u},gpu,tasks?tasks:pack?base:0u);
     auto read=trace::Clock::now();
     auto* src=static_cast<const uint32_t*>(engine.output.ptr);
     for(unsigned j=0;j<n;++j){

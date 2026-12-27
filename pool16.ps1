@@ -1,5 +1,22 @@
 # Apply after instrumentation and cooperative filtering. Only enter the fiber
 # after WPP/IFP checks, keeping the CTU in CTU_ENCODE until completion.
+$inter='src/source/Lib/EncoderLib/InterSearch.cpp'
+$text='#include "pool16.hpp"'+"`n"+(Get-Content $inter -Raw)
+$start=$text.IndexOf('void InterSearch::xTZSearch(')
+$end=$text.IndexOf('void InterSearch::xPatternSearchIntRefine',$start)
+$key='ruiSAD = cStruct.uiBestSad - m_pcRdCost->getCostOfVectorWithPredictor'
+$idx=$text.LastIndexOf($key,$end)
+if($idx -lt $start){throw 'RD output hook'}
+$text=$text.Insert($idx,@'
+if(::pool16::capacity && gpuTotal16!=MAX_DISTORTION && gpuTotal16==cStruct.uiBestSad &&
+     winX16==cStruct.iBestX && winY16==cStruct.iBestY){
+    ++::pool16::reused;
+    ruiSAD=gpuSad16;
+    return;
+  }
+
+'@)
+[IO.File]::WriteAllText((Resolve-Path $inter),$text)
 $path='src/source/Lib/EncoderLib/EncSlice.cpp'
 $code='#include "pool16.hpp"'+"`n"+(Get-Content $path -Raw)
 $code=$code.Replace('::ctumeter::Task timing;', '::pool16::Context* continuation=nullptr; ::ctumeter::Task timing;')

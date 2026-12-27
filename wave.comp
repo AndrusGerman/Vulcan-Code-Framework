@@ -30,6 +30,56 @@ void main(){
         src[((pc.audit+9437184u)>>1)+1024u*y+col/4u]=a|(b<<16);
         return;
     }
+    // Four consecutive TZ candidates per subgroup. Keep the price and
+    // winner on device, including the row-major index for ties.
+    if((pc.audit&2u)!=0u){
+        uint j=gl_WorkGroupID.y,task=gl_WorkGroupID.x;
+        if(pc.phase==0u){
+            uint hi=pc.unused;
+            while(j+1u<hi){
+                uint m=(j+hi)/2u;
+                if(src[m*12u+5u]<=task)j=m;else hi=m;
+            }
+        }
+        uint h=j*12u, c=src[h], nx=src[h+1], stride=src[h+2], width=src[h+3];
+        uint begin=src[h+5], tab=src[h+11], price=tab+nx+c/nx;
+        uint best=0xffffffffu,idx=0xffffffffu,dist=0u;
+        uint thread=gl_SubgroupInvocationID;
+        if(pc.phase==1u){
+            for(uint t=thread;t<(c+3u)/4u;t+=32u){
+                uint r=1048576u+3u*(begin+t);
+                if(src[r]<best){best=src[r];idx=src[r+1u];dist=src[r+2u];}
+            }
+            uint low=subgroupMin(best);
+            uint first=subgroupMin(low==best?idx:0xffffffffu);
+            uint sad=subgroupMax(idx==first?dist:0u);
+            if(thread==0u){
+                result[2u*j]=first;result[2u*j+1u]=sad;result[32u+j]=low;
+            }
+            return;
+        }
+        uint start=4u*(task-begin), logWidth=uint(findLSB(width));
+        uint height=src[h+4], shift=src[h+8], source=src[h+6];
+        for(uint k=start;k<min(c,start+4u);k++){
+            uint y=k/nx, x=k-y*nx, refs=src[h+7]+y*stride;
+            uint mv=src[price+src[tab+x]+src[tab+nx+y]];
+            uint sum=0;
+            for(uint i=thread*2u;i<width*height;i+=64u){
+                uint line=(1u<<logWidth)==width?i>>logWidth:i/width;
+                uint a=src[refs+(line<<shift)]+x*stride+i-line*width;
+                ivec2 d=abs(pairAt(source+i)-referenceAt(a));
+                sum+=uint(d.x+d.y);
+            }
+            uint sad=(subgroupAdd(sum)<<shift)>>src[h+10];
+            if(thread==0u&&(pc.audit&1u)!=0u)result[48u+src[h+9]+k]=sad;
+            if(sad+mv<best){best=sad+mv;idx=k;dist=sad;}
+        }
+        if(thread==0u){
+            uint r=1048576u+3u*task;
+            src[r]=best;src[r+1u]=idx;src[r+2u]=dist;
+        }
+        return;
+    }
     uint row=gl_WorkGroupID.y, hdr=row*12u, lane=gl_SubgroupInvocationID;
     uint k=gl_WorkGroupID.x;
     if(pc.phase==0u && pc.mode==0u && pc.unused!=0u){

@@ -21,6 +21,8 @@
     }
     return true;
   };
+  Distortion gpuTotal16=MAX_DISTORTION,gpuSad16=0;
+  int winX16=0,winY16=0;
   SearchRange predictedRange{};
   int predictedStep=0;
   std::unique_ptr<::raster::Plan> prepared;
@@ -247,6 +249,10 @@
       unsigned k=answer.index;
       int x=range.left+int(k%cols)*spacing,y=gpuTop+int(k/cols)*spacing;
       auto mv=::raster::hierarchical?m_pcRdCost->getCostOfVectorWithPredictor(x,y,cStruct.imvShift):Distortion(answer.total-answer.sad);
+      if(::pool16::capacity&&answer.total<cStruct.uiBestSad){
+        gpuTotal16=answer.total;gpuSad16=answer.sad;
+        winX16=x;winY16=y;++::pool16::wins;
+      }
       if(mv<cStruct.uiBestSad)
         xTZAcceptIfBetter(cStruct,TZCandidate{x,y,mv,uint32_t(spacing),0},answer.sad);
     }

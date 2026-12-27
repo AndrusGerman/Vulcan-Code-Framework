@@ -35,7 +35,7 @@ static VOID WINAPI entry(void* data){
     }
 }
 Session::Session(bool enabled,bool dense,unsigned threads){
-    stress=dense;
+    stress=dense;groups=maxGroups=0;
     parked=continued=migrated=leases=misses=peak=returned=live=outstanding=peakPending=wins=reused=0;
     capacity=0;
     if(enabled){
