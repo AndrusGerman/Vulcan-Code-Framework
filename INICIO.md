@@ -1,4 +1,17 @@
-# VulkanVVC Studio 26.0.0-rc1 · Windows x64
+# VulkanVVC Studio 27.0.0-rc1 · Windows x64
+
+**RD 27 · Adaptativo** es experimental. Compara desplazamientos enteros, de medio píxel y de cuarto de píxel. Los bloques complejos conservan más ensayos de VVenC. Se prueban árboles de 32×32 hasta 8×8 sobre referencias reales. **RD 27 · Rápido 4K** cambia la partición mínima y el número de candidatos de fusión en UHD con el preset faster. A 1080p y con los valores predeterminados ambos perfiles aplican los mismos ajustes. **RD 27 · Auditoría** comprueba el cálculo en CPU y reduce mucho la velocidad.
+
+Dos ensayos en 4K provocaron un reinicio del controlador NVIDIA al terminar. La edición distribuida desactiva los mapas auxiliares sobre referencias reconstruidas a partir de 6.000.000 píxeles en las rutas RD22 y posteriores. En UHD siguen activos el preanálisis Vulkan de posiciones enteras y fraccionarias, los costes aproximados y MCTF. La CPU conserva las decisiones que dependían de los mapas. Para trabajos largos sin exposición a este fallo de Vulkan elige CPU optimizada. Consulta RD-2700.md.
+
+```powershell
+./vulkanvvc.exe entrada.mkv prueba.mkv --modo vulkan --rd27 --flujo --inicio 0 --segundos 60 --preset faster --qp 30 --hilos 8 --sin-perfil
+./banco27.ps1 -Entrada entrada.mkv -Directorio banco-nuevo -Inicio 0 -Segundos 60 -Calidad -Auditar
+```
+
+El banco requiere PowerShell 7. Compara CPU SIMD, RD26 y RD27 en el mismo fragmento. Con `-Nivel3` se añade el ensayo que desactiva DMVR en HD. Con `-Rapido` se añade la variante de UHD. `-Rondas 2` invierte el orden de la segunda pasada. El script recuperacion27.ps1 comprueba que el motor auxiliar esté desactivado en UHD y que dos conversiones limpias generen la misma pista.
+
+## Perfiles de v26
 
 **RD 26 · Equilibrado** evalúa movimiento entero y de medio píxel en Vulkan para decidir qué pruebas de VVenC puede ahorrar. **RD 26 · Entero (prueba)** permite omitir la búsqueda fraccionaria cuando se confirma el vector y cambia las particiones mínimas. **RD 26 · Rápido** tolera mayor pérdida de detalle. **RD 26 · Auditoría** comprueba el cálculo con una referencia escalar y puede ser mucho más lento.
 
