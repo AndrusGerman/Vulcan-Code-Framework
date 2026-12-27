@@ -14,6 +14,8 @@ struct Totals {
 };
 extern Totals stats;
 inline std::atomic<bool> exhausted25{false};
+inline bool rd27=false;
+inline std::atomic<uint64_t> material27{0},tested27{0},exact27{0},protected27{0},hits27{0};
 inline bool v21=false,v22=false,compact25=false,isolated25=false;
 struct Counts22 {
     std::atomic<uint64_t> missed{0},direct{0},idChecks{0},pending{0},overlap{0},copies{0},restored{0};
@@ -62,5 +64,5 @@ struct Session {
     Session(const Session&)=delete;
 };
 std::shared_ptr<Map> prepare(const Planes& org,const Planes* past,const Planes* future,int poc=0,int qp=30);
-bool lookup(const Map& map,unsigned direction,int x,int y,const Planes& pred,uint64_t* sse,bool direct=false,int dx=0,int dy=0,uint64_t* coded=nullptr);
+bool lookup(const Map& map,unsigned direction,int x,int y,const Planes& pred,uint64_t* sse,bool direct=false,int dx=0,int dy=0,uint64_t* coded=nullptr,const uint32_t** pixels=nullptr);
 }

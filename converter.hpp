@@ -205,7 +205,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     });
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
-    recon19::compact25=recon19::v22&&opt.compact25&&d.in.v->codecpar->width%48==0;
+    recon19::compact25=recon19::v22&&opt.policy26<5&&opt.compact25&&d.in.v->codecpar->width%48==0;
     recon19::isolated25=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
     recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
@@ -471,6 +471,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                                 {"integer_confirmed",multi13::integer26.load()},{"merge_short",multi13::merge26.load()},{"skip_residual",multi13::skip26.load()},
                                 {"search_short",multi13::search26.load()},{"extra_leaf",multi13::leaf26.load()}};
                         }
+                        if(recon19::rd27)e.report["rd27"]={{"payload_hits",recon19::hits27.load()},
+                            {"restored",recon19::material27.load()},{"tested_payloads",recon19::tested27.load()},
+                            {"exact_zero",recon19::exact27.load()},{"protected",recon19::protected27.load()},
+                            {"tree_nodes",recon19::s21.trees*21}};
                         auto t=subpel172::totals();
                         require(!r.errors && (!multi13::audit17 || r.checks==4*r.grids),"RD18 no coincide con CPU");
                         e.report["rd18"]={{"maps",r.frames},{"blocks",r.grids},{"options",4*r.grids},{"peak_blocks",r.peak},

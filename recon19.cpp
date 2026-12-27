@@ -36,6 +36,12 @@ static const uint32_t treeProgram25[]=
 static const uint32_t residualProgram22[]=
 #include "residual22.inc"
 ;
+static const uint32_t winner27[]=
+#include "winner27.inc"
+;
+static const uint32_t treeProgram27[]=
+#include "tree27.inc"
+;
 Counts21 s21;
 Counts20 s20;
 struct Map {
@@ -106,6 +112,13 @@ struct MapQueue25 {
 };
 static std::unique_ptr<MapQueue25> mapQueue;
 static void initMapDevice(){
+    if(rd27){
+        gpu=std::make_unique<motionvk::Engine>(false,winner27,sizeof(winner27),false,false,nullptr,0,
+            isolated25?nullptr:parent.get(),0,0,true,true,true,isolated25?0u:2u);
+        gpu->addTree21(treeProgram27,sizeof(treeProgram27));
+        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
+        return;
+    }
     if(isolated25){
         gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:winner22,
               compact25?sizeof(winner25):sizeof(winner22),false,false,nullptr,0,nullptr,0,0,true,true,true);
@@ -129,6 +142,8 @@ Session::Session(bool use,bool quick,bool check){
     s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
     s22.missed=s22.direct=s22.idChecks=s22.pending=s22.overlap=s22.copies=s22.restored=0;
     s22.hits=s22.winners=s22.checked=s22.tus=s22.samples=s22.verified=0;
+    rd27=use&&multi13::policy26>=5;
+    material27=tested27=exact27=protected27=hits27=0;
     exhausted25=false;
     s22.restarts25=s22.saved25=0;s22.residualMs=0;residualTime={};
     s21.restored=0;
@@ -198,6 +213,11 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     const unsigned count=m->cols*m->rows*modes;
     const unsigned coeffQP=unsigned(std::clamp(qp+12,0,75));
     m->scores.resize(v21?3*(v22?count/modes+(w/32)*(h/32):count)+2*(w/32)*(h/32):(v20?4:3)*count);
+    if(rd27){
+        const size_t words=m->scores.size()+size_t(w/32)*(h/32)*192;
+        if(words>motionvk::Engine::OUT/4)throw std::runtime_error("RD27 payload capacity");
+        m->scores.resize(words);
+    }
     // The picture owns the future and joins it before VVenC releases its references.
     // No encoder context is accessed on this worker.
     auto calculate=[map=m.get(),org,w,h,count,coeffQP,modes]{
@@ -279,7 +299,9 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         if(v21){
             // Bound UHD submissions. The upper byte is the first 32-pixel row.
             // Only the final transfer reads the complete set of disjoint outputs.
-            const int band=v22 && (w*h>=6000000)?24:map->rows;
+            // Limit each UHD queue submission to 128 scanlines, including
+            // the last partial band, during the drain of the encoder as well.
+            const int band=v22 && (w*h>=6000000)?8:map->rows;
             for(int y=0;y<map->rows;y+=band){
                 const int rows=std::min(band,map->rows-y);
                 unsigned config=a+(b<<8)+(coeffQP<<16)+(unsigned(y/2)<<24);
@@ -306,6 +328,23 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
                 if(v22)for(int j=0;j<6;j++){
                     int idx=j==0?0:j==1?n-1:(j*7919+int(stats.submissions%4093)*79)%n;
                     if(!checkWinner22(*map,org,idx,false)||!checkWinner22(*map,org,idx%((w/32)*(h/32)),true))++stats.errors;
+                    if(rd27){
+                        const int area=(map->cols/2)*(map->rows/2),idx27=idx%area;
+                        int x=idx27%(map->cols/2),y=idx27/(map->cols/2),q=(x+y)&3;
+                        const auto* entry=map->scores.data()+3*((2*y+q/2)*map->cols+2*x+q%2);
+                        const int mode=int((entry[0]>>30)*16+(entry[1]>>28));
+                        const auto* data=map->scores.data()+3*n+5*area+192*idx27;
+                        if(mode>=19)++stats.errors;
+                        else for(int c=0;c<3;c++){
+                            int side=c?8:16;
+                            for(int j=0;j<side*side;++j){
+                                int off=(c?256+64*(c-1):0)+j;
+                                int xx=(2*x+q%2)*side+j%side,yy=(2*y+q/2)*side+j/side;
+                                if(int((data[off/2]>>(16*(off%2)))&65535)!=oracle20::pred(*map,mode,c,xx,yy))++stats.errors;
+                            }
+                        }
+                        ++tested27;
+                    }
                     s20.audited+=38;
                 }
                 else for(int k=0;k<(v21?19:11);k++)for(int j=0;j<12;j++){
@@ -359,7 +398,7 @@ static bool matches(const Map& m,int mode,int x,int y,const Planes& pred){
     }
     return true;
 }
-bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* sum,bool direct,int dx,int dy,uint64_t* coded){
+bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* sum,bool direct,int dx,int dy,uint64_t* coded,const uint32_t** pixels){
     if(v20)y-=m.top;
     const int w=pred.c[0].w,h=pred.c[0].h;
     const int tile=v21?16:8;
@@ -403,6 +442,13 @@ bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* s
             ++s20.frac;
         }else if(direct&&dir<3&&!audit)++s20.bypass;
         else if(!matches(m,dir,x,y,pred)){++stats.miss;return false;}
+        if(rd27&&pixels&&w==16&&h==16&&x/32<m.cols/2&&y/32<m.rows/2&&
+           (x/16%2+2*(y/16%2))==((x/32+y/32)&3)){
+            const auto count=(m.cols/2)*(m.rows/2);
+            const auto i=(y/32)*(m.cols/2)+x/32;
+            *pixels=m.scores.data()+3*m.cols*m.rows+5*count+192*i;
+            ++hits27;
+        }
         for(int c=0;c<3;c++)sum[c]+=cost[c];
         ++stats.hits;stats.samples+=uint64_t(w)*h*3/2;
         return true;

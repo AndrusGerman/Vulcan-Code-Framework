@@ -10,6 +10,10 @@ foreach($stage in 'MIP','SEARCH','FRACTION','WAVE','METRIC','BLEND'){
     glslc --target-env=vulkan1.1 -O "-D$stage" -mfmt=c mctf23.comp -o "mctf23_$stage.inc"
     if($LASTEXITCODE){throw "GLSL MCTF $stage"}
 }
+glslc -O -DRD22 -DRD27 -mfmt=c recon21.comp -o winner27.inc
+if($LASTEXITCODE){throw 'winner27'}
+glslc -O -DRD22 -DRD27 -DTREE -mfmt=c recon21.comp -o tree27.inc
+if($LASTEXITCODE){throw 'tree27'}
 glslc -O -DRD22 -mfmt=c recon21.comp -o winner22.inc
 if($LASTEXITCODE){throw 'winner22'}
 glslc -O -DRD22 -DTREE -mfmt=c recon21.comp -o tree22.inc
@@ -76,6 +80,7 @@ Set-Content $cpp -Value ('#include "gpu.hpp"'+"`n"+$code) -Encoding utf8NoBOM
 . ./mctf23.ps1
 . ./overlap24.ps1
 . ./rd26.ps1
+. ./rd27.ps1
 Add-Content src/CMakeLists.txt -Value @'
 find_package(Vulkan REQUIRED)
 target_include_directories(vvenc PRIVATE "${CMAKE_SOURCE_DIR}/..")

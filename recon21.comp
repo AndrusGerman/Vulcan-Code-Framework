@@ -79,8 +79,31 @@ void tree(uint l,uint t,uint id,uint base){
             int level=(abs(v)*scale[qp%6]+(171<<(bits-9)))>>bits;
             int r=level*inv[qp%6];
             r=sh>0?(r+(1<<(sh-1)))>>sh:r<<(-sh);
+#ifdef RD27
+            a[j]=clamp(v<0?-r:r,-32768,32767);
+            acc[j]=lambda*uint(level>0?2+2*findMSB(level):0);
+        }
+        barrier();
+        // Invert the two integer DCT-II passes, including 10-bit clipping.
+        for(int j=int(t);j<1024;j+=256){
+            int s=64,p=j-j%nn+j%n;
+            for(int k=0;k<n;k++)s+=a[p+k*n]*mat[k*n+(j%nn)/n];
+            b[j]=clamp(s>>7,-32768,32767);
+        }
+        barrier();
+        for(int j=int(t);j<1024;j+=256){
+            int s=512;
+            for(int k=0;k<n;k++)s+=b[j-j%n+k]*mat[k*n+j%n];
+            int i=j/nn,k=j%nn;
+            int x=lg==3?((i&1)*8+(i&4)*4):(i&1)*16;
+            int y=lg==3?((i&2)*4+(i&8)*2):(i>>1)*16;
+            uint idx=base+uint(y+k/n)*w+uint(x+k%n);
+            int d=at(idx)-clamp(at(l+idx)+(s>>10),0,1023);
+            acc[j]+=uint(d*d);
+#else
             int err=abs(v)-r;
             acc[j]=(uint(err*err)>>(2*(5-lg)))+lambda*uint(level>0?2+2*findMSB(level):0);
+#endif
         }
         barrier();
         for(int step=nn/2;step>0;step>>=1){

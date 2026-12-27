@@ -64,6 +64,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         if(key=="--fijo20"){o.fixed20=true;continue;}
         if(key=="--rd27"||key=="--auditar27"||key=="--rd27-rapido"){
             o.policy26=key=="--rd27-rapido"?6u:5u;
+            o.buffers=8; // Up to four source pairs ahead of the encoding frontier.
             o.check19|=key=="--auditar27";
             key=key=="--auditar27"?"--auditar26":"--rd26";
         }

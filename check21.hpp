@@ -6,7 +6,7 @@ uint32_t node(const Plane& orig,const Plane& ref,int x,int y,int qp,const Matrix
     constexpr int q[]={26214,23302,20560,18396,16384,14564},iq[]={40,45,51,57,64,72};
     const unsigned lambda=1u<<std::clamp((qp-24)/3,0,13);
     const int shift=log+1-qp/6,bits=19-log+qp/6;
-    int tmp[N][N];
+    int tmp[N][N],deq[N][N];
     for(int j=0;j<N;j++)for(int u=0;u<N;u++){
         int sum=1<<log;
         for(int i=0;i<N;i++)sum+=mat[u][i]*(orig.p[(j+y)*orig.pitch+i+x]-ref.p[(j+y)*ref.pitch+i+x]);
@@ -16,12 +16,28 @@ uint32_t node(const Plane& orig,const Plane& ref,int x,int y,int qp,const Matrix
     for(int v=0;v<N;v++)for(int u=0;u<N;u++){
         int sum=1<<(log+5);
         for(int j=0;j<N;j++)sum+=mat[v][j]*tmp[j][u];
-        const int coeff=std::abs(std::clamp(sum>>(log+6),-32768,32767));
+        const int raw=std::clamp(sum>>(log+6),-32768,32767);
+        const int coeff=std::abs(raw);
         int level=int((int64_t(coeff)*q[qp%6]+(int64_t(171)<<(bits-9)))>>bits);
         int r=level*iq[qp%6];
         int err=coeff-(shift>0?(r+(1<<(shift-1)))>>shift:r<<-shift);
-        cost+=unsigned(err*err)>>(2*(5-log));
+        if(rd27)deq[v][u]=std::clamp((raw<0?-1:1)*(coeff-err),-32768,32767);
+        else cost+=unsigned(err*err)>>(2*(5-log));
         for(;level;level>>=1)cost+=lambda*2;
+    }
+    if(rd27){
+        for(int j=0;j<N;++j)for(int u=0;u<N;++u){
+            int val=64;
+            for(int v=0;v<N;++v)val+=mat[v][j]*deq[v][u];
+            tmp[j][u]=std::clamp(val>>7,-32768,32767);
+        }
+        for(int j=0;j<N;++j)for(int i=0;i<N;++i){
+            int val=512;
+            for(int u=0;u<N;++u)val+=mat[u][i]*tmp[j][u];
+            const int sample=std::clamp(ref.p[(j+y)*ref.pitch+i+x]+(val>>10),0,1023);
+            int d=orig.p[(j+y)*orig.pitch+i+x]-sample;
+            cost+=unsigned(d*d);
+        }
     }
     return cost;
 }
