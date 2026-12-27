@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22)
+project(vkcf_example LANGUAGES CXX)
+find_package(VKCF CONFIG REQUIRED)
+add_executable(encode main.cpp)
+target_compile_features(encode PRIVATE cxx_std_17)
+target_link_libraries(encode PRIVATE VKCF::runtime)
+enable_testing()
+add_test(NAME abi_version COMMAND encode --version)
+set_tests_properties(abi_version PROPERTIES ENVIRONMENT_MODIFICATION
+    "PATH=path_list_prepend:$<TARGET_FILE_DIR:VKCF::runtime>")
