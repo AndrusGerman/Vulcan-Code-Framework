@@ -91,6 +91,7 @@ struct Engine {
     vk::UniqueSemaphore timeline;
     uint64_t sequence=0;
     std::vector<vk::CommandBuffer> batch29;
+    bool separate30=false,pending30=false;
     bool omitTree29=false,timelineCapable29=false;
     void enableBands29(Engine& parent){
         if(!parent.timelineCapable29)return;
@@ -420,6 +421,7 @@ struct Engine {
     void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0,size_t readback=0,unsigned index29=0,bool defer29=false){
         // Each band owns its command buffer up to the final timeline value.
         // The caller finalizes every group before reusing any buffer or input.
+        if(pending30||(separate30&&timeline))throw std::runtime_error("Pending RD30 source");
         if((index29||defer29) && (!timeline||copyPending||index29>=batch29.size()||(defer29&&readback)))
             throw std::runtime_error("RD29 timeline group");
         auto cb=batch29.empty()?defaultCmd:batch29.at(index29);
@@ -578,11 +580,29 @@ struct Engine {
         }else{
             dev->resetFences(*fence);
             {std::lock_guard<std::mutex> lock(*queueLock);queue.submit(sub,*fence);}
+            if(separate30){
+                pending30=true;v.submitWait+=trace::elapsed(submit);return;
+            }
             if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
                 throw std::runtime_error("Vulkan fence");
         }
         copyPending=false;
         v.submitWait+=trace::elapsed(submit);
+        collect30(v);
+    }
+    bool busy30()const{
+        return pending30&&dev->getFenceStatus(*fence)==vk::Result::eNotReady;
+    }
+    void complete30(trace::Vulkan& v){
+        if(!pending30)return;
+        auto since=trace::Clock::now();
+        if(dev->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
+            throw std::runtime_error("RD30 source fence");
+        v.submitWait+=trace::elapsed(since);
+        pending30=copyPending=false;
+        collect30(v);
+    }
+    void collect30(trace::Vulkan& v){
         if(timestamps){
             uint64_t ticks[2]{};
             if(vkGetQueryPoolResults(VkDevice(*dev),VkQueryPool(*timestamps),0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT)==VK_SUCCESS){

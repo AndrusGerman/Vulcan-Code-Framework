@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "rd30.hpp"
 #include <algorithm>
 namespace ctumeter {
 struct Sample {int poc,addr,reason;unsigned polls;double wait,encode;};
@@ -13,10 +14,12 @@ inline void reset(){
     for(auto& n:reasons)n=0;
 }
 struct Task {
+    rd30::Wait dep;
     trace::Clock::time_point first{};
     unsigned polls=0;
     int reason=-1;
     bool blocked(int why){
+        dep.block(why);
         if(trace::active){
             if(!polls++){first=trace::Clock::now();reason=why;}
         }

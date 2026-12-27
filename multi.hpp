@@ -26,6 +26,7 @@ inline unsigned quant17=0;
 inline std::atomic<uint64_t> directPixels{0},averagePixels{0};
 inline std::atomic<uint64_t> protectedBlocks{0},protectedSearch{0},protectedRD{0};
 unsigned quietShare(int poc);
+void bind30(int poc);
 inline std::atomic<uint64_t> alfFrames{0},saoFrames{0},observedFrames{0};
 inline std::atomic<uint64_t> singleRD{0},skipPass{0},reducedME{0};
 inline std::atomic<uint64_t> shortcut{0},reuseMerge{0},prunedSplits{0},peakWork{0};

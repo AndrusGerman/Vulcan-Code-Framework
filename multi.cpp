@@ -1,5 +1,6 @@
 #include "multi.hpp"
 #include "slot28.hpp"
+#include "rd30.hpp"
 #include "rd18.hpp"
 #include "regional.hpp"
 #include "gpu.hpp"
@@ -74,7 +75,10 @@ std::shared_ptr<Map> plan18(int id){
     if(!rd18::enabled || (p&&p->poc==id))return p;
     std::unique_lock<std::mutex> lk(mu);
     if(id>submitted18)return {};
+    const bool time=rd30::measure&&published18<id;
+    auto start=time?rd30::Clock::now():rd30::Clock::time_point{};
     progress18.wait(lk,[id]{return aborted18||published18>=id;});
+    if(time){++rd30::planWaits;rd30::planNs+=rd30::ns(start,rd30::Clock::now());}
     return std::atomic_load(&slot);
 }
 std::deque<Job> queue;
@@ -223,7 +227,8 @@ bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
         s+=std::abs(org[a*pitch+b]-ref[(a+dy)*pitch+b+dx]);
     return out.xy==unsigned(dx+32+64*(dy+32))&&out.score==s;
 }
-std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
+// The caller owns the job until retirement. Only this producer mutates the cache.
+auto startMap30(motionvk::Engine& engine,Cache& cache,Job& j){
     auto m=std::make_shared<Map>();
     m->poc=j.org->poc;m->w=j.org->w;m->h=j.org->h;
     m->n=std::min<int>(engine.cacheSlots,int(j.refs.size()));
@@ -238,10 +243,12 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     else m->data.resize(total);
     auto& v=telemetry;
     auto start=trace::Clock::now();
-    cache.adapt(engine);
+    if(!engine.separate30)cache.adapt(engine);
     cache.prepare(engine,j,*m);
     v.upload+=trace::elapsed(start);
     engine.dispatch(balance?(n+255)/256:256,balance?1:(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),rd18::enabled?65529u:autonomous?65530u:65531u,0},v);
+    return [&engine,&j,&v,m,n,total,rdOffset,packedOffset,start]{
+    engine.complete30(v);
     auto read=trace::Clock::now();
     if(sprint&&m->offsets[1]){
         const auto votes=static_cast<const uint32_t*>(engine.input.ptr)[30];
@@ -331,6 +338,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
         if(!verify(j,*m,r,i,m->data[r*n+i]))++stats.errors;
     }
     return m;
+    };
 }
 std::shared_ptr<motionvk::Engine> owner;
 void loop(){
@@ -367,7 +375,20 @@ void loop(){
         telemetry.gpu=e.name;telemetry.setup=cold?e.setupMs:0;
         {std::lock_guard<std::mutex> lock(mu);initialized=true;}
         ready.notify_all();
-        Cache cache;
+        Cache cache,secondCache;
+        std::unique_ptr<motionvk::Engine> peer;
+        e.separate30=false;
+        if(rd30::enabled&&e.queues>=2&&rd18::enabled&&balance&&rapid&&
+           e.availableNow()>e.storageBytes*2+(512ull<<20)&&!std::getenv("VVC_SINGLE30")){
+            try{
+                peer=std::make_unique<motionvk::Engine>(false,code26,sizeof(code26),false,false,nullptr,0,
+                     &e,pixels*3,e.cacheSlots,true,true,false,0);
+                if(peer->queue==e.queue||peer->queueLock!=&e.secondarySubmit||peer->cacheSlots<2)
+                    throw std::runtime_error("RD30 queue unavailable");
+                e.separate30=peer->separate30=true;
+                rd30::peerBytes=peer->storageBytes+peer->OUT;
+            }catch(const vk::OutOfDeviceMemoryError&){peer.reset();}
+        }
         int64_t previousGain=0;
         double previousUpload=0;
         for(;;){
@@ -376,7 +397,39 @@ void loop(){
             if(queue.empty())break;
             auto job=std::move(queue.front());queue.pop_front();lock.unlock();
             if(rd18::enabled)progress18.notify_all();
-            auto m=run(e,cache,job);
+            if(peer){
+                // Keep reference locality by assigning alternating source pairs to
+                // stable lanes. Take a second job only when already available.
+                const bool odd=(job.org->poc&2)!=0;
+                auto& first=odd?*peer:e;
+                auto& second=odd?e:*peer;
+                auto finish=startMap30(first,odd?secondCache:cache,job);
+                if(odd)++rd30::peerJobs;
+                Job next;
+                {
+                    std::lock_guard<std::mutex> q(mu);
+                    if(!queue.empty()&&((queue.front().org->poc^job.org->poc)&2)){
+                        next=std::move(queue.front());queue.pop_front();
+                    }
+                }
+                auto publish=[](const std::shared_ptr<Map>& map){
+                    if(stats.errors)throw std::runtime_error("RD30 source validation");
+                    std::atomic_store(&plans[(unsigned(map->poc)/2)%128],map);
+                    {std::lock_guard<std::mutex> guard(mu);published18=map->poc;}
+                    progress18.notify_all();
+                    if(!slot28::draining)slot28::afterSource();
+                };
+                if(next.org){
+                    progress18.notify_all();
+                    auto finishNext=startMap30(second,odd?cache:secondCache,next);
+                    if(!odd)++rd30::peerJobs;
+                    ++rd30::pairs;
+                    if(first.busy30()&&second.busy30())++rd30::dualPending;
+                    publish(finish());publish(finishNext());
+                }else publish(finish());
+                continue;
+            }
+            auto m=startMap30(e,cache,job)();
             if(stats.errors)throw std::runtime_error("GPU map validation");
             if(rapid){
                 std::atomic_store(&plans[(unsigned(m->poc)/2)%128],m);
@@ -483,8 +536,33 @@ unsigned quietShare(int poc){
     ++observedFrames;
     return m->quiet;
 }
+void bind30(int poc){
+    // Pin the immutable map before mode selection, once per CTU.
+    thread_local std::shared_ptr<Map> view;
+    thread_local uint64_t version=0;
+    if(version!=generation||!view||view->poc!=(poc|1)){
+        view=plan18(poc|1);version=generation;
+    }
+    if(!view||view->poc!=(poc|1)||view->hints.empty())return;
+    auto& s=rd30::scratch;
+    s.decisions=view->hints.data();s.poc=poc;s.pitch=view->w/16;s.rows=view->h/16;
+}
 unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
     if(!rapid||poc<0||x<0||y<0)return 0;
+    if(rd30::enabled){
+        auto& s=rd30::scratch;
+        if(s.poc==poc&&s.decisions){
+            const int col=(x+w/2)>>4,row=(y+h/2)>>4;
+            if(col>=s.pitch||row>=s.rows)return 0;
+            const int tile=row*s.pitch+col;
+            if(s.prev==tile)++s.repeated;
+            else {s.prev=tile;s.packed=s.decisions[tile];}
+            ++s.visits;
+            if(vx&&vy){*vx=int(s.packed&63)-32;*vy=int((s.packed>>6)&63)-32;}
+            if(s.packed&0x8000u)++::subpel172::local().rdVisits;
+            return (s.packed>>12)&7u;
+        }
+    }
     thread_local uint64_t gen=0;
     thread_local std::shared_ptr<Map> cached;
     int id=poc|1;

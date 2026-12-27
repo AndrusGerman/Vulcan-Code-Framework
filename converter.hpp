@@ -118,6 +118,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     energy::Monitor monitor(opt.energy,gpu&&opt.scenes&&!opt.planner&&opt.energy,opt.threads);
     auto begin=Clock::now();
     trace::start(opt.profile);ctumeter::reset();
+    rd30::reset(gpu&&opt.rd30,opt.meter30);
     trace::batches.clear();
     trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.mctf23&&!opt.tz&&!opt.fieldME;
     field::adaptive=gpu&&opt.scenes;
@@ -369,6 +370,20 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     if(opt.energy)e.report["energy"]={{"cpu_seconds",monitor.cpu},{"samples",monitor.samples},
         {"gpu_joules",monitor.joules},{"gpu_sampled_s",monitor.seconds},{"gpu_watts",monitor.seconds?monitor.joules/monitor.seconds:0},
         {"adaptive",monitor.govern},{"changes",monitor.changes}};
+    if(opt.rd30){
+        require(!rd30::mismatch,"RD30 SSE mismatch");
+        e.report["rd30"]={{"pairs",rd30::pairs},{"peer_bytes",rd30::peerBytes},{"peer_jobs",rd30::peerJobs},
+            {"both_pending",rd30::dualPending},{"prediction_reads",rd30::hints.load()},{"same_tile",rd30::same.load()},
+            {"sse_built",rd30::tiles.load()},{"sse_reuse",rd30::reuse.load()},{"sse_related",rd30::related.load()},{"errors",rd30::mismatch.load()}};
+    }
+    if(opt.meter30){
+        auto& m=e.report["dependencies30"];
+        m={{"ctus",rd30::ctus.load()},{"stalled",rd30::stalled.load()},{"switches",rd30::changes.load()},
+           {"max_ms",rd30::slowest.load()/1e6},{"encoding_ms",rd30::encodeNs.load()/1e6},
+           {"source_waits",rd30::planWaits.load()},{"source_wait_ms",rd30::planNs.load()/1e6}};
+        const char* names[]={"left","reference","above","above_right"};
+        for(int i=0;i<4;i++)m[names[i]]={{"polls",rd30::polls[i].load()},{"ms",rd30::elapsed[i].load()/1e6}};
+    }
     if(opt.profile){
         auto& list=ctumeter::records;
         std::sort(list.begin(),list.end(),[](auto& a,auto& b){return a.wait>b.wait;});
