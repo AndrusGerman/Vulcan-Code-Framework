@@ -277,6 +277,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
     stats={};telemetry={};stop=initialized=false;limit=4;
+    protectedBlocks=protectedSearch=protectedRD=0;
     ++generation;alfFrames=saoFrames=observedFrames=0;singleRD=skipPass=reducedME=0;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
     mapInterval=1;bypassedMaps=0;mapChanges=0;
     for(auto& e:entries)e.owner=-1;

@@ -103,6 +103,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::shared15=coop::sync15=gpu&&opt.sync15;
     multi13::laneReady=false;
     multi13::rapid=gpu&&opt.rapid16;multi13::sprint=gpu&&opt.sprint16;
+    multi13::balance=gpu?opt.balance17:0;
+    multi13::audit17=gpu&&opt.audit17;
+    multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
     raster::audit=opt.audit||(multi13::autonomous&&opt.verify12);
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
@@ -316,6 +319,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             }
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
+                if(multi13::balance){
+                    e.report["balance17"]={{"level",multi13::balance},{"preserved",multi13::protectedBlocks.load()},
+                        {"searches",multi13::protectedSearch.load()},{"rd",multi13::protectedRD.load()}};
+                }
                 e.report["pool16"]={{"sprint",multi13::sprint},{"histograms",multi13::observedFrames.load()},
                     {"alf_skips",multi13::alfFrames.load()},{"sao_skips",multi13::saoFrames.load()},{"single_rd",multi13::singleRD.load()},{"skip_pass",multi13::skipPass.load()},
                     {"reduced_me",multi13::reducedME.load()},{"seeds",multi13::seeds.load()},{"intra",multi13::intraSkips.load()},{"rapid",multi13::rapid},{"shortcuts",multi13::shortcut.load()},{"merge",multi13::reuseMerge.load()},

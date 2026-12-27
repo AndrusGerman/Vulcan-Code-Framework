@@ -11,6 +11,8 @@ if(::multi13::rapid && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==
     const auto pos=partitioner.currArea().lumaPos();
     const auto height=partitioner.currArea().lumaSize().height;
     auto advice=::multi13::action(slice.poc,pos.x,pos.y,width,height);
+    if(::multi13::balance && (bestCU->rootCbf || slice.TLayer<3 ||
+          ::multi13::balance==1 || advice<3))advice=0;
     if((!::multi13::sprint||slice.TLayer>=2||!bestCU->rootCbf) &&
        (advice>=2 || (advice==1 && width<=32 && height<=32))){
       if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
@@ -34,6 +36,12 @@ $text=$text.Insert($text.IndexOf($key)+$key.Length,@'
               // Keep long-lived reference pictures more accurate.
               prune=slice.TLayer>=2 ? (advice>=2 || (slice.TLayer>=4 && advice==1 && cu->skip)) : (advice>=3 && (cu->skip||!cu->rootCbf));
             }
+            if(::multi13::balance && prune){
+              // Protect all references and coded residuals. A low temporal
+              // difference between originals does not certify a merge mode.
+              prune=::multi13::balance>1 && advice>=3 && slice.TLayer>=3 && !cu->rootCbf;
+              if(!prune)++::multi13::protectedRD;
+            }
             if(prune){
               reuseMerge=true;++::multi13::reuseMerge;
             }
@@ -43,7 +51,7 @@ $start=$text.IndexOf('bool EncCu::xTryIntraMode(')
 $idx=$text.IndexOf('// INTRA MODES:',$start)
 if($idx -lt 0){throw 'Intra decision hook'}
 $text=$text.Insert($idx,@'
-if(::multi13::rapid && !slice.isIntra() && !slice.isIRAP() && !partitioner.isConsIntra() &&
+if(!::multi13::balance && ::multi13::rapid && !slice.isIntra() && !slice.isIRAP() && !partitioner.isConsIntra() &&
        partitioner.chType==CH_L && bestCU && CU::isInter(*bestCU) && cuECtx.bestTU &&
        cuECtx.bestCS && cuECtx.bestCS->cost!=MAX_DOUBLE && bestCU->mergeFlag &&
        ::multi13::action(slice.poc,lumaArea.x,lumaArea.y,lumaArea.width,lumaArea.height)>=2){
@@ -58,7 +66,7 @@ $idx=$text.IndexOf($pattern,$start)
 if($idx -lt 0){throw 'Merge RD loop hook'}
 $text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
 uint32_t beginPass16=0;
-  if(::multi13::sprint && stopCand>0 && slice.TLayer>=3 &&
+  if(!::multi13::balance && ::multi13::sprint && stopCand>0 && slice.TLayer>=3 &&
      partitioner.chType==CH_L && !partitioner.isConsIntra()){
     const auto pos=partitioner.currArea().lumaPos();
     const auto size=partitioner.currArea().lumaSize();
@@ -81,7 +89,7 @@ $idx=$text.IndexOf($pattern,$start)
 if($idx -lt 0){throw 'SATD loop hook'}
 $text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
 unsigned limit16=unsigned(mergeCtx.numValidMergeCand);
-  if(::multi13::sprint && pu.slice->TLayer>=3 && limit16>2){
+  if(!::multi13::balance && ::multi13::sprint && pu.slice->TLayer>=3 && limit16>2){
     const auto p=pu.lumaPos();
     auto hint=::multi13::action(pu.slice->poc,p.x,p.y,pu.lwidth(),pu.lheight());
     if(hint>=2){limit16=hint>=3?2u:3u;}
@@ -121,6 +129,15 @@ $text=$text.Insert($pos,@'
         xTZSearchHelp(cStruct,vx,vy,0,0);++::multi13::seeds;
       }
     }
+    if(::multi13::balance){
+      const auto area=uint64_t(size.width)*size.height;
+      auto error=cStruct.uiBestSad/area;
+      // Full search for poor predictors and divergent local motion.
+      if(level16==0||error>=(::multi13::balance==3?90u:56u)){
+        level16=0;++::multi13::protectedSearch;
+      }else if(::multi13::balance==1 || error>=(::multi13::balance==3?9u:4u) ||
+               cu.slice->TLayer<3 || level16<3)level16=1;
+    }
     if(level16>=2 && cStruct.uiBestSad!=MAX_DISTORTION){
       xTZ8PointDiamondSearch(cStruct,cStruct.iBestX,cStruct.iBestY,1,false);
       rcMv.set(cStruct.iBestX,cStruct.iBestY);
@@ -135,13 +152,23 @@ $pos=$text.IndexOf('// raster search if distance is too big',$start)
 if($pos -lt 0){throw 'Grid hook'}
 $text=$text.Insert($pos,@'
 if(::multi13::rapid && !m_tzQueued && cStruct.uiBestSad!=MAX_DISTORTION){
-    if(level16>0){
+    if(level16>0 && (!::multi13::balance||(::multi13::balance==3 && cu.slice->TLayer>=3))){
       rcMv.set(cStruct.iBestX,cStruct.iBestY);
       ruiSAD=cStruct.uiBestSad-m_pcRdCost->getCostOfVectorWithPredictor(cStruct.iBestX,cStruct.iBestY,cStruct.imvShift);
       ++::multi13::shortcut;
       return;
     }
   }
+
+'@)
+$key='// raster search if distance is too big'
+$j=$text.IndexOf($key,$start)
+$text=$text.Insert($j,@'
+if(::multi13::balance && level16>0 && !m_tzQueued){
+    // Drop the rectangular sweep but keep the complete local star refinement.
+    ++::multi13::shortcut;
+    cStruct.uiBestDistance=std::max(cStruct.uiBestDistance,1u);
+  }else
 
 '@)
 $end=$text.IndexOf('void InterSearch::xPatternSearchIntRefine',$start)
@@ -180,7 +207,7 @@ $code=$code.Insert($j,@'
 pic->skipAlf16=false;
   if(::multi13::sprint && !slice->isIntra() && !slice->isIRAP() && slice->TLayer>0){
     const unsigned quiet=::multi13::quietShare(slice->poc);
-    if(quiet>=(slice->TLayer>=3?55u:80u)){
+    if(quiet>=(::multi13::balance?(slice->TLayer>=2?45u:75u):(slice->TLayer>=3?55u:80u))){
       if(pic->useSAO && slice->sps->saoEnabled){
         pic->useSAO=false;
         for(auto* s:pic->slices)s->saoEnabled[CH_L]=s->saoEnabled[CH_C]=false;

@@ -16,6 +16,10 @@ struct Stats {
 };
 inline bool active=false,audit=false,autonomous=false;
 inline bool shared15=false,rapid=false,sprint=false;
+inline int balance=0;
+inline bool audit17=false;
+inline unsigned quant17=0;
+inline std::atomic<uint64_t> protectedBlocks{0},protectedSearch{0},protectedRD{0};
 unsigned quietShare(int poc);
 inline std::atomic<uint64_t> alfFrames{0},saoFrames{0},observedFrames{0};
 inline std::atomic<uint64_t> singleRD{0},skipPass{0},reducedME{0};

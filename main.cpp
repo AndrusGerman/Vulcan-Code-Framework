@@ -32,7 +32,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     if(argc<3){
         cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
-              "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--cotas|--cotas-cpu|--verificar-cotas] [--pixeles] [--persistente|--verificar-persistente] [--multi|--verificar-multi] [--autonomo|--verificar-autonomo] [--pool16|--verificar-pool16|--intensivo16|--rapido16|--sprint16] [--hibrido15|--verificar-hibrido15] [--cache-vram auto|4|6|8|16|32] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
+              "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--cotas|--cotas-cpu|--verificar-cotas] [--pixeles] [--persistente|--verificar-persistente] [--multi|--verificar-multi] [--autonomo|--verificar-autonomo] [--pool16|--verificar-pool16|--intensivo16|--rapido16|--sprint16|--balance17|--auditar17] [--nivel17 1..3] [--hibrido15|--verificar-hibrido15] [--cache-vram auto|4|6|8|16|32] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
@@ -61,6 +61,12 @@ static int convertOne(int argc,wchar_t** argv)try{
         if(key=="--plan7"){o.planner=o.scenes=o.fieldME=o.fieldFast=o.fastRaster=o.pipeline=true;continue;}
         if(key=="--escenas"){o.scenes=o.fieldME=o.fieldFast=o.fastRaster=true;continue;}
         if(key=="--reusar-vk"){o.retainVk=true;continue;}
+        if(key=="--balance17"||key=="--auditar17"){
+            o.pool16=o.sync15=o.autonomous=o.multi=o.persistent12=o.regional10=o.fieldME=o.pipeline=o.fastRaster=true;
+            o.sprint16=o.rapid16=true;o.audit17=key=="--auditar17";
+            if(!o.balance17)o.balance17=2;
+            continue;
+        }
         if(key=="--sprint16"||key=="--rapido16"||key=="--pool16"||key=="--verificar-pool16"||key=="--intensivo16"){
             o.pool16=o.sync15=o.autonomous=o.multi=o.persistent12=o.regional10=o.fieldME=o.pipeline=o.fastRaster=true;
             o.verify12|=key=="--verificar-pool16";
@@ -130,6 +136,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         else if(key=="--segundos")o.seconds=stod(value);
         else if(key=="--segmentos")o.segments=stoi(value);
         else if(key=="--cuadros"){o.frameLimit=stoi(value);require(o.frameLimit>=1&&o.frameLimit<=8,"Cuadros fuera de rango");}
+        else if(key=="--nivel17"){o.balance17=stoi(value);require(o.balance17>=1&&o.balance17<=3,"Nivel 17 fuera de rango");}
         else if(key=="--hilos")o.threads=stoi(value);
         else if(key=="--repetir"){o.repeat=stoi(value);repeatExplicit=true;}
         else if(key=="--qp"){qp=true;o.qp=stoi(value);}
@@ -138,6 +145,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     }
     require(!directAudit||o.direct,"--auditar-directo requiere --directo N, --lotes N o --continuo N");
     require(o.adaptive9||o.stagesMask==15,"--etapas requiere --adaptativo");
+    require(!o.balance17||(o.sprint16&&o.qp>=0&&o.qp<=63),"Usa --nivel17 con --balance17");
     require(!o.rapid16||(o.mode=="vulkan"&&!o.verify12&&!o.stress16&&!o.bitrate&&o.repeat==1),"Rapido16 cambia decisiones y requiere --modo vulkan con QP fijo, sin auditoria exacta");
     if(o.direct)require(o.tzMin==1&&o.perPicture==0&&o.dmvr==(o.tzLimit?unsigned(o.tzLimit):0xffffffffu)&&!o.fuse&&(o.mode=="vulkan"||o.mode=="comparar")&&!o.inter&&!o.hierarchy&&!o.fieldME&&!o.dynamicMode&&!o.sao&&!o.offset&&!o.stripes&&!o.subpel&&!o.alf&&!o.transform&&!o.transform16&&!o.transform32&&!o.pyramid&&!o.frac&&!o.serialControl&&o.segments==1&&o.audit==o.filterAudit,"Directo requiere vulkan o comparar sin otros motores. Usa --auditar-directo para comprobar.");
     require(!(o.stripes&&o.subpel),"Elige --franjas o --subpel");
@@ -198,7 +206,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","16.0.0-rc3"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","17.0.0-rc1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
@@ -246,7 +254,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         }
     }
     if(o.segments==1)report["identical"]=equal;
-    report["backend"]=o.sprint16?"Sprint16":o.rapid16?"Rapido16":o.pool16?"Pool16":o.sync15?"Hibrido15":o.autonomous?"Autonomo":o.multi?"Multirreferencia":o.persistent12?"Persistente":o.limits?(o.regionalCpu?"Cotas CPU":"Cotas Vulkan"):o.regional10?"Regional":o.regionalCpu?"Regional CPU":o.adaptive9?"Adaptativo":o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
+    report["backend"]=o.balance17?"Balance17":o.sprint16?"Sprint16":o.rapid16?"Rapido16":o.pool16?"Pool16":o.sync15?"Hibrido15":o.autonomous?"Autonomo":o.multi?"Multirreferencia":o.persistent12?"Persistente":o.limits?(o.regionalCpu?"Cotas CPU":"Cotas Vulkan"):o.regional10?"Regional":o.regionalCpu?"Regional CPU":o.adaptive9?"Adaptativo":o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
     checkCancel();
     auto tmp=temp.root/"output.mkv";
     if(equal){
@@ -283,7 +291,7 @@ int wmain(int argc,wchar_t** argv)try{
         auto src=path.parent_path()/fs::u8path(job.at("entrada").get<string>());
         auto dst=path.parent_path()/fs::u8path(job.at("salida").get<string>());
         const auto plan=job.value("motor",std::string("hibrido15"));
-        require(plan=="hibrido15"||plan=="pool16"||plan=="rapido16"||plan=="sprint16"||plan=="intensivo16","Motor de cola desconocido");
+        require(plan=="hibrido15"||plan=="pool16"||plan=="rapido16"||plan=="balance17"||plan=="sprint16"||plan=="intensivo16","Motor de cola desconocido");
         const bool verify=job.value("auditar",false);
         require(!verify||plan=="hibrido15"||plan=="pool16","Audita hibrido15 o pool16");
         vector<wstring> args={argv[0],src.wstring(),dst.wstring(),L"--modo",
