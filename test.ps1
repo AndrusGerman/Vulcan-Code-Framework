@@ -326,5 +326,16 @@ if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$a.tz_checked -or $a.tz_chec
    $v.multi.submissions+$a.tz_batches+$a.copy_batches -ne $v.gpu.batches){throw 'Verificacion autonoma'}
 & "$root/sincronia15.ps1" -Entrada $src -Directorio "$dir/sync15" -Hilos 4 -Segundos 2 -Auditar
 if($LASTEXITCODE){throw 'Cola hibrida'}
+& "$root/pool16-banco.ps1" -Entrada $src -Directorio "$dir/pool16" -Hilos 4 -Segundos 2 -Auditar -Rondas 1
+$check=Get-Content "$dir/pool16/auditoria-0.json" -Raw|ConvertFrom-Json
+$p=$check.runs[-1].pool16
+if(!$p.continued -or $p.parked -ne $p.continued -or $p.peak_pending -gt $p.contexts){throw 'Continuaciones CTU'}
+foreach($profile in 'rapido16','sprint16'){
+    & $exe $src "$dir/$profile.mkv" --modo vulkan "--$profile" --segundos 2 --hilos 4 --qp 30 --sin-perfil
+    if($LASTEXITCODE){throw "Error $profile"}
+    $v=(Get-Content "$dir/$profile.json" -Raw|ConvertFrom-Json).runs[-1]
+    if(!$v.pool16.rapid -or $v.frames -ne 48 -or !$v.multi.grids -or $v.tz_gpu.errors -or
+        $v.pool16.sprint -ne ($profile -eq 'sprint16')){throw "Telemetría $profile"}
+}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

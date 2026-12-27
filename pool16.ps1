@@ -11,7 +11,8 @@ if(::multi13::rapid && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==
     const auto pos=partitioner.currArea().lumaPos();
     const auto height=partitioner.currArea().lumaSize().height;
     auto advice=::multi13::action(slice.poc,pos.x,pos.y,width,height);
-    if(advice>=2 || (advice==1 && width<=32 && height<=32)){
+    if((!::multi13::sprint||slice.TLayer>=2||!bestCU->rootCbf) &&
+       (advice>=2 || (advice==1 && width<=32 && height<=32))){
       if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
       if(split==CU_HORZ_SPLIT)cuECtx.didHorzSplit=false;
       if(split==CU_VERT_SPLIT)cuECtx.didVertSplit=false;
@@ -28,7 +29,12 @@ $text=$text.Insert($text.IndexOf($key)+$key.Length,@'
           if(::multi13::rapid && cu && cu->mergeFlag && bestCS->cost!=MAX_DOUBLE &&
              bestCS->cus.size()==1 && !isBoundary && partitioner.chType==CH_L){
             auto advice=::multi13::action(slice.poc,fieldPos.x,fieldPos.y,fieldArea.width,fieldArea.height);
-            if(advice==3 || (advice==2 && (cu->skip||!cu->rootCbf||fieldArea.width<=32))){
+            bool prune=advice>=3 || (advice==2 && (cu->skip||!cu->rootCbf||fieldArea.width<=32));
+            if(::multi13::sprint){
+              // Keep long-lived reference pictures more accurate.
+              prune=slice.TLayer>=2 ? (advice>=2 || (slice.TLayer>=4 && advice==1 && cu->skip)) : (advice>=3 && (cu->skip||!cu->rootCbf));
+            }
+            if(prune){
               reuseMerge=true;++::multi13::reuseMerge;
             }
           }
@@ -43,6 +49,52 @@ if(::multi13::rapid && !slice.isIntra() && !slice.isIRAP() && !partitioner.isCon
        ::multi13::action(slice.poc,lumaArea.x,lumaArea.y,lumaArea.width,lumaArea.height)>=2){
       ++::multi13::intraSkips;
       return false;
+    }
+
+'@)
+$start=$text.IndexOf('void EncCu::xCheckRDCostUnifiedMerge(')
+$pattern='for( uint32_t noResidualPass = 0; noResidualPass < 2; noResidualPass++ )'
+$idx=$text.IndexOf($pattern,$start)
+if($idx -lt 0){throw 'Merge RD loop hook'}
+$text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
+uint32_t beginPass16=0;
+  if(::multi13::sprint && stopCand>0 && slice.TLayer>=3 &&
+     partitioner.chType==CH_L && !partitioner.isConsIntra()){
+    const auto pos=partitioner.currArea().lumaPos();
+    const auto size=partitioner.currArea().lumaSize();
+    auto hint=::multi13::action(slice.poc,pos.x,pos.y,size.width,size.height);
+    auto item=m_mergeItemList.getMergeItemInList(0);
+    if(hint>=2 && item && item->mergeItemType==MergeItem::MergeItemType::REGULAR){
+      if(stopCand>1){stopCand=1;++::multi13::singleRD;}
+      // Do not suppress residual evaluation on the lower layers or on an
+      // expensive prediction, even if the source-frame field was quiet.
+      if(slice.TLayer>=4 && item->cost<=double(size.area())*(hint==4?10.0:hint==3?5.0:2.0)){
+        beginPass16=1;++::multi13::skipPass;
+      }
+    }
+  }
+  for( uint32_t noResidualPass = beginPass16; noResidualPass < 2; noResidualPass++ )
+'@)
+$start=$text.IndexOf('void EncCu::addRegularCandsToPruningList(')
+$pattern='for( uint32_t uiMergeCand = 0; uiMergeCand < mergeCtx.numValidMergeCand; uiMergeCand++ )'
+$idx=$text.IndexOf($pattern,$start)
+if($idx -lt 0){throw 'SATD loop hook'}
+$text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
+unsigned limit16=unsigned(mergeCtx.numValidMergeCand);
+  if(::multi13::sprint && pu.slice->TLayer>=3 && limit16>2){
+    const auto p=pu.lumaPos();
+    auto hint=::multi13::action(pu.slice->poc,p.x,p.y,pu.lwidth(),pu.lheight());
+    if(hint>=2){limit16=hint>=3?2u:3u;}
+  }
+  for( uint32_t uiMergeCand = 0; uiMergeCand < mergeCtx.numValidMergeCand; uiMergeCand++ )
+'@)
+# Retain candidate buffers for tools that can refer back to the full list.
+$idx=$text.IndexOf('if( sameMv[uiMergeCand] ) continue;',$start)
+if($idx -lt 0){throw 'SATD candidate hook'}
+$text=$text.Insert($idx,@'
+if(uiMergeCand>=limit16 && m_mergeItemList.size()>0 && !pu.cs->sps->CIIP && !pu.cs->sps->MMVD){
+      ++::multi13::reducedME;
+      break;
     }
 
 '@)

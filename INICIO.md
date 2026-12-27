@@ -1,4 +1,6 @@
-# VulkanVVC Studio 15.0.0 · Windows x64
+# VulkanVVC Studio 16.0.0-rc2 · Windows x64
+
+**Pool 16 · Exacto** permite reanudar CTU entre hilos y reducir los candidatos TZ en Vulkan. **Auditar Pool 16** contrasta los costes con SIMD. **Rápido 16** y **Sprint 16** alteran la búsqueda y pueden aumentar el tamaño del vídeo o reducir su calidad. Consulta POOL-1600.md y pool16-banco.ps1 para reproducir las pruebas.
 
 **Híbrido 15** activa la delegación por latencia. **Comparar híbrido 15** verifica el resultado contra SIMD. Para procesar una lista de conversiones sin cerrar el dispositivo entre trabajos utiliza --cola15. Consulta SINCRONIA-1500.md y sincronia15.ps1 para medir también CPU regional.
 

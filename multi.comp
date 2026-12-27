@@ -90,7 +90,7 @@ void main(){
             ivec2 tile=org+ivec2(j%across,j/across)*16;
             uint ci=r*a[1]+uint(tile.y/16)*(p.w/16u)+uint(tile.x/16);
             uvec2 child=maps[ci];
-            if(child.x==uint(vector.x+32)+64u*uint(vector.y+32)){
+            if((child.x&4095u)==uint(vector.x+32)+64u*uint(vector.y+32)){
                 if(lane==0u)partial+=child.y+(1u<<24);
             }else{
                 for(uint k=lane;k<128u;k+=64u){
@@ -114,6 +114,12 @@ void main(){
             uint mean=(sad&0xffffffu)/uint(size.x*size.y/2);
             uint speed=uint(max(abs(vector.x),abs(vector.y)));
             uint level=mean<=9u&&speed<=3u?3u:mean<=24u&&speed<=12u?2u:mean<=52u?1u:0u;
+            // Select a work budget, including an explicit high-confidence
+            // class for smooth, slowly moving regions. Keep textured motion.
+            if(a[3]==2u){
+                level=mean<=5u&&speed<=1u?4u:mean<=13u&&speed<=6u?3u:
+                      mean<=32u&&speed<=16u?2u:mean<=62u?1u:0u;
+            }
             xy|=level<<16;
         }
         maps[r*a[1]+id]=uvec2(xy,sad);

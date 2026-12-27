@@ -73,7 +73,7 @@ struct Cache {
         auto dest=static_cast<uint32_t*>(e.input.ptr);
         const auto planeBytes=j.org->data.size()*2;
         head[0]=uint32_t(pixels*3/4);
-        head[1]=m.offsets[5];head[3]=rapid?1u:0u;
+        head[1]=m.offsets[5];head[3]=sprint?2u:rapid?1u:0u;
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
@@ -271,7 +271,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
     stats={};telemetry={};stop=initialized=false;limit=4;
-    ++generation;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
+    ++generation;singleRD=skipPass=reducedME=0;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
     mapInterval=1;bypassedMaps=0;mapChanges=0;
     for(auto& e:entries)e.owner=-1;
     for(auto& d:demand)d=0;

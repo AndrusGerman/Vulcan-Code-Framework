@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Entrada,
     [Parameter(Mandatory)][string]$Directorio,
     [int]$Inicio=0,[int]$Segundos=60,[int]$Hilos=8,
-    [ValidateSet('pool16','intensivo16','rapido16')][string]$Motor='pool16',
+    [ValidateSet('pool16','intensivo16','rapido16','sprint16')][string]$Motor='pool16',
     [int]$Rondas=2,[switch]$Auditar
 )
 $ErrorActionPreference='Stop'
@@ -32,7 +32,7 @@ function Invoke-PoolPass([string]$Variant,[int]$Round,[int]$Seconds){
         }
         if($Variant -eq 'auditoria' -and (!$r.identical -or !$v.autonomous.tz_checked -or
            $v.autonomous.tz_checked -ne $v.autonomous.tz_candidates -or !$p.continued)){throw "Auditoría en $name"}
-        if($Variant -eq 'rapido16' -and !($p.shortcuts+$p.merge+$p.splits)){throw 'Sin decisiones rápidas'}
+        if($Variant -in 'rapido16','sprint16' -and !($p.shortcuts+$p.merge+$p.splits)){throw 'Sin decisiones rápidas'}
     }
     [pscustomobject]@{
         Ronda=$Round;Motor=$Variant;Frames=$v.frames;Ms=$v.wall_ms;FPS=$v.fps;Bytes=$v.video_bytes
@@ -49,7 +49,7 @@ for($ronda=1;$ronda -le $Rondas;$ronda++){
     foreach($m in $orden){
         $v=Invoke-PoolPass $m $ronda $Segundos
         if(!$hash){$hash=$v.Hash;$frames=$v.Frames}
-        if($v.Frames -ne $frames -or ($m -ne 'rapido16' -and $v.Hash -ne $hash)){throw "Diferencia en $m $ronda"}
+        if($v.Frames -ne $frames -or ($m -notin 'rapido16','sprint16' -and $v.Hash -ne $hash)){throw "Diferencia en $m $ronda"}
         $rows+=$v
         $rows|Export-Csv "$dest/resultados.csv" -NoTypeInformation
     }
@@ -57,4 +57,4 @@ for($ronda=1;$ronda -le $Rondas;$ronda++){
 $cpu=($rows|Where-Object Motor -eq cpu|Measure-Object Ms -Sum).Sum
 $gpu=($rows|Where-Object Motor -eq $Motor|Measure-Object Ms -Sum).Sum
 $rows|Format-Table Motor,Ronda,Frames,Ms,FPS,Bytes,TZ,Migradas
-"Variación de FPS {0:N2} %. Coincidencia exigida con CPU regional = {1}" -f (100*($cpu/$gpu-1)),($Motor -ne 'rapido16')
+"Variación de FPS {0:N2} %. Coincidencia exigida con CPU regional = {1}" -f (100*($cpu/$gpu-1)),($Motor -notin 'rapido16','sprint16')
