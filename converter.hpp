@@ -308,7 +308,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         auto& a=mctf23::stats;
         if(!a.frames)cout<<"VVenC no selecciono cuadros para filtrado temporal en este tramo."<<endl;
         if(!a.refs&&!opt.rd22)e.report["mode"]="cpu-simd";
-        e.report["mctf23"]={{"device",a.name},{"bytes",a.bytes},{"local",a.local},{"uploads",a.uploads},{"hits",a.hits},
+        e.report["mctf23"]={{"device",a.name},{"bytes",a.bytes},{"local",a.local},{"shared_queue",a.sharedQueue},{"uploads",a.uploads},{"hits",a.hits},
             {"refs",a.refs},{"blocks",a.blocks},{"filtered",a.frames},{"pixels",a.pixels},{"submits",a.submits},
             {"dispatches",a.dispatches},{"audit",opt.audit23},{"mv_diff",a.mvDiff},{"metric_diff",a.metricDiff},
             {"y_diff",a.diff[0]},{"u_diff",a.diff[1]},{"v_diff",a.diff[2]},{"max_diff",a.maxDiff},
@@ -319,6 +319,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             require(a.ahead==a.consumed+a.discarded,"MCTF24: lotes pendientes");
             e.report["overlap24"]={{"prefetched",a.ahead},{"consumed",a.consumed},{"discarded",a.discarded},
                 {"ready",a.ready},{"deferred_blends",a.lateBlend},{"ready_blends",a.readyBlend},
+                {"planned_blends",a.plannedBlends},{"reused_blends",a.reusedBlends},
                 {"polls",a.polls},{"poll_ms",a.pollMs},{"search_lead_ms",a.leadMs},{"blend_lead_ms",a.blendLeadMs},
                 {"search_wait_ms",a.searchWait},{"blend_wait_ms",a.blendWait}};
         }

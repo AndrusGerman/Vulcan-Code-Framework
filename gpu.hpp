@@ -133,6 +133,10 @@ struct Engine {
         vk::DeviceQueueCreateInfo qi({},family,queues,priorities);
         vk::DeviceCreateInfo info({},1,&qi);
         vk::PhysicalDeviceFeatures enabled;
+        // The combined temporal filter borrows this device and queue.
+        if(slotBytes&&shared15&&phys.getFeatures().shaderInt64&&phys.getFeatures().shaderFloat64){
+            enabled.shaderInt64=enabled.shaderFloat64=true;info.pEnabledFeatures=&enabled;
+        }
         if(narrow){
             if(!phys.getFeatures().shaderInt16)throw std::runtime_error("shaderInt16 unavailable");
             enabled.shaderInt16=true;info.pEnabledFeatures=&enabled;

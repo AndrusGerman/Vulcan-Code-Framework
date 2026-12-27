@@ -1,5 +1,6 @@
 #include "mctf23.hpp"
 #include "gpu.hpp"
+#include "multi.hpp"
 #include "CommonLib/MCTF.h"
 #include "CommonLib/Picture.h"
 #include <array>
@@ -50,7 +51,12 @@ struct Candidate {int x,y,error,rms;};
 struct Engine {
     vk::UniqueInstance instance;
     vk::PhysicalDevice phys;
-    vk::UniqueDevice device;
+    std::shared_ptr<motionvk::Engine> parent;
+    vk::UniqueDevice owner;
+    vk::Device handle;
+    vk::Device* device=&handle;
+    std::mutex ownSubmit;
+    std::mutex* queueLock=&ownSubmit;
     vk::Queue queue;
     motionvk::Buffer bank[4];
     vk::UniqueDescriptorSetLayout layout;
@@ -73,7 +79,8 @@ struct Engine {
     enum State {Idle,SearchPending,BlendPending};
     State state=Idle;
     int target=0,numRefs=0;
-    bool extraLevel=false;
+    bool extraLevel=false,hasBlend=false;
+    size_t mvOffset=0;
     Clock::time_point submitted{};
     bool same(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,int b,bool extra,int pattern)const{
         if(state!=SearchPending||p!=target||int(refs.size())!=numRefs||B!=b||
@@ -88,8 +95,12 @@ struct Engine {
         auto begin=Clock::now();
         check(w>=128&&h>=64&&w%8==0&&h%8==0&&w<=4096&&h<=2304&&(b==16||b==8),"MCTF23: dimensiones o bloque incompatibles");
         vk::ApplicationInfo app("VulkanVVC MCTF",1,nullptr,0,VK_API_VERSION_1_1);
-        instance=vk::createInstanceUnique({{},&app});
-        for(auto p:instance->enumeratePhysicalDevices()){
+        if(multi13::active&&multi13::shared15&&multi13::bank20){
+            parent=multi13::acquire();
+            check(parent&&parent->handle,"MCTF24: missing RD device");
+        }else instance=vk::createInstanceUnique({{},&app});
+        auto devices=parent?std::vector<vk::PhysicalDevice>{parent->phys}:instance->enumeratePhysicalDevices();
+        for(auto p:devices){
             vk::PhysicalDeviceSubgroupProperties sub;
             vk::PhysicalDeviceProperties2 props;
             props.pNext=&sub;
@@ -113,14 +124,20 @@ struct Engine {
         vk::PhysicalDeviceFeatures f;
         f.shaderInt64=f.shaderFloat64=true;
         vk::DeviceCreateInfo di({},1,&qi);di.pEnabledFeatures=&f;
-        device=phys.createDeviceUnique(di);
-        queue=device->getQueue(family,0);
+        if(parent){
+            family=parent->family;handle=parent->handle;
+            queue=parent->queue;queueLock=parent->queueLock;
+            stats.sharedQueue=true;
+        }else{
+            owner=phys.createDeviceUnique(di);handle=*owner;
+            queue=device->getQueue(family,0);
+        }
         pitch=w*h*3/2;
         for(int i=1;i<=3;i++){offset[i]=pitch;pitch+=(w>>i)*(h>>i);}
         pitch=(pitch+1)&~1;
         capacity=N*2;
         size_t size[]={size_t(Slots)*pitch*2,size_t(Slots)*capacity*sizeof(Candidate),sizeof(Meta),
-                       std::max(size_t(w)*h*3,size_t(Slots)*N*sizeof(Candidate))};
+                       overlap?size_t(w)*h*3+size_t(Slots)*N*sizeof(Candidate):std::max(size_t(w)*h*3,size_t(Slots)*N*sizeof(Candidate))};
         vk::DescriptorSetLayoutBinding binding[4];
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
@@ -158,7 +175,7 @@ struct Engine {
         if(valid)timer=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,32});
         stats.init+=elapsed(begin);
     }
-    ~Engine(){if(state!=Idle)vkDeviceWaitIdle(VkDevice(*device));for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
+    ~Engine(){if(state!=Idle){VkFence f=VkFence(*fence);vkWaitForFences(VkDevice(*device),1,&f,VK_TRUE,UINT64_MAX);}for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
     static int slot(int p){return (p%Slots+Slots)%Slots;}
     int upload(int p,const vvenc::PelStorage& frame,int& fresh){
         int s=slot(p);
@@ -176,7 +193,7 @@ struct Engine {
     }
     void begin(int p){
         check(state==Idle,"MCTF24: pending command buffer");
-        target=p;bound=-1;job={};job.original=slot(p);job.pitch=pitch;job.capacity=capacity;
+        hasBlend=false;mvOffset=0;target=p;bound=-1;job={};job.original=slot(p);job.pitch=pitch;job.capacity=capacity;
         job.planeSize=W*H;
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         queries=0;
@@ -201,7 +218,9 @@ struct Engine {
     void launch(State next){
         cb.end();device->resetFences(*fence);
         vk::SubmitInfo info;info.setCommandBuffers(cb);
-        queue.submit(info,*fence);stats.submits++;
+        // Submit under the same lock as RD. No CPU work or waits under this lock.
+        {std::lock_guard<std::mutex> guard(*queueLock);queue.submit(info,*fence);}
+        stats.submits++;
         state=next;submitted=Clock::now();
     }
     bool ready() const{return device->getFenceStatus(*fence)==vk::Result::eSuccess;}
@@ -247,7 +266,7 @@ void drain(){
     engine->join({});stats.discarded++;
 }
 static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
-            int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8]){
+            int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8],const BlendPlan* plan){
     if(!engine)engine=std::make_unique<Engine>(org.Y().width,org.Y().height,bs);
     auto& e=*engine;
     auto t=Clock::now();
@@ -289,20 +308,34 @@ static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vve
     }
     check(j.nx*j.ny==e.N,"MCTF23: cuadricula final");
     e.dispatch(Metric,j.nx,j.ny,count);
+    // The initial reference list often survives adaptation intact. Keep the
+    // speculative filtered image and the host MV copy in disjoint byte ranges.
+    if(plan){
+        j.total=count;j.correctPlane=plan->correct;
+        for(int i=0;i<count;i++){
+            int delta=std::abs(refs[i]->poc-p);
+            check(delta>=1&&delta<=VVENC_MCTF_RANGE,"MCTF24: temporal distance");
+            e.meta->strength[i]=plan->table[delta-1];
+        }
+        e.meta->scale[0]=plan->strength*0.4;e.meta->scale[1]=plan->strength*plan->chroma;
+        e.meta->sigma[0]=plan->sigmaY;e.meta->sigma[1]=900.0;
+        e.dispatch(Blend,j.nx,j.ny,3);
+        e.mvOffset=size_t(e.W)*e.H*3;e.hasBlend=true;stats.plannedBlends++;
+    }
     e.endKernel();
     vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
     e.cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eTransfer,{},1,&barrier,0,nullptr,0,nullptr);
     for(int i=0;i<count;i++){
-        vk::BufferCopy region(size_t(e.meta->refs[i])*e.capacity*sizeof(Candidate),size_t(i)*e.N*sizeof(Candidate),e.N*sizeof(Candidate));
+        vk::BufferCopy region(size_t(e.meta->refs[i])*e.capacity*sizeof(Candidate),e.mvOffset+size_t(i)*e.N*sizeof(Candidate),e.N*sizeof(Candidate));
         e.cb.copyBuffer(*e.bank[1].buf,*e.bank[3].buf,1,&region);
     }
     e.launch(Engine::SearchPending);
     stats.search+=elapsed(t);
 }
 void prefetch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
-              int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8]){
+              int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8],const BlendPlan* plan){
     if(!overlap||busy())return;
-    startSearch(p,org,refs,bs,extra,pattern,a,b);
+    startSearch(p,org,refs,bs,extra,pattern,a,b,plan);
     stats.ahead++;
 }
 void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,List& list,int bs,bool extra,int pattern,
@@ -313,7 +346,7 @@ void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*
         if(engine->ready())stats.ready++;
     }else{
         drain();
-        startSearch(p,org,refs,bs,extra,pattern,a,b);
+        startSearch(p,org,refs,bs,extra,pattern,a,b,nullptr);
     }
     auto& e=*engine;
     auto& j=e.job;
@@ -323,7 +356,7 @@ void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*
     for(int i=0;i<count;i++){
         list[list.size()-count+i].vkGeneration=e.meta->refs[i];
         auto& field=list[list.size()-count+i].mvs;
-        auto* data=static_cast<const Candidate*>(e.bank[3].ptr)+i*e.N;
+        auto* data=reinterpret_cast<const Candidate*>(static_cast<const uint8_t*>(e.bank[3].ptr)+e.mvOffset)+i*e.N;
         check(field.w()==j.nx&&field.h()==j.ny,"MCTF23: rejilla nativa");
         for(int y=0;y<j.ny;y++)for(int x=0;x<j.nx;x++){
             auto& dst=field.get(x,y);auto& src=data[y*j.nx+x];
@@ -341,7 +374,22 @@ static void readBlend(vvenc::PelStorage& dst,const Poll& poll);
 void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double* table,const double* sigma,double chroma,bool correct,bool canDefer,const Poll& poll){
     auto t=Clock::now();
     check(engine&&list.size()<Slots,"MCTF23: sin referencias");
-    auto& e=*engine;e.begin(p);
+    auto& e=*engine;
+    // Never accept a stale prediction after pruning, adding or reordering refs.
+    bool match=e.state==Engine::Idle&&e.hasBlend&&e.target==p&&int(list.size())==e.numRefs&&e.job.correctPlane==int(correct);
+    for(int c=0;match&&c<2;c++)
+        match=e.meta->scale[c]==strength*(c?chroma:0.4)&&e.meta->sigma[c]==sigma[c];
+    for(int i=0;match&&i<e.numRefs;i++){
+        int s=e.meta->refs[i];
+        match=int(list[i].vkGeneration)==s&&e.address[s]==list[i].picBuffer.Y().buf&&
+              e.meta->strength[i]==table[list[i].index];
+    }
+    if(match){
+        stats.reusedBlends++;e.hasBlend=false;
+        readBlend(dst,poll);
+        return;
+    }
+    e.begin(p);
     auto& j=e.job;
     j.width=e.W;j.height=e.H;j.bs=e.B;j.nx=(e.W+e.B-1)/e.B;j.ny=(e.H+e.B-1)/e.B;
     j.total=int(list.size());j.correctPlane=correct;
@@ -368,7 +416,7 @@ void finishBlend(int p,vvenc::Picture& picture,const Poll& poll){
 static void readBlend(vvenc::PelStorage& dst,const Poll& poll){
     auto& e=*engine;
     auto t=Clock::now();
-    e.join(poll);
+    if(e.state==Engine::BlendPending)e.join(poll);
     auto* src=static_cast<const int16_t*>(e.bank[3].ptr);
     for(int c=0;c<3;c++){
         auto& plane=dst.bufs[c];

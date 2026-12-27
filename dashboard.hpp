@@ -59,7 +59,15 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         f<<"<p>Espera de entrada · "<<r["input_wait_ms"].get<double>()<<" ms. Fotogramas convertidos por SSE2 · "<<r["simd_frames"]<<".</p>";
         if(r.contains("mctf23")){
             auto& a=r["mctf23"];
-            f<<"<h3>MCTF 23 · Vulkan Compute</h3><p>"<<a["filtered"]<<" imágenes filtradas · "<<a["refs"]<<" referencias · "
+            if(r.contains("overlap24")){
+                auto& z=r["overlap24"];
+                f<<"<h3>MCTF 24 · Sincronización</h3><p>"<<z["consumed"]<<" de "<<z["prefetched"]
+                 <<" búsquedas anticipadas utilizadas · "<<z["ready"]<<" listas al solicitarlas · "
+                 <<z["reused_blends"]<<" de "<<z["planned_blends"]<<" mezclas anticipadas reutilizadas</p>"
+                 <<"<p>Espera por búsqueda · "<<z["search_wait_ms"].get<double>()<<" ms · Por mezcla · "
+                 <<z["blend_wait_ms"].get<double>()<<" ms · Consultas a VVenC · "<<z["polls"]<<"</p>";
+            }else f<<"<h3>MCTF 23 · Vulkan Compute</h3>";
+            f<<"<p>"<<a["filtered"]<<" imágenes filtradas · "<<a["refs"]<<" referencias · "
              <<a["blocks"]<<" bloques · "<<a["submits"]<<" envíos · "<<a["dispatches"]<<" despachos · "
              <<a["bytes"].get<double>()/1048576<<" MiB de búferes · "<<a["hits"]<<" reutilizaciones</p>";
             if(a["timed"].get<int>())f<<"<p>Tiempo GPU en ms · Pirámide "<<a["pyramid_gpu_ms"].get<double>()

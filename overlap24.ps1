@@ -27,9 +27,14 @@ $code24=Set-HotHook $code24 '  m_filterPoc += 1;' @'
       if(reach<1 || (picList.back()->poc<p+reach && !picList.back()->isFlush))break;
       std::vector<Picture*> ahead;
       for(auto r:picList)if(r->poc!=p && std::abs(r->poc-p)<=reach)ahead.push_back(r);
-      if(!ahead.empty())
+      if(!ahead.empty()){
+        const double qp=m_encCfg->m_QP+m_encCfg->m_QPFraction;
+        ::mctf23::BlendPlan plan{m_refStrengths[m_encCfg->m_picReordering?0:1],
+          m_filterStrength[next->gopEntry->m_mctfIndex],m_chromaFactor,
+          m_sigmaMultiplier*(128.0+3.0/256.0*qp*qp*qp),m_encCfg->m_QP<=32};
         ::mctf23::prefetch(p,next->getOrigBuffer(),ahead,m_mctfUnitSize,m_area.width>=1920,
-          m_searchPttrn,m_interpolationFilter4,m_interpolationFilter8);
+          m_searchPttrn,m_interpolationFilter4,m_interpolationFilter8,next->useMCTF?&plan:nullptr);
+      }
       break;
     }
   }
