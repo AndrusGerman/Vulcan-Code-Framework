@@ -3,7 +3,7 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0,std430) readonly buffer Pixels { uint p[]; };
 layout(binding=1,std430) writeonly buffer Scores { uint score[]; };
-layout(push_constant) uniform Config { uint w,h,mask,reserved; };
+layout(push_constant) uniform Config { uint w,h,mask,slots; };
 ivec2 pair16(uint i) {
     uint v=p[i]; return ivec2(v&65535u,v>>16);
 }
@@ -19,8 +19,8 @@ void main(){
         for(uint y=0;y<side;y++)for(uint x=0;x<side/2;x++){
             uint i=start+y*width+x;
             ivec2 org=pair16(i);
-            ivec2 a=pair16(plane+i);
-            ivec2 b=mask==3?pair16(2*plane+i):a;
+            ivec2 a=pair16((slots&255u)*plane+i);
+            ivec2 b=mask==3?pair16((slots>>8)*plane+i):a;
             ivec2 d=org-a,e=org-b,f=org-((a+b+1)>>1);
             cost+=uvec3(d.x*d.x+d.y*d.y,e.x*e.x+e.y*e.y,f.x*f.x+f.y*f.y);
         }

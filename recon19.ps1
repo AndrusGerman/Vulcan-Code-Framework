@@ -48,6 +48,7 @@ $code=Set-HotHook $code '  pic->skipAlf16=false;' @'
         const CPelBuf b=ref->getRecoBuf(ComponentID(c));
         refs[k].c[c]={b.buf,b.stride,int(b.width),int(b.height)};
       }
+      refs[k].poc=ref->poc;
       ready[k]=&refs[k];
     }
     pic->recon19Map=::recon19::prepare(org,ready[0],ready[1]);
@@ -101,7 +102,7 @@ $code=Set-HotHook $code '  if( skipResidual ) //  No residual coding : SKIP mode
         }
         // Optional approximation: only allow a regular merge on upper layers
         // whose entire zero-residual distortion costs very few estimated bits.
-        if(cached19 && ::recon19::fast && !skipResidual && cu.mergeFlag && !cu.mmvdMergeFlag &&
+        if(cached19 && ::recon19::fast && cu.Y().y>=int(cs.picture->getOrigBuf(COMP_Y).height/4) && !skipResidual && cu.mergeFlag && !cu.mmvdMergeFlag &&
            cs.slice->TLayer>=3 && cu.qp>=22 && cu.qp<=42){
           const auto total=parts19[0]+parts19[1]+parts19[2];
           const uint64_t budget=2+cu.lwidth()*cu.lheight()/32;

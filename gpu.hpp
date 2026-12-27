@@ -52,7 +52,7 @@ struct Engine {
     unsigned queues=1;
     uint32_t family=0;
     vk::Queue queue;
-    Buffer input,output,stageInput;
+    Buffer input,output,stageInput,stageOutput;
     vk::Queue copyQueue;
     vk::CommandBuffer copyCB;
     vk::UniqueSemaphore copyReady;
@@ -79,7 +79,7 @@ struct Engine {
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
     unsigned cacheSlots=0,budgetHeap=0;
     double ms=0;
-    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false){
+    explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false,bool readback19=false){
         auto start=trace::Clock::now();
         auto prev=start;
         auto stamp=[&](unsigned phase){
@@ -179,7 +179,8 @@ struct Engine {
             }
             if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
         }
-        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,(raster||custom)&&!localScores);
+        input.create(*dev,phys,storageBytes,false,slotBytes!=0);output.create(*dev,phys,OUT,(raster||custom)&&!localScores,readback19);
+        if(readback19)stageOutput.create(*dev,phys,OUT,true,true);
         stamp(4);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
@@ -313,6 +314,7 @@ struct Engine {
     ~Engine(){
         if(copyPending){try{copyQueue.waitIdle();}catch(...){}}
         if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
+        if(stageOutput.ptr)dev->unmapMemory(*stageOutput.mem);
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
         dev->unmapMemory(*input.mem);dev->unmapMemory(*output.mem);
     }
@@ -338,7 +340,7 @@ struct Engine {
         ++calls;blocks+=count;
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
-    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0){
+    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0,size_t readback=0){
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
@@ -435,8 +437,17 @@ struct Engine {
             cb.dispatch(1,ny,1);
         }
         if(timestamps)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
-        vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
-        cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
+        const auto compute=vk::PipelineStageFlagBits::eComputeShader;
+        const auto transfer=vk::PipelineStageFlagBits::eTransfer;
+        if(readback){
+            if(readback>OUT||!stageOutput.ptr)throw std::runtime_error("Invalid staged Vulkan readback");
+            vk::MemoryBarrier visible(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
+            cb.pipelineBarrier(compute,transfer,{},1,&visible,0,nullptr,0,nullptr);
+            vk::BufferCopy region(0,0,readback);
+            cb.copyBuffer(*output.buf,*stageOutput.buf,1,&region);
+        }
+        vk::MemoryBarrier barrier(readback?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
+        cb.pipelineBarrier(readback?transfer:compute,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
         cb.end();
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
         vk::PipelineStageFlags waitStage=vk::PipelineStageFlagBits::eComputeShader;
