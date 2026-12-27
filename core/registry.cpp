@@ -1,0 +1,80 @@
+#include <vkcf/vkcf.h>
+#include <cstdio>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
+
+int vkcf_vvc_main(int, wchar_t**);
+namespace {
+struct Codec {
+    const char* name;
+    int (*run)(int,wchar_t**);
+};
+constexpr Codec codecs[]={{"vvc",vkcf_vvc_main},{"av2",nullptr}};
+const Codec* findCodec(const char* name) {
+    if(!name) return nullptr;
+    if(!_stricmp(name,"h266")) name="vvc";
+    for(const auto& c:codecs) if(!_stricmp(name,c.name)) return &c;
+    return nullptr;
+}
+int dispatch(const Codec* codec,std::vector<wchar_t*>& args) {
+    if(!codec || !codec->run) return VKCF_UNSUPPORTED;
+    static std::mutex session;
+    std::unique_lock<std::mutex> lock(session,std::try_to_lock);
+    if(!lock) return VKCF_BUSY;
+    const auto argc=static_cast<int>(args.size());
+    args.push_back(nullptr);
+    return codec->run(argc,args.data());
+}
+}
+
+uint32_t vkcf_abi_version() { return VKCF_ABI_VERSION; }
+int vkcf_has_codec(const char* name) {
+    auto c=findCodec(name);
+    return c && c->run;
+}
+int vkcf_run_w(int argc, wchar_t** argv) try {
+    if(!argv || argc<1) return VKCF_INVALID;
+    for(int i=0;i<argc;i++) if(!argv[i]) return VKCF_INVALID;
+    if(argc==2 && !wcscmp(argv[1],L"--codecs")) {
+        for(auto& c:codecs) std::printf("%s\t%s\n",c.name,c.run?"disponible":"reservado");
+        return VKCF_OK;
+    }
+    if(argc==2 && !wcscmp(argv[1],L"--version")) {
+        std::puts("Vulcan Code Framework 0.2.0-rc1 | ABI 1 | VVC RD30");
+        return VKCF_OK;
+    }
+    if(argc==1 || !wcscmp(argv[1],L"--help"))
+        std::puts("vkcf [--codec vvc] entrada salida.mkv [opciones] | --codecs | --version");
+    std::vector<wchar_t*> args{argv[0]};
+    const Codec* chosen=nullptr;
+    for(int i=1;i<argc;++i) {
+        if(wcscmp(argv[i],L"--codec")) { args.push_back(argv[i]); continue; }
+        if(chosen || ++i>=argc) return VKCF_INVALID;
+        chosen=findCodec(std::filesystem::path(argv[i]).u8string().c_str());
+        if(!chosen || !chosen->run) {
+            std::fputs("Codec no disponible. Consulte vkcf --codecs.\n",stderr);
+            return VKCF_UNSUPPORTED;
+        }
+    }
+    return dispatch(chosen?chosen:findCodec("vvc"),args);
+} catch(...) { return VKCF_FAILED; }
+
+int vkcf_encode_file(const vkcf_job_v1* j) try {
+    if(!j || j->struct_size<sizeof(*j) || !j->codec) return VKCF_INVALID;
+    auto c=findCodec(j->codec);
+    if(!c || !c->run) return VKCF_UNSUPPORTED;
+    if(!j->input || !*j->input || !j->output || !*j->output ||
+       j->backend>VKCF_VULKAN_RD30 || !j->threads || j->threads>64 || j->qp>63 ||
+       j->start_seconds>=10000000 || j->duration_seconds>=1000000) return VKCF_INVALID;
+    std::vector<std::wstring> a={L"vkcf",std::filesystem::u8path(j->input).wstring(),
+        std::filesystem::u8path(j->output).wstring(),L"--modo",j->backend?L"vulkan":L"cpu",
+        L"--hilos",std::to_wstring(j->threads),L"--qp",std::to_wstring(j->qp),
+        L"--inicio",std::to_wstring(j->start_seconds),L"--segundos",std::to_wstring(j->duration_seconds),
+        L"--preset",L"faster",L"--flujo",L"--sin-perfil"};
+    if(j->backend==VKCF_VULKAN_RD30) a.emplace_back(L"--rd30");
+    std::vector<wchar_t*> args;
+    for(auto& v:a) args.push_back(v.data());
+    return dispatch(c,args);
+} catch(...) { return VKCF_FAILED; }

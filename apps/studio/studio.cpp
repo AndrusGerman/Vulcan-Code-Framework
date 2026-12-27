@@ -106,7 +106,7 @@ void launch(){
     auto start=text(startBox);
     if(start.empty()||start.size()>7||start.find_first_not_of(L"0123456789")!=wstring::npos)
         throw runtime_error("Escribe el inicio en segundos enteros.");
-    auto exe=root/L"vulkanvvc.exe";
+    auto exe=root/L"vkcf.exe";
     const wchar_t* modes[]={L"cpu",L"auto",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"banco",L"auto",L"comparar",L"vulkan",L"vulkan",L"comparar",L"trio",L"vulkan",L"comparar",L"vulkan",L"comparar",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"comparar",L"comparar",L"comparar",L"comparar",L"cpu",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"comparar",L"vulkan",L"comparar",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan",L"vulkan"};
     static_assert(sizeof(modes)/sizeof(*modes)==91);
     const wchar_t* dec[]={L" --nvdec",L"",L" --vk-decode",L""};
@@ -213,8 +213,8 @@ void poll(){
 void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
-    label(L"VulkanVVC",28,16,264,45,title);
-    label(L"STUDIO     /     30.0.0-rc1",574,31,190,22,bold);
+    label(L"VKCF",28,16,264,45,title);
+    label(L"STUDIO     /     0.2.0-rc1",574,31,190,22,bold);
     label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
@@ -281,7 +281,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
         }
     }catch(const exception& e){
         if(!smokeInput.empty())PostQuitMessage(2);
-        else MessageBoxA(h,e.what(),"VulkanVVC",MB_OK|MB_ICONWARNING);
+        else MessageBoxA(h,e.what(),"VKCF",MB_OK|MB_ICONWARNING);
         return 0;
     }
     return DefWindowProcW(h,msg,w,l);
@@ -293,13 +293,13 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     scale=min<int>(scale,min((area.right-area.left-24)*96/768,(area.bottom-area.top-55)*96/650));
     wchar_t name[32768];GetModuleFileNameW(nullptr,name,32768);root=fs::path(name).parent_path();
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
-    WNDCLASSW cls{};cls.hInstance=app;cls.lpszClassName=L"VulkanVVCStudio";cls.lpfnWndProc=proc;
+    WNDCLASSW cls{};cls.hInstance=app;cls.lpszClassName=L"VKCFStudio";cls.lpfnWndProc=proc;
     cls.hbrBackground=background;cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hIcon=LoadIcon(nullptr,IDI_APPLICATION);
     RegisterClassW(&cls);
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"VulkanVVC Studio 30.0.0-rc1",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"Vulcan Code Framework Studio 0.2.0-rc1",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);

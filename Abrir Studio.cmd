@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0bin\VulkanVVC-Studio.exe"
+start "" "%~dp0bin\VKCF-Studio.exe"

@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 static int convertOne(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--lotes173 128..8192] [--rd30 | --auditar30] [--medir30] [--rd29 | --auditar29] [--rd28 | --auditar28] [--diagnostico28 core|sync|gpu|trace] [--rd27 | --rd27-rapido | --auditar27] [--rd26 | --auditar26] [--politica26 1..4] [--mctf25 | --auditar25 | --rd25 [--compactar25] | --mctf24 | --auditar24 | --mctf23 | --auditar23] [--rd18 | --auditar18 | --rd19 | --rd19-rapido | --auditar19 | --rd20 | --auditar20 | --rd21 | --auditar21 | --rd22 | --auditar22] [--fijo20] [--fuerza20 1..3] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vkcf entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--lotes173 128..8192] [--rd30 | --auditar30] [--medir30] [--rd29 | --auditar29] [--rd28 | --auditar28] [--diagnostico28 core|sync|gpu|trace] [--rd27 | --rd27-rapido | --auditar27] [--rd26 | --auditar26] [--politica26 1..4] [--mctf25 | --auditar25 | --rd25 [--compactar25] | --mctf24 | --auditar24 | --mctf23 | --auditar23] [--rd18 | --auditar18 | --rd19 | --rd19-rapido | --auditar19 | --rd20 | --auditar20 | --rd21 | --auditar21 | --rd22 | --auditar22] [--fijo20] [--fuerza20 1..3] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--cotas|--cotas-cpu|--verificar-cotas] [--pixeles] [--persistente|--verificar-persistente] [--multi|--verificar-multi] [--autonomo|--verificar-autonomo] [--pool16|--verificar-pool16|--intensivo16|--rapido16|--sprint16|--balance17|--auditar17] [--nivel17 1..3] [--hibrido15|--verificar-hibrido15] [--cache-vram auto|4|6|8|16|32] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -261,10 +261,10 @@ static int convertOne(int argc,wchar_t** argv)try{
     auto csv=o.dst;csv.replace_extension(".csv");
     auto html=o.dst;html.replace_extension(".html");
     require(!fs::exists(html),"El informe HTML ya existe");
-    require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
+    require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv)&&!fs::exists(html),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","30.0.0-rc1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"framework","VKCF 0.2.0-rc1"},{"codec","vvc"},{"version","30.0.0-rc1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);
@@ -363,7 +363,12 @@ namespace multi13 {void shutdown27();}
 struct Shutdown27 {
     ~Shutdown27(){raster::shutdown27();filters::shutdown27();multi13::shutdown27();}
 };
-int wmain(int argc,wchar_t** argv)try{
+int vkcf_vvc_main(int argc,wchar_t** argv)try{
+    struct RestoreLog { int level=av_log_get_level(); ~RestoreLog(){av_log_set_level(level);} } restoreLog;
+    diag28::mode="off"; diag28::tracing=false; diag28::compact29=false;
+    diag28::owners=0; diag28::children=0; diag28::callbacks=0;
+    diag28::manifestIssues=0; diag28::errors=0; diag28::warnings=0;
+    diag28::submits=0; diag28::copies=0; diag28::bands=0; diag28::faults=0;
     Shutdown27 shutdown;
     if(argc<2||wstring(argv[1])!=L"--cola15"){
         int rc=convertOne(argc,argv);
@@ -375,7 +380,7 @@ int wmain(int argc,wchar_t** argv)try{
         }
         return (diag28::errors||diag28::faults)?2:rc;
     }
-    require(argc==3,"Uso: vulkanvvc --cola15 lista.json");
+    require(argc==3,"Uso: vkcf --cola15 lista.json");
     auto path=fs::absolute(argv[2]);
     ifstream input(path);
     require(bool(input),"No se pudo abrir la cola");

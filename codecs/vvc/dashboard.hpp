@@ -7,11 +7,11 @@ inline void dashboard(const fs::path& output,const json& report){
     auto& runs=report.at("runs");
     auto& first=runs.front();
     f<<R"(<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VulkanVVC · Perfil de ejecución</title><style>
+<title>VKCF · Perfil de ejecución</title><style>
 body{background:#10191f;color:#edf2f6;font:16px/1.5 system-ui;margin:4vw auto;padding:0 4%;max-width:1050px}h1{font-size:clamp(26px,4vw,48px);margin:12px 0;line-height:1.1}
 b,summary{color:#72e6c6}p{color:#bbc9d5}section{overflow:auto}table{font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:9px;border-bottom:1px solid #33454d}td:first-child,th:first-child{text-align:left}
 th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-radius:10px;padding:18px}summary{cursor:pointer;font-weight:600}i{display:block;height:10px;background:#72e6c6;border-radius:2px}small{color:#a8bfcc}code{font-size:14px}footer{margin-top:24px;color:#b4c5ce}</style>
-<b>VulkanVVC &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
+<b>VKCF &nbsp; / &nbsp; H.266</b><h1>Perfil de ejecución</h1><p>)"
      <<first["width"]<<" × "<<first["height"]<<" · "<<(report.contains("parallel")?report["parallel"]["frames"]:first["frames"])<<" fotogramas · "<<report["preset"].get<string>()
      <<" · "<<report["threads"]<<" hilos · "<<report["rate"].get<string>()<<" · "<<(report.contains("comparison")?"decodificador por pasada":first["decoder"].get<string>())<<"</p>";
     if(report.contains("tuning")){

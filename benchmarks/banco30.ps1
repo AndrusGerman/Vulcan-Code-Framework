@@ -12,10 +12,10 @@ param(
 )
 $ErrorActionPreference='Stop'
 $src=(Resolve-Path -LiteralPath $Entrada).Path
-$exe=Join-Path $PSScriptRoot 'vulkanvvc.exe'
-if(!(Test-Path -LiteralPath $exe)){$exe=Join-Path $PSScriptRoot 'bin/vulkanvvc.exe'}
+$exe=Join-Path $PSScriptRoot 'vkcf.exe'
+if(!(Test-Path -LiteralPath $exe)){$exe=Join-Path $PSScriptRoot '../bin/vkcf.exe'}
 $ff=Join-Path $PSScriptRoot 'ffmpeg.exe'
-if(!(Test-Path -LiteralPath $ff)){$ff=Join-Path $PSScriptRoot 'ffmpeg/bin/ffmpeg.exe'}
+if(!(Test-Path -LiteralPath $ff)){$ff=Join-Path $PSScriptRoot '../ffmpeg/bin/ffmpeg.exe'}
 if($Calidad){. "$PSScriptRoot/medir-calidad.ps1"}
 $dir=(New-Item -ItemType Directory -Path $Directorio).FullName
 $common=@('--inicio',$Inicio,'--hilos',$Hilos,'--qp',$QP,'--preset','faster','--flujo','--sin-perfil')

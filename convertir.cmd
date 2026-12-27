@@ -1,3 +1,3 @@
 @echo off
-"%~dp0bin\vulkanvvc.exe" %*
+"%~dp0bin\vkcf.exe" %*
 exit /b %ERRORLEVEL%

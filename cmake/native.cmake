@@ -1,0 +1,53 @@
+set(INTERNAL_DIRS
+    core/device
+    core/profiler
+    core/validation
+    core/scheduler
+    compute/motion
+    compute/filters
+    compute/transforms
+    compute/reconstruction
+    compute/temporal
+    codecs/vvc
+    integrations/ffmpeg
+    "${GEN}")
+list(TRANSFORM INTERNAL_DIRS PREPEND "${PROJECT_SOURCE_DIR}/" REGEX "^[a-z]+/")
+target_sources(vvenc PRIVATE
+    core/profiler/trace28.cpp
+    core/scheduler/pool16.cpp
+    compute/motion/bounds.cpp
+    compute/motion/field.cpp
+    compute/motion/multi.cpp
+    compute/motion/resident.cpp
+    compute/motion/tz.cpp
+    compute/filters/filters.cpp
+    compute/reconstruction/recon19.cpp
+    compute/temporal/mctf23.cpp)
+target_include_directories(vvenc PRIVATE ${INTERNAL_DIRS})
+target_link_libraries(vvenc PRIVATE Vulkan::Vulkan)
+target_compile_features(vvenc PRIVATE cxx_std_17)
+target_compile_options(vvenc PRIVATE /GT)
+if(TARGET vvenc_x86_simd)
+  target_include_directories(vvenc_x86_simd PRIVATE ${INTERNAL_DIRS})
+  target_compile_features(vvenc_x86_simd PRIVATE cxx_std_17)
+endif()
+find_path(VVC_NVTX28_INCLUDE nvtx3/nvToolsExt.h HINTS "$ENV{VVC_NVTX_INCLUDE}" "$ENV{CUDA_PATH}/include")
+if(VVC_NVTX28_INCLUDE)
+  target_include_directories(vvenc PRIVATE "${VVC_NVTX28_INCLUDE}")
+  target_compile_definitions(vvenc PRIVATE VVC_HAVE_NVTX28)
+endif()
+
+add_library(vkcf_runtime SHARED core/registry.cpp codecs/vvc/driver.cpp core/profiler/energy.cpp)
+set_target_properties(vkcf_runtime PROPERTIES OUTPUT_NAME vkcf ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+target_compile_definitions(vkcf_runtime PRIVATE VKCF_BUILD)
+target_include_directories(vkcf_runtime PUBLIC include PRIVATE ${INTERNAL_DIRS} ffmpeg/include "${GEN}/src/thirdparty/nlohmann_json/single_include")
+target_link_directories(vkcf_runtime PRIVATE "${PROJECT_SOURCE_DIR}/ffmpeg/lib")
+target_link_libraries(vkcf_runtime PRIVATE Vulkan::Vulkan vvenc avcodec avformat avutil swscale)
+file(GLOB DLLS "${PROJECT_SOURCE_DIR}/ffmpeg/bin/*.dll")
+add_custom_command(TARGET vkcf_runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DLLS} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" VERBATIM)
+
+add_executable(vkcf apps/cli/main.cpp)
+target_link_libraries(vkcf PRIVATE vkcf_runtime)
+add_executable(vkcf_studio WIN32 apps/studio/studio.cpp)
+target_link_libraries(vkcf_studio PRIVATE user32 gdi32 shell32 comctl32 comdlg32)
+set_target_properties(vkcf_studio PROPERTIES OUTPUT_NAME "VKCF-Studio")
