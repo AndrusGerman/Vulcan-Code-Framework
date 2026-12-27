@@ -1,0 +1,109 @@
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include "media.hpp"
+#include <windows.h>
+#include <vkcf/vkcf.h>
+namespace {
+struct Pipe {
+    HANDLE input=nullptr,output=nullptr,process=nullptr;
+    void finish(){
+        if(output){CloseHandle(output);output=nullptr;}
+        if(input){CloseHandle(input);input=nullptr;}
+        if(process)WaitForSingleObject(process,INFINITE);
+    }
+    ~Pipe(){finish();if(process)CloseHandle(process);}
+    void launch(const fs::path& exe,wstring cmd){
+        SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
+        require(CreatePipe(&input,&output,&sa,1<<20)&&SetHandleInformation(output,HANDLE_FLAG_INHERIT,0),"AV2 pipe");
+        STARTUPINFOEXW startup{};startup.StartupInfo.cb=sizeof(startup);
+        startup.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput=input;
+        SIZE_T size=0;InitializeProcThreadAttributeList(nullptr,1,0,&size);
+        vector<unsigned char> attr(size);
+        startup.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr.data());
+        require(InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&size)!=0,"AV2 handles");
+        PROCESS_INFORMATION pi{};
+        bool ok=UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+               &input,sizeof(input),nullptr,nullptr)&&CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,
+               CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&startup.StartupInfo,&pi);
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
+        require(ok,"AV2 companion vkcf-ffmpeg.exe");
+        process=pi.hProcess;CloseHandle(pi.hThread);CloseHandle(input);input=nullptr;
+    }
+    void write(const void* buf,size_t n){
+        auto b=static_cast<const uint8_t*>(buf);
+        while(n){
+            DWORD count=0;
+            require(WriteFile(output,b,DWORD(n),&count,nullptr)&&count,"SVT-AV2 input");
+            b+=count;n-=count;
+        }
+    }
+};
+unsigned number(const wstring& s,unsigned limit){
+    require(!s.empty()&&s.find_first_not_of(L"0123456789")==wstring::npos,"AV2 numeric option");
+    auto n=stoul(s);require(n<=limit,"AV2 out of range");return n;
+}
+}
+int vkcf_av2_main(int argc,wchar_t** argv)try{
+    if(argc<3){
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct]\n";
+        return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
+    }
+    auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
+    if(!fs::is_regular_file(exe))return VKCF_UNSUPPORTED;
+    Options o;
+    o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);o.threads=4;
+    unsigned crf=100,speed=5,lp=3;bool constant=false;
+    for(int i=3;i<argc;++i){
+        wstring k=argv[i];
+        if(k==L"--vk-direct"){o.vkdecode=o.directVk=true;continue;}
+        if(++i==argc)return VKCF_INVALID;
+        wstring value=argv[i];
+        if(k==L"--inicio")o.start=number(value,9999999);
+        else if(k==L"--segundos")o.seconds=number(value,999999);
+        else if(k==L"--preset")speed=number(value,5);
+        else if(k==L"--lp")lp=number(value,6);
+        else if(k==L"--crf"||k==L"--qp"){constant=k==L"--qp";crf=number(value,255);}
+        else if(k==L"--modo"&&value==L"cpu")continue;
+        else return VKCF_UNSUPPORTED;
+    }
+    require(o.dst.extension()==L".ivf"&&!fs::exists(o.dst),"AV2 needs a new .ivf output");
+    Decoder d(o);d.fastInput=true;
+    int w=d.in.v->codecpar->width,h=d.in.v->codecpar->height;
+    require(w>=64&&h>=64&&w<=8192&&h<=8192&&!((w|h)&1),"AV2 dimensions");
+    require(d.in.v->codecpar->color_trc==AVCOL_TRC_UNSPECIFIED||
+            d.in.v->codecpar->color_trc==AVCOL_TRC_BT709,"AV2 file preset supports SDR only");
+    fs::create_directories(o.dst.parent_path());
+    struct Temp {
+        fs::path dir;
+        ~Temp(){error_code ec;fs::remove(dir/L"video.ivf",ec);fs::remove(dir,ec);}
+    };
+    auto dir=o.dst.parent_path()/(L"vkcf-av2-"+to_wstring(Clock::now().time_since_epoch().count()));
+    require(fs::create_directory(dir),"AV2 temporary directory");
+    Temp cleanup{dir};
+    auto tmp=dir/L"video.ivf";
+    wstring cmd=L"\""+exe.wstring()+L"\" -nostdin -v error -f rawvideo -video_size "+to_wstring(w)+L"x"+to_wstring(h)+
+        L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
+        L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
+        (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+L" -f ivf \""+tmp.wstring()+L"\"";
+    Pipe pipe;
+    pipe.launch(exe,cmd);
+    vector<int16_t> pixels(size_t(w)*h*3/2);
+    vvencYUVBuffer frame{};
+    size_t pos=0;
+    for(int k=0;k<3;++k){
+        auto& p=frame.planes[k];
+        p.width=p.stride=w>>(k!=0);p.height=h>>(k!=0);
+        p.ptr=pixels.data()+pos;pos+=size_t(p.width)*p.height;
+    }
+    const auto goal=llround(av_q2d(d.in.fps)*o.seconds);
+    while((!goal||d.n<goal)&&d.next(&frame))pipe.write(pixels.data(),pixels.size()*2);
+    pipe.finish();
+    DWORD rc=1;
+    require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n&&(!goal||goal==d.n),"SVT-AV2 incomplete");
+    ifstream file(tmp,ios::binary);char header[32]{};
+    require(file.read(header,32)&&!memcmp(header,"DKIF",4)&&!memcmp(header+8,"AV02",4)&&fs::file_size(tmp)>44,"Invalid AV2 IVF");
+    file.close();fs::rename(tmp,o.dst);
+    cout<<"SVT-AV2 CPU | "<<d.n<<" frames | direct_vk_frames="<<d.directFrames<<" | IVF video only\n";
+    return VKCF_OK;
+}catch(const exception& e){cerr<<e.what()<<endl;return VKCF_FAILED;}

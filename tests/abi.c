@@ -6,11 +6,11 @@ int main(int argc, char **argv) {
     vkcf_job_v1 j={0};
     CHECK(vkcf_abi_version()==VKCF_ABI_VERSION);
     CHECK(vkcf_has_codec("vvc") && vkcf_has_codec("H266"));
-    CHECK(!vkcf_has_codec("av2") && !vkcf_has_codec(NULL));
+    CHECK(!vkcf_has_codec("unknown") && !vkcf_has_codec(NULL));
     CHECK(vkcf_encode_file(NULL)==VKCF_INVALID);
     CHECK(vkcf_encode_file(&j)==VKCF_INVALID);
     j.struct_size=sizeof(j);
-    j.codec="av2";
+    j.codec="unknown";
     CHECK(vkcf_encode_file(&j)==VKCF_UNSUPPORTED);
     j.codec="vvc";
     CHECK(vkcf_encode_file(&j)==VKCF_INVALID);

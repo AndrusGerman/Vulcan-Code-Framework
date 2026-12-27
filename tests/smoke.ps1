@@ -7,8 +7,8 @@ $ff=if(Test-Path "$bin/ffmpeg.exe"){$bin}else{Join-Path $PSScriptRoot '../ffmpeg
 $dir=(New-Item -ItemType Directory -Path $Directorio).FullName
 Push-Location -LiteralPath $dir
 try {
-    & "$bin/vkcf.exe" --codec av2 no.mkv blocked.mkv *> unsupported.log
-    if($LASTEXITCODE -ne 4 -or (Test-Path blocked.*)){throw 'AV2'}
+    & "$bin/vkcf.exe" --codec invalid no.mkv blocked.mkv *> unsupported.log
+    if($LASTEXITCODE -ne 4 -or (Test-Path blocked.*)){throw 'Codec'}
     & "$ff/ffmpeg.exe" -v error -f lavfi -i 'testsrc2=size=528x304:rate=24:duration=4' -pix_fmt yuv420p10le -c:v ffv1 patron.mkv
     if($LASTEXITCODE){throw 'FFmpeg'}
     & "$bin/abi_test.exe" patron.mkv *> abi.log
@@ -26,5 +26,5 @@ try {
         if($id -in 'gpu1','gpu2','prueba ñ'){$v.sha256}
     }
     if(@($hashes|Sort-Object -Unique).Count -ne 1){throw 'C ABI / CLI'}
-    Write-Output 'OK: AV2, FFmpeg, C ABI (CPU, GPU x2), CLI, Studio, ffprobe'
+    Write-Output 'OK: codec, FFmpeg, C ABI (CPU, GPU x2), CLI, Studio, ffprobe'
 } finally {Pop-Location}

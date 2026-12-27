@@ -1,11 +1,18 @@
-# AV2 · ranura reservada
+# SVT-AV2 · Windows x64
 
-El registro de `core/registry.cpp` publica `av2` sin función de entrada. `vkcf_has_codec("av2")` devuelve cero y ambas rutas de ejecución devuelven `VKCF_UNSUPPORTED` antes de abrir archivos. Esta versión no enlaza SVT-AV2.
+La compilación personalizada de FFmpeg contiene el codificador libsvtav2. El adaptador de archivos usa las bibliotecas compartidas de FFmpeg para decodificar y entrega vídeo planar a diez bits al proceso de SVT-AV2 por una tubería. No escribe archivos YUV temporales. Mueve el IVF al nombre de destino sólo si la entrada se procesó por completo, el proceso terminó correctamente y la cabecera es DKIF/AV02.
 
-## Contrato para incorporar un segundo motor
+```powershell
+./bin/vkcf.exe --codec av2 entrada.mkv prueba.ivf --inicio 0 --segundos 4 --preset 5 --crf 100 --lp 3
+./bin/vkcf-ffmpeg.exe -i entrada.mkv -t 4 -c:v libsvtav2 -preset 5 -crf 100 -an otra.ivf
+```
 
-1. Crear un adaptador propio en este directorio. Debe aceptar entradas UTF-8, exponer las capacidades realmente disponibles y definir sus contenedores, profundidad de bits y política de calidad.
-2. Separar la traducción de `vkcf_job_v1` a opciones del backend actual antes de registrar un segundo motor. QP, RD30 y la política de fotogramas de VVenC son específicos de VVC. Versionar cualquier nuevo campo sin cambiar la disposición binaria de la estructura existente.
-3. Enlazar sus fuentes sólo cuando estén configuradas sus dependencias. Evitar que los consumidores de la cabecera pública necesiten cabeceras de ningún códec.
-4. Reutilizar la capa de dispositivo y los kernels cuyas pruebas escalares confirmen la misma semántica. Comprobar por separado referencias, precisión fraccionaria, árboles, costes, cuantización y sintaxis del nuevo estándar.
-5. Exigir decodificación independiente, validación Vulkan y perfiles de calidad y velocidad por códec. Habilitar Studio al terminar esas pruebas. Mantener las regresiones VVC en la misma máquina.
+En el ZIP, omite bin/. La CLI de VKCF admite SDR de cadencia constante y dimensiones pares. El archivo IVF contiene únicamente vídeo. La ruta directa de FFmpeg admite los formatos presentes en su compilación limitada. Para películas AV1 utiliza la CLI de VKCF, que conserva el decodificador de la distribución completa.
+
+- Elige un destino nuevo. El valor predeterminado de --segundos es 4. Con 0 se continúa hasta el final.
+- El preset va de 0 a 5. La velocidad más alta de esta versión corresponde a 5. Los parámetros --crf y --qp admiten índices de 0 a 255. --lp selecciona el nivel de paralelismo de SVT entre 0 y 6.
+- La API de archivo C acepta codec="av2", backend=VKCF_CPU y salida .ivf. Por compatibilidad con la ABI 1 admite QP de 0 a 63 y usa el mínimo entre threads y 6 como nivel de paralelismo. Para CRF utiliza la CLI.
+- La codificación AV2 se ejecuta en CPU. La opción experimental --vk-direct sólo afecta la decodificación y preparación de la entrada. La aceleración de búsqueda de VVC no se aplica a SVT-AV2.
+- El soporte de AV2 aparece en --codecs si se encuentra vkcf-ffmpeg.exe al lado de la DLL. Studio mantiene los perfiles VVC. La API de fotogramas de esta versión devuelve exclusivamente paquetes H.266.
+
+El repositorio conserva las fuentes de [SVT-AV2](https://github.com/AOMediaCodec/SVT-AV2/tree/ccf93dd74c642744a0363e5f1758af1d5dc12099) y sus tres parches para FFmpeg n9.0, junto con LICENSE.md y PATENTS. Para validar la imagen decodificada utiliza avmdec. El número de paquetes IVF puede diferir del de fotogramas mostrados.

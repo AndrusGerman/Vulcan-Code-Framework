@@ -7,7 +7,7 @@ param(
  [ValidateRange(0,9999999)][int]$Inicio=0,
  [ValidateRange(1,86400)][int]$Segundos=60,
  [ValidateRange(1,10)][int]$Rondas=2,
- [double]$Objetivo=92.56,
+ [double]$Objetivo=98.70,
  [switch]$Estricto,
  [switch]$ProbarPool,
  [switch]$ExigirIdentidad
