@@ -1,13 +1,13 @@
 #pragma once
-#include <atomic>
-#include <functional>
-#include <memory>
-#include <mutex>
-// A ticket never extends the lifetime of VVenC pixel buffers. Once the
-// picture is released the producer cancels it or joins an executing job.
+#include "executor.hpp"
 namespace slot28 {
-inline std::atomic<uint64_t> offered{0},ran{0},expired{0},bypassed{0};
-inline std::atomic<bool> draining{true};
+inline vkcf::scheduler::ReadyQueue ready;
+using Ticket=vkcf::scheduler::Ticket;
+inline auto& draining=ready.state->draining;
+inline auto& offered=ready.state->offered;
+inline auto& ran=ready.state->ran;
+inline auto& expired=ready.state->expired;
+inline auto& bypassed=ready.state->bypassed;
 inline std::atomic<unsigned> limit29{4},window29{1},peak29{1},tunes29{0};
 inline void adapt29(double ms){
     unsigned old=window29.load(),next=old;
@@ -18,23 +18,7 @@ inline void adapt29(double ms){
     window29=next;
     limit29=ms>32.?1:ms>20.?2:4;
 }
-struct Ticket {
-    std::mutex gate;
-    std::function<void()> work;
-    void cancel(){
-        std::lock_guard<std::mutex> guard(gate);
-        if(work){work={};++expired;}
-    }
-    bool claim(){
-        std::lock_guard<std::mutex> guard(gate);
-        if(!work||draining.load())return false;
-        ++ran;
-        auto job=std::move(work);work={};
-        job();
-        return true;
-    }
-};
-std::shared_ptr<Ticket> offer(std::function<void()> work);
-void afterSource();
-void reset();
+inline std::shared_ptr<Ticket> offer(std::function<void()> work){return ready.offer(std::move(work),limit29.load());}
+inline void afterSource(){ready.runOne();}
+inline void reset(){ready.reset();}
 }

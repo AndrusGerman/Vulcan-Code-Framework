@@ -88,34 +88,7 @@ unsigned bankMask(){return parent?parent->clients20.load():0;}
 bool resident20(){return gpu&&gpu->input.local;}
 // Keep UHD map submissions on one host thread and one isolated logical
 // device. Only CPU data crosses this boundary. The picture owns the future.
-struct MapQueue25 {
-    std::mutex lock;
-    std::condition_variable cv;
-    std::deque<std::packaged_task<void()>> jobs;
-    bool closed=false;
-    std::thread worker;
-    MapQueue25():worker([this]{
-        for(;;){
-            std::unique_lock<std::mutex> l(lock);
-            cv.wait(l,[&]{return closed||!jobs.empty();});
-            if(jobs.empty())return;
-            auto job=std::move(jobs.front());
-            jobs.pop_front();
-            l.unlock();
-            job();
-        }
-    }){}
-    std::shared_future<void> submit(std::packaged_task<void()> job){
-        auto result=job.get_future().share();
-        {std::lock_guard<std::mutex> l(lock);jobs.emplace_back(std::move(job));}
-        cv.notify_one();
-        return result;
-    }
-    ~MapQueue25(){
-        {std::lock_guard<std::mutex> l(lock);closed=true;}
-        cv.notify_one();worker.join();
-    }
-};
+using MapQueue25=vkcf::scheduler::SerialExecutor;
 static std::unique_ptr<MapQueue25> mapQueue;
 static bool guard27=false;
 bool uhd27=false;
