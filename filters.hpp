@@ -110,7 +110,8 @@ struct Meter {
     void check(int a,int b){++checked;if(a!=b)++errors;}
 };
 inline Meter meters[Size];
-inline bool audit=false;
+inline bool audit=false,group173=false,defer173=false;
+void verify173(Kind k,std::vector<int16_t> data,unsigned x,unsigned y,const int* coeff,unsigned size);
 inline std::atomic<uint64_t> dmvrWinners{0},dmvrVerified{0};
 struct Probe {
     using Clock=std::chrono::steady_clock;

@@ -30,7 +30,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
 static int convertOne(int argc,wchar_t** argv)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
-        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
+        cout<<"vulkanvvc entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--lotes173 128..8192] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
               "  [--cuadros 1..8] [--hilos 16] [--segmentos 1..4] [--preset faster|fast|medium|slow] [--qp 30 | --kbps 4700] [--repetir 1] [--sin-perfil]\n"
               "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--cotas|--cotas-cpu|--verificar-cotas] [--pixeles] [--persistente|--verificar-persistente] [--multi|--verificar-multi] [--autonomo|--verificar-autonomo] [--pool16|--verificar-pool16|--intensivo16|--rapido16|--sprint16|--balance17|--auditar17] [--nivel17 1..3] [--hibrido15|--verificar-hibrido15] [--cache-vram auto|4|6|8|16|32] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
@@ -137,6 +137,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         else if(key=="--segundos")o.seconds=stod(value);
         else if(key=="--segmentos")o.segments=stoi(value);
         else if(key=="--cuadros"){o.frameLimit=stoi(value);require(o.frameLimit>=1&&o.frameLimit<=8,"Cuadros fuera de rango");}
+        else if(key=="--lotes173"){int n=stoi(value);require(n>=128&&n<=8192,"Lotes de 128 a 8192 bloques");o.lotes173=unsigned(n);}
         else if(key=="--nivel17"){o.balance17=stoi(value);require(o.balance17>=1&&o.balance17<=3,"Nivel 17 fuera de rango");}
         else if(key=="--hilos")o.threads=stoi(value);
         else if(key=="--repetir"){o.repeat=stoi(value);repeatExplicit=true;}
@@ -185,6 +186,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     require(!o.retainVk||o.regional10,"--reusar-vk requiere --regional o --investigar");
     require(!o.regional10||(!o.fieldFast&&!o.planner&&!o.scenes&&!o.serialControl&&!o.bitrate),"Regional usa QP fijo y busqueda exacta");
     require(!o.regionalCpu||(o.mode=="cpu"&&!o.fieldME&&!o.bitrate&&!o.tz&&o.segments==1),"Control regional requiere CPU y QP fijo");
+    require(!o.lotes173||(o.balance17&&o.threads>1&&(!o.subpel||o.subpel%3==0)),"--lotes173 requiere Balance, varios hilos y --subpel en multiplos de tres si se fija una cuota");
     if(o.fieldME){
         const bool manual172=o.subpel||o.dmvr||o.transform||o.transform16||o.transform32;
         require((o.mode=="vulkan"||o.mode=="comparar")&&!o.tz&&!o.dynamicMode&&!o.serialControl&&!o.stripes&&!o.frac&&!o.pyramid&&(!manual172||(o.balance17&&!o.fuse))&&!o.alf&&!o.offset&&!o.sao&&o.segments==1,"Campo requiere vulkan o comparar sin otros motores");
@@ -208,7 +210,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     require(o.dst.extension()==".mkv"&&!fs::exists(o.dst)&&!fs::exists(js)&&!fs::exists(csv),"Usa un nombre MKV nuevo sin JSON ni CSV previos");
     fs::create_directories(o.dst.parent_path());
     Scratch temp(o.dst.parent_path());
-    json report={{"version","17.2.0-rc1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
+    json report={{"version","17.3.0-rc1"},{"profile",o.profile},{"preset",o.preset},{"threads",o.threads},{"start_seconds",o.start},
         {"rate",o.bitrate?to_string(o.kbps)+" kbps":"QP "+to_string(o.qp)},{"runs",json::array()}};
     Encoded last;string initial;bool equal=true;
     if(o.segments>1)last=parallelEncode(o,temp.root,report,argc,argv);

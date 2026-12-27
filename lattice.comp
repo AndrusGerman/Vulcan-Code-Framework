@@ -15,6 +15,7 @@ shared SAMPLE tmp[32*37];
 shared int sums[128];
 int pel(int i){return bitfieldExtract(int(data[i>>1]),(i&1)*16,16);}
 int sample10(int p,int i){
+    if(pc.ny>=128u)return pel(p+4+i);
     return int(bitfieldExtract(data[p/2+2+i/3],10*(i%3),10));
 }
 ivec2 offsetAt(int k,int radius,int stepSize){
@@ -29,7 +30,7 @@ void main(){
     int radius=phase==0?pel(3):3-phase;
     int stepSize=phase==0?pel(4):radius;
     int n=phase==0?first:8;
-    int p=8+16*t+b*pel(6),s=262144+64*b;
+    int p=8+16*t+b*pel(6),s=16777216+64*b;
     int outPos=b*(pel(7)!=0?67:3);
     ivec2 center=phase==0?ivec2(pel(p),pel(p+1)):ivec2(data[s],data[s+1]);
     if((pc.phase&1u)!=0u){

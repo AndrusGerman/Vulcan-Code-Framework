@@ -1,6 +1,7 @@
 #pragma once
 #include "pool16.hpp"
 #include "subpel172.hpp"
+#include "lotes173.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -143,7 +144,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::uploaded=filters::reused=0;
     filters::audit=opt.filterAudit||multi13::audit17;
     const unsigned trials172=multi13::balance?(multi13::audit17?96u:8u):0;
-    filters::meters[filters::Subpel].reset(gpu&&opt.subpel?opt.subpel:trials172);
+    lotes173::reset(gpu?opt.lotes173:0,opt.subpel);
+    filters::meters[filters::Subpel].reset(lotes173::capacity?0:gpu&&opt.subpel?opt.subpel:trials172);
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::dmvrWinners=0;filters::dmvrVerified=0;
     filters::meters[filters::SaoAll].reset(gpu&&opt.direct&&coop::stage(4)?opt.dmvr:0);
@@ -162,9 +164,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         raster::inter=false;raster::hierarchical=false;
     }
     raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
-    filters::FlowSession flowSession(raster::overlap&&coop::stage(6));
+    filters::group173=lotes173::capacity && opt.dmvr>=64;
+    filters::defer173=lotes173::capacity && filters::audit;
+    filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
+    std::future<bool> init173;
+    if(lotes173::capacity)init173=std::async(std::launch::async,[]{
+        std::vector<int> unused;
+        return filters::refine({},0,unused);
+    });
     std::future<void> filterInit;
-    if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
+    if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
@@ -251,6 +260,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         else cout<<"Campo "<<fsME.maps<<" mapas, "<<fsME.sends<<" envios, "<<field::seeds.load()<<" predicciones, "<<field::reduced.load()<<" barridos reducidos, "<<field::splits.load()<<" particiones omitidas"<<endl;
     }
     if(filterInit.valid())filterInit.get();
+    if(init173.valid())require(init173.get(),"Inicio de lotes Vulkan");
     auto tz=raster::snapshot();
     if(raster::active){
         cout<<"TZ: "<<tz.grids<<" barridos, "<<tz.candidates<<" candidatos, "<<gridSubmissions<<" envios, "<<tz.audited<<" comprobados, "<<tz.mismatch<<" errores. Histograma:";
@@ -306,6 +316,18 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     }
     auto& policy=filters::stripePolicy;
     auto stripe=filters::stripes;
+    if(lotes173::capacity){
+        require(!filters::stripeErrors && stripe.blocks==lotes173::consumed.load() &&
+            (!filters::audit||filters::stripeChecked==stripe.candidates),"Falló la validación por lotes MCTF");
+        e.report["lotes173"]={{"capacity",lotes173::capacity},{"blocks",stripe.blocks},{"subpel_jobs",3*stripe.blocks},
+          {"candidates",stripe.candidates},{"submissions",stripe.batches},{"checked",filters::stripeChecked.load()},
+          {"ready",lotes173::readyRows.load()},{"late",lotes173::lateRows.load()},
+          {"dmvr_peak",filters::group173?filters::perf.dmvrPeak:0u},
+          {"dmvr_packets",filters::group173?filters::perf.dmvr:0u},
+          {"dmvr_ready",filters::group173?filters::perf.readyDmvr.load():0ull},
+          {"transform_audit_peak",filters::defer173?filters::perf.transformPeak:0u},
+          {"worker_wait_ms",lotes173::waitNs.load()/1e6},{"producer_ms",lotes173::producerNs.load()/1e6}};
+    }
     if(gpu&&opt.stripes){
         cout<<"Franjas "<<stripe.batches<<" bloques "<<stripe.blocks<<" candidatos "<<stripe.candidates<<" errores "<<filters::stripeErrors.load()<<endl;
         require(!filters::stripeErrors&&(!opt.filterAudit||(stripe.batches&&filters::stripeChecked==stripe.candidates)),"Error en franjas MCTF");

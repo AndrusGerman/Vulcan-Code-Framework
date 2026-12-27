@@ -1,4 +1,6 @@
-# VulkanVVC Studio 17.2.0-rc1 · Windows x64
+# VulkanVVC Studio 17.3.0-rc1 · Windows x64
+
+**Lotes 17.3** añade dos opciones al final de la lista. Prueba N2 en 1080p y N3 en 4K. El motor adelanta el refinamiento de una referencia MCTF, agrupa los bloques de DMVR y conserva las decisiones de los perfiles Balance. La auditoría de transformadas se ejecuta en segundo plano. Las transformadas de la conversión normal conservan las dependencias de VVenC. Consulta LOTES-173.md y Lotes173.html. El script banco173.ps1 permite medir con y sin agrupación.
 
 **Rendimiento 17.2** añade refinamiento fraccionario DMVR, ventanas compartidas en MCTF y reutilización de matrices en Vulkan. Balance mantiene una cuota pequeña para estas operaciones y trabaja también en CPU. Consulta RENDIMIENTO-172.md y Rendimiento172.html. Usa validar172.ps1 para contrastar el flujo al aumentar la cuota de GPU.
 
