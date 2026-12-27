@@ -1,13 +1,14 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <chrono>
 #include <algorithm>
 #include <emmintrin.h>
 
 namespace rd30 {
 using Clock=std::chrono::steady_clock;
-inline bool enabled=false,measure=false;
+inline bool enabled=false,measure=false,rotate=false;
 inline uint64_t pairs=0,peerBytes=0,peerJobs=0,dualPending=0;
 inline std::atomic<uint64_t> ctus{0},stalled{0},polls[4]{},elapsed[4]{},changes{0},encodeNs{0},slowest{0};
 inline std::atomic<uint64_t> planNs{0},planWaits{0},reuse{0},tiles{0},related{0},hints{0},same{0},mismatch{0};
@@ -15,7 +16,7 @@ inline uint64_t ns(Clock::time_point since,Clock::time_point until){
     return std::chrono::duration_cast<std::chrono::nanoseconds>(until-since).count();
 }
 inline void reset(bool active,bool profile){
-    enabled=active;measure=profile;
+    enabled=active;measure=profile;rotate=active&&!std::getenv("VVC_STRICT30");
     pairs=peerBytes=peerJobs=dualPending=0;
     ctus=stalled=changes=encodeNs=slowest=planNs=planWaits=reuse=tiles=related=hints=same=mismatch=0;
     for(int i=0;i<4;i++)polls[i]=elapsed[i]=0;

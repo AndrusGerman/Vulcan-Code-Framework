@@ -1,6 +1,8 @@
 # Apply after RD27. No dependency is bypassed by the readiness profiler.
 $path='EncoderLib/EncSlice.cpp'
 $code=Read-ReconSource $path
+# Avoid a full copy of the CTU address vector on every comparison, in all modes.
+$code=Set-HotHook $code 'bool operator!=(CtuTsIterator other) const' 'bool operator!=(const CtuTsIterator& other) const'
 $code=Set-HotHook $code '        auto startedCTU=ctuEncParam->start16;' @'
         if(!resume)ctuEncParam->timing.dep.begin();
         if(::rd30::enabled&&!handle){
@@ -44,4 +46,17 @@ $code=Set-HotHook $code '  xEstimateInterResidualQT(cs, partitioner, ctxStart, &
   }
   xEstimateInterResidualQT(cs, partitioner, ctxStart, &zeroDistortion, (cached19||fromTiles)?parts19:nullptr );
 '@
+Write-ReconSource $path $code
+
+$path='Utilities/NoMallocThreadPool.cpp'
+$code=Read-ReconSource $path
+$code='#include "rd30.hpp"'+[char]10+$code
+$code=Set-HotHook $code '  const bool useHints=(::multi13::balance && (rescheduled || spinning));' @'
+  const bool useHints=(::multi13::balance && (rescheduled || spinning));
+  // The cursor rotates after each task. Every fourth search prioritizes
+  // the oldest picture. Readiness and barriers always have final authority.
+  static thread_local unsigned rotation30=0;
+  const bool takeReady30=useHints && rescheduled && ::rd30::rotate && ((++rotation30&3u)!=0);
+'@
+$code=Set-HotHook $code '    if(priority==0 || (useHints && priority<=bound171 &&' '    if(priority==0 || takeReady30 || (useHints && priority<=bound171 &&'
 Write-ReconSource $path $code

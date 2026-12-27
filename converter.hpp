@@ -372,7 +372,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"adaptive",monitor.govern},{"changes",monitor.changes}};
     if(opt.rd30){
         require(!rd30::mismatch,"RD30 SSE mismatch");
-        e.report["rd30"]={{"pairs",rd30::pairs},{"peer_bytes",rd30::peerBytes},{"peer_jobs",rd30::peerJobs},
+        e.report["rd30"]={{"rotate",rd30::rotate},{"pairs",rd30::pairs},{"peer_bytes",rd30::peerBytes},{"peer_jobs",rd30::peerJobs},
             {"both_pending",rd30::dualPending},{"prediction_reads",rd30::hints.load()},{"same_tile",rd30::same.load()},
             {"sse_built",rd30::tiles.load()},{"sse_reuse",rd30::reuse.load()},{"sse_related",rd30::related.load()},{"errors",rd30::mismatch.load()}};
     }
