@@ -1,4 +1,16 @@
-# VulkanVVC Studio 28.0.0-rc1 · Windows x64
+# VulkanVVC Studio 29.0.0-rc1 · Windows x64
+
+**RD 29 · Compacto** reutiliza la predicción de VVenC al reconstruir bloques sin residuo. El mapa trae costes e identificadores de modo y, en HD, las decisiones del árbol. Los originales y referencias de los mapas usan 10 bits empaquetados en anchos múltiplos de 48. En 4K el motor admite hasta cuatro bandas por espera si hay semáforos de línea temporal. Conserva un segmento, selecciona un destino nuevo y elige RD 29 en Studio. CPU sigue siendo la opción inicial. RD 27 mantiene su protección UHD.
+
+```powershell
+./vulkanvvc.exe entrada.mkv salida.mkv --modo vulkan --rd29 --flujo --segundos 60 --preset faster --qp 30 --hilos 8 --sin-perfil
+./banco29.ps1 -Entrada entrada.mkv -Directorio resultados-nuevos -Segundos 60 -Calidad
+./diagnostico29.ps1 -Directorio controles-nuevos
+```
+
+El banco de v29 compara CPU SIMD, RD28 y RD29 y exige la misma pista de vídeo entre los dos perfiles Vulkan. Los cambios de esta versión se describen en RD-2900.md. La auditoría opcional usa --auditar29. Se conserva --diagnostico28 core, sync, gpu o trace para los perfiles compartidos.
+
+## Perfil anterior
 
 **RD 28 · Compartido** es experimental. Usa un único dispositivo para el cálculo Vulkan del codificador. Las reconstrucciones UHD se ejecutan en la cola del preanálisis, exclusivamente después de un análisis de originales y mientras siga llegando vídeo. VVenC usa su implementación local cuando falta el resultado. El límite de cuatro tareas pendientes evita acumular referencias prestadas. La interfaz conserva CPU optimizada como opción inicial. En RD28 elige un único segmento. La decodificación por hardware es independiente del dispositivo de cálculo.
 
