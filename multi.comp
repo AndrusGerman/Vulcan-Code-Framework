@@ -108,6 +108,14 @@ void main(){
     if(lane==0u){
         uint sad=0u;
         for(int i=0;i<64;i++)sad+=costs[i];
-        maps[r*a[1]+id]=uvec2(uint(vector.x+32)+64u*uint(vector.y+32),sad);
+        uint xy=uint(vector.x+32)+64u*uint(vector.y+32);
+        if(a[3]!=0u){
+            // Decision hints on adjacent source frames, never a reconstructed SAD.
+            uint mean=(sad&0xffffffu)/uint(size.x*size.y/2);
+            uint speed=uint(max(abs(vector.x),abs(vector.y)));
+            uint level=mean<=9u&&speed<=3u?3u:mean<=24u&&speed<=12u?2u:mean<=52u?1u:0u;
+            xy|=level<<16;
+        }
+        maps[r*a[1]+id]=uvec2(xy,sad);
     }
 }

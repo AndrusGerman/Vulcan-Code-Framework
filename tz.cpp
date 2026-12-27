@@ -410,13 +410,21 @@ bool fiberPicture(int poc){
     return multi13::laneReady.load()&&(pool16::stress||audit||poc%8==0);
 }
 bool chooseDevice(unsigned bucket,int poc){
-    if(pool16::capacity)return pool16::attached()&&(audit||pool16::stress||poc%32==0||bucket>=2);
+    if(pool16::capacity){
+        if(!pool16::attached())return false;
+        if(audit||pool16::stress)return true;
+        // Admit probes even after saturation. Avoid issuing a new request
+        // when parking it could exhaust the independent context pool.
+        if(pool16::outstanding.load()*4>=pool16::capacity*3)return false;
+        if(poc%32==0)return true;
+        if(bucket<2)return false;
+    }
     auto& h=latency[bucket];
     const auto cpu=h.cpu.load(std::memory_order_relaxed);
     const auto gpu=h.gpu.load(std::memory_order_relaxed);
     // Retain periodic paired bursts so changes to clock rates and load
     // can reverse a prior CPU preference.
-    if(!audit&&cpu&&h.completed.load()>=8&&gpu>cpu&&poc%32!=0){
+    if(!audit&&cpu&&h.completed.load()>=8&&gpu>cpu*(pool16::capacity?std::max(1u,pool16::capacity/2):1u)&&poc%32!=0){
         ++h.routedCPU;
         return false;
     }
@@ -425,6 +433,7 @@ bool chooseDevice(unsigned bucket,int poc){
 bool eligible(unsigned count,int poc){
     if(!dense||trace::active||audit)++distribution[count<128?0:count<256?1:count<512?2:count<1024?3:count<2048?4:5];
     if(multi13::shared15&&!multi13::laneReady.load())return false;
+    if(pool16::capacity&&!pool16::attached())return false;
     if(count<threshold || count>32768 || (limit&&accepted.load(std::memory_order_relaxed)>=limit))return false;
     // Keep other VVenC workers productive while the GPU consumes a batch.
     if(!audit && inflight.load(std::memory_order_relaxed)>=slots*std::min(8u,batchLimit)){

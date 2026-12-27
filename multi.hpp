@@ -15,7 +15,11 @@ struct Stats {
  bool local=false,failed=false;
 };
 inline bool active=false,audit=false,autonomous=false;
-inline bool shared15=false;
+inline bool shared15=false,rapid=false;
+inline std::atomic<uint64_t> shortcut{0},reuseMerge{0},prunedSplits{0},peakWork{0};
+void ahead(int poc,Plane org);
+unsigned action(int poc,int x,int y,int width,int height,int* vx=nullptr,int* vy=nullptr);
+inline std::atomic<uint64_t> seeds{0},intraSkips{0};
 inline unsigned queueCount=0;
 inline bool warm=false;
 inline std::atomic<bool> laneReady{false};

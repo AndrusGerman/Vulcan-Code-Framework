@@ -28,6 +28,10 @@ struct Map {
 };
 struct Entry {std::atomic<int> owner{-1};std::shared_ptr<Map> map;};
 Entry entries[64];
+// Separate source-frame hints from reference-validated reconstructed maps.
+std::shared_ptr<Map> plans[128];
+Image prior;
+uint64_t generation=0;
 std::mutex mu;
 std::condition_variable ready;
 std::deque<Job> queue;
@@ -69,7 +73,7 @@ struct Cache {
         auto dest=static_cast<uint32_t*>(e.input.ptr);
         const auto planeBytes=j.org->data.size()*2;
         head[0]=uint32_t(pixels*3/4);
-        head[1]=m.offsets[5];
+        head[1]=m.offsets[5];head[3]=rapid?1u:0u;
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
@@ -188,6 +192,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     ++v.calls;v.blocks+=total;
     ++stats.batches;stats.refs+=m->n;stats.peak=std::max<uint64_t>(stats.peak,m->n);
     stats.grids+=total;
+    if(total>peakWork.load())peakWork=total;
     if(audit)for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i++){
         if(i%127!=0&&i+1!=n)continue;
         ++stats.checked;
@@ -231,6 +236,10 @@ void loop(){
             auto job=std::move(queue.front());queue.pop_front();lock.unlock();
             auto m=run(e,cache,job);
             if(stats.errors)break;
+            if(rapid){
+                std::atomic_store(&plans[(unsigned(m->poc)/2)%128],m);
+                continue;
+            }
             if(shared15&&!audit&&stats.batches%16==0){
                 // Compare paired scan savings with host work, excluding the GPU wait.
                 const int64_t gain=regional::plain.load()-regional::seeded.load();
@@ -262,13 +271,14 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
     stats={};telemetry={};stop=initialized=false;limit=4;
+    ++generation;seeds=intraSkips=0;shortcut=reuseMerge=prunedSplits=peakWork=0;
     mapInterval=1;bypassedMaps=0;mapChanges=0;
     for(auto& e:entries)e.owner=-1;
     for(auto& d:demand)d=0;
     for(auto& c:hits)c=0;
     late=missing=drops=saved=exact=queries=0;
     worker=std::thread(loop);
-    if(audit){
+    if(audit||rapid){
         std::unique_lock<std::mutex> lock(mu);
         ready.wait(lock,[]{return initialized;});
     }
@@ -284,10 +294,47 @@ void Session::finish(){
     if(!worker.joinable())return;
     {std::lock_guard<std::mutex> lock(mu);stop=true;}
     ready.notify_one();worker.join();
-    queue.clear();recent.clear();
+    queue.clear();recent.clear();prior.reset();
+    for(auto& plan:plans)plan.reset();
     for(auto& e:entries)e.map.reset();
 }
+// The decoder provides independent frame pairs far ahead of the WPP frontier.
+// A full input queue drops only speculative work. No encoder waits for a hint.
+void ahead(int poc,Plane org){
+    if(!rapid||org.w<16||org.h<16||org.w>4096||org.h>2304||
+        (org.w|org.h)&1||size_t(org.w)*org.h>pixels)return;
+    if(!(poc&1)){prior=std::make_shared<Frame>(poc,org);return;}
+    if(!prior||prior->poc!=poc-1||prior->w!=org.w||prior->h!=org.h)return;
+    Job j{std::make_shared<Frame>(poc,org),{prior}};
+    prior.reset();
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        if(queue.size()>=12){++drops;return;}
+        queue.push_back(std::move(j));
+    }
+    ready.notify_one();
+}
+unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
+    if(!rapid||poc<0||x<0||y<0)return 0;
+    thread_local uint64_t gen=0;
+    thread_local std::shared_ptr<Map> cached;
+    int id=poc|1;
+    if(gen!=generation||!cached||cached->poc!=id){
+        gen=generation;
+        cached=std::atomic_load(&plans[(unsigned(id)/2)%128]);
+        if(!cached||cached->poc!=id)return 0;
+    }
+    auto& m=*cached;
+    int shape=w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
+    int bw=widths[shape],bh=heights[shape];
+    int col=(x+w/2)/bw,row=(y+h/2)/bh;
+    if(col>=m.w/bw||row>=m.h/bh)return 0;
+    const auto word=m.data[m.offsets[shape]+row*(m.w/bw)+col].xy;
+    if(vx&&vy){*vx=int(word&63)-32;*vy=int((word>>6)&63)-32;}
+    return word>>16;
+}
 bool claim(int poc){
+    if(rapid)return false;
     if(poc<0)return false;
     auto& owner=entries[unsigned(poc)%64].owner;
     int old=owner.load();
@@ -344,6 +391,7 @@ void schedule(int poc,Plane org,Ref* refs,int n){
     }catch(const std::bad_alloc&){++drops;}
 }
 bool predict(int poc,int ref,int x,int y,int w,int h,int& dx,int& dy,uint32_t& sad){
+    if(rapid)return false;
     ++queries;demand[bucket(ref-poc)].fetch_add(1,std::memory_order_relaxed);
     auto m=std::atomic_load(&entries[unsigned(poc)%64].map);
     if(!m||m->poc!=poc){++late;return false;}

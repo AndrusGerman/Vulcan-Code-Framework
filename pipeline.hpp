@@ -1,6 +1,7 @@
 #pragma once
 #include "media.hpp"
 #include "field.hpp"
+#include "multi.hpp"
 #include <condition_variable>
 #include <thread>
 
@@ -36,6 +37,10 @@ public:
                     auto* p=slots[tail%depth].y;
                     g.unlock();
                     bool ok=d.next(p);
+                    if(ok&&multi13::rapid){
+                        const auto& y=p->planes[0];
+                        multi13::ahead(tail,{y.ptr,y.stride,y.width,y.height});
+                    }
                     if(ok&&field::adaptive){
                         const auto& y=p->planes[0];
                         field::anticipate(int(p->sequenceNumber),y.width,y.height,y.ptr,y.stride);

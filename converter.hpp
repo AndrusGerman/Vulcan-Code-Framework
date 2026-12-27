@@ -102,6 +102,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::autonomous=gpu&&opt.autonomous;
     multi13::shared15=coop::sync15=gpu&&opt.sync15;
     multi13::laneReady=false;
+    multi13::rapid=gpu&&opt.rapid16;
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
     raster::audit=opt.audit||(multi13::autonomous&&opt.verify12);
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
@@ -177,6 +178,10 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     field::Plane ref{prev,p.width,fed-1};
                     field::submit(p.width,p.height,{p.ptr,p.stride,fed},&ref,1);
                 });
+            }
+            if(input&&!pipe&&multi13::rapid){
+                const auto& p=input->planes[0];
+                multi13::ahead(fed,{p.ptr,p.stride,p.width,p.height});
             }
             if(input)++fed;
         }
@@ -311,7 +316,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             }
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
-                e.report["pool16"]={{"groups",pool16::groups.load()},{"max_groups",pool16::maxGroups.load()},{"contexts",pool16::capacity},{"leases",pool16::leases.load()},{"peak",pool16::peak.load()},
+                e.report["pool16"]={{"seeds",multi13::seeds.load()},{"intra",multi13::intraSkips.load()},{"rapid",multi13::rapid},{"shortcuts",multi13::shortcut.load()},{"merge",multi13::reuseMerge.load()},
+                    {"splits",multi13::prunedSplits.load()},{"peak_map_blocks",multi13::peakWork.load()},{"groups",pool16::groups.load()},{"max_groups",pool16::maxGroups.load()},{"contexts",pool16::capacity},{"leases",pool16::leases.load()},{"peak",pool16::peak.load()},
                     {"full",pool16::misses.load()},{"parked",pool16::parked.load()},{"continued",pool16::continued.load()},
                     {"peak_pending",pool16::peakPending.load()},{"migrated",pool16::migrated.load()},{"wins",pool16::wins.load()},{"reused",pool16::reused.load()}};
             }
