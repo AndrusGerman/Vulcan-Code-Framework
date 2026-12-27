@@ -206,7 +206,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
     recon19::compact25=recon19::v22&&opt.policy26<5&&opt.compact25&&d.in.v->codecpar->width%48==0;
-    recon19::isolated25=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
+    const bool uhdGuard27=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
+    recon19::uhd27=uhdGuard27;
+    recon19::isolated25=false;
+#ifdef VVC_TEST_ISOLATED_MAPS
+    recon19::isolated25=uhdGuard27;
+#endif
     recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
@@ -427,7 +432,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     if(recon19::v20){
                         if(recon19::v22){
                             const auto& z=recon19::s22;
-                            e.report["rd22"]={{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
+                            e.report["rd22"]={{"uhd_guard",uhdGuard27&&!recon19::isolated25},{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
                                 {"fallback",z.missed.load()},{"identity",z.direct.load()},{"identity_checked",z.idChecks.load()},
                                 {"cpu_while_pending",z.pending.load()},{"overlap_maps",z.overlap.load()},
                                 {"deferred",z.copies.load()},{"materialized",z.restored.load()},

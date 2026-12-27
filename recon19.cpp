@@ -111,6 +111,8 @@ struct MapQueue25 {
     }
 };
 static std::unique_ptr<MapQueue25> mapQueue;
+static bool guard27=false;
+bool uhd27=false;
 static void initMapDevice(){
     if(rd27){
         gpu=std::make_unique<motionvk::Engine>(false,winner27,sizeof(winner27),false,false,nullptr,0,
@@ -154,7 +156,15 @@ Session::Session(bool use,bool quick,bool check){
     stats.submissions=stats.tiles=stats.upload=stats.download=0;
     stats.prepMs=stats.copyMs=stats.waitMs=stats.deviceMs=0;stats.saved=0;
     timing={};storedW=storedH=0;
+    guard27=false;
     if(!use)return;
+    // Keep VVenC zero-cost reuse, GPU source analysis and MCTF active.
+    // Avoid creating the isolated map device on UHD, even during audit.
+    if(v22 && !isolated25 && uhd27){
+        guard27=true;
+        std::fprintf(stderr,"[rd27] UHD guard: reconstructed reference maps disabled, source RD and MCTF active\n");
+        return;
+    }
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
     try{
@@ -175,7 +185,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     Planes org=frame;
     const int w=org.c[0].w;
     int h=org.c[0].h;
-    if(!enabled||(!past&&!future)||w<8||h<8||w>4096||h>2304||(w|h)&7)return {};
+    if(guard27||!enabled||(!past&&!future)||w<8||h<8||w>4096||h>2304||(w|h)&7)return {};
     for(auto* f:{&frame,past,future})if(f)for(int c=0;c<3;c++){
         const auto& p=f->c[c];
         if(!p.p||p.w!=(c?w/2:w)||p.h!=(c?h/2:h))return {};
