@@ -99,9 +99,8 @@ struct Cache {
         stats.minBudget=std::min(stats.minBudget,free);++stats.checks;
         unsigned n=e.cacheSlots,next=n;
         const auto reloads=stats.reloads-reloadMark;reloadMark=stats.reloads;
-        if(free<(512ull<<20)&&n>4)next=n>16?16:n>8?8:4;
-        else if(live==n&&reloads>=2&&n<(profile?profile:32u)){
-            next=std::min(profile?profile:32u,n>=16?32u:n>=8?16u:8u);
+        next=vkcf::memory::Budget::adapt(free,n,live,reloads,profile?profile:32u);
+        if(next>n){
             if(free<2ull*(256+pixels*3*(next+1))+(512ull<<20)){++stats.denied;return;}
         }
         if(next==n)return;

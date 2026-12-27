@@ -189,7 +189,7 @@ struct Engine {
         if(valid)timer=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,32});
         stats.init+=elapsed(begin);
     }
-    ~Engine(){if(state!=Idle){VkFence f=VkFence(*fence);vkWaitForFences(VkDevice(*device),1,&f,VK_TRUE,UINT64_MAX);}for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
+    ~Engine(){if(state!=Idle){VkFence f=VkFence(*fence);vkWaitForFences(VkDevice(*device),1,&f,VK_TRUE,UINT64_MAX);}}
     int slot(int p)const{return (p%slots+slots)%slots;}
     int upload(int p,const vvenc::PelStorage& frame,int& fresh){
         int s=slot(p);

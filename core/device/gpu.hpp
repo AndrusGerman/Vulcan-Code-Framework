@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "../memory/vram.hpp"
 #include "diagnostic28.hpp"
 #include <vulkan/vulkan.hpp>
 #include <mutex>
@@ -12,36 +13,8 @@ namespace motionvk {
 struct Plane { const int16_t* p; ptrdiff_t pitch; };
 struct Match { uint32_t index,cost; };
 struct Params { uint32_t w,h,block,step; };
-struct Buffer {
-    vk::UniqueDeviceMemory mem;
-    vk::UniqueBuffer buf;
-    void *ptr=nullptr;
-    bool local=false,cached=false;
-    void create(vk::Device dev, vk::PhysicalDevice phys, size_t n, bool readback=false,bool migrate=false){
-        vk::BufferUsageFlags usage=vk::BufferUsageFlagBits::eStorageBuffer;
-        if(migrate)usage|=vk::BufferUsageFlagBits::eTransferSrc|vk::BufferUsageFlagBits::eTransferDst;
-        buf=dev.createBufferUnique({{},n,usage});
-        auto req=dev.getBufferMemoryRequirements(*buf);
-        auto props=phys.getMemoryProperties();
-        auto mask=vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent;
-        int best=-1;
-        for(uint32_t i=0;i<props.memoryTypeCount;i++){
-            auto f=props.memoryTypes[i].propertyFlags;
-            if((req.memoryTypeBits&(1u<<i)) && (f&mask)==mask){
-                best=int(i);
-                if(f & (readback ? vk::MemoryPropertyFlagBits::eHostCached :
-                                    vk::MemoryPropertyFlagBits::eDeviceLocal)) break;
-            }
-        }
-        if(best<0)throw std::runtime_error("memory type");
-        local=bool(props.memoryTypes[best].propertyFlags&vk::MemoryPropertyFlagBits::eDeviceLocal);
-        cached=bool(props.memoryTypes[best].propertyFlags&vk::MemoryPropertyFlagBits::eHostCached);
-        mem=dev.allocateMemoryUnique({req.size,uint32_t(best)});
-        dev.bindBufferMemory(*buf,*mem,0);
-        ptr=dev.mapMemory(*mem,0,n);
-    }
-};
-struct Engine {
+using Buffer=vkcf::memory::Buffer;
+struct Engine : vkcf::memory::Budget {
     vk::UniqueInstance instance;
     diag28::Debug debug;
     diag28::Debug* labels=&debug;
@@ -113,8 +86,8 @@ struct Engine {
     vk::CommandBuffer defaultCmd;
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
-    uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
-    unsigned cacheSlots=0,budgetHeap=0;
+    uint64_t storageBytes=0;
+    unsigned cacheSlots=0;
     double ms=0;
     explicit Engine(bool raster=false,const uint32_t* custom=nullptr,size_t bytes=0,bool narrow=false,bool frames=false,const uint32_t* bw=nullptr,size_t bwBytes=0,Engine* parent=nullptr,size_t slotBytes=0,unsigned requested=0,bool shared15=false,bool localScores=false,bool readback19=false,unsigned range20=0){
         auto start=trace::Clock::now();
@@ -202,27 +175,10 @@ struct Engine {
         stamp(3);
         storageBytes=raster?(frames?(128u<<20):IN):(custom?128u:32u)<<20;
         if(slotBytes){
-            auto props=phys.getMemoryProperties();
-            unsigned heap=0;
-            for(unsigned i=0;i<props.memoryHeapCount;i++)
-                if((props.memoryHeaps[i].flags&vk::MemoryHeapFlagBits::eDeviceLocal)&&props.memoryHeaps[i].size>heapBytes){
-                    heapBytes=props.memoryHeaps[i].size;heap=i;
-                }
-            if(app.apiVersion>=VK_API_VERSION_1_1&&phys.getProperties().apiVersion>=VK_API_VERSION_1_1){
-                for(auto& x:phys.enumerateDeviceExtensionProperties())if(!std::strcmp(x.extensionName.data(),VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)){
-                    vk::PhysicalDeviceMemoryBudgetPropertiesEXT b;
-                    vk::PhysicalDeviceMemoryProperties2 p2;
-                    p2.pNext=&b;phys.getMemoryProperties2(&p2);
-                    budgetHeap=heap;budgetBytes=b.heapBudget[heap];usageBytes=b.heapUsage[heap];break;
-                }
-            }
-            const auto available=budgetBytes?budgetBytes-std::min(budgetBytes,usageBytes):heapBytes/2;
-            cacheSlots=requested?requested:(available>=(2ull<<30)?8u:available>=(1ull<<30)?6u:4u);
-            while(cacheSlots>=4){
-                storageBytes=256+slotBytes*(cacheSlots+1);
-                if(storageBytes<=phys.getProperties().limits.maxStorageBufferRange&&storageBytes+OUT<=available/2)break;
-                cacheSlots-=2;
-            }
+            probe(phys,app.apiVersion);
+            auto choice=plan(remaining(budgetBytes,usageBytes,heapBytes),
+                             phys.getProperties().limits.maxStorageBufferRange,slotBytes,256,OUT,requested);
+            cacheSlots=choice.slots;storageBytes=choice.bytes;
             if(cacheSlots<4)throw std::runtime_error("Insufficient Vulkan cache budget");
         }
         input.create(*dev,phys,storageBytes,false,slotBytes!=0);
@@ -326,19 +282,13 @@ struct Engine {
     }
     // Called only by the owner after dispatch has completed. Never replace
     // a descriptor while command buffers are pending.
-    uint64_t availableNow(){
-        if(!budgetBytes)return heapBytes/2;
-        vk::PhysicalDeviceMemoryBudgetPropertiesEXT b;
-        vk::PhysicalDeviceMemoryProperties2 p;
-        p.pNext=&b;phys.getMemoryProperties2(&p);
-        return b.heapBudget[budgetHeap]-std::min(b.heapBudget[budgetHeap],b.heapUsage[budgetHeap]);
-    }
+    uint64_t availableNow()const{return available(phys);}
     bool resizeCache(unsigned slots,size_t stride){
         const size_t bytes=256+stride*(slots+1);
         if(bytes>phys.getProperties().limits.maxStorageBufferRange)return false;
         Buffer next;
         try{next.create(*dev,phys,bytes,false,true);}catch(const std::exception&){return false;}
-        if(!next.local&&input.local){dev->unmapMemory(*next.mem);return false;}
+        if(!next.local&&input.local)return false;
         // Slot offsets stay identical. Only migrate the common resident range.
         // Host reads from uncached BAR memory can stall the frame worker.
         const auto compute=vk::PipelineStageFlagBits::eComputeShader;
@@ -361,7 +311,6 @@ struct Engine {
         vk::WriteDescriptorSet w[]={{ds,0,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[0]},
             {ds,2,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&bi[1]}};
         dev->updateDescriptorSets(2,w,0,nullptr);
-        if(input.ptr)dev->unmapMemory(*input.mem);
         auto old=std::move(input);
         input=std::move(next);
         storageBytes=bytes;cacheSlots=slots;
@@ -391,13 +340,7 @@ struct Engine {
             std::lock_guard<std::mutex> lock(*queueLock);
             diag28::closeStatus(vkQueueWaitIdle(VkQueue(queue)));
         }
-        if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
-        if(stageOutput.ptr)dev->unmapMemory(*stageOutput.mem);
         std::fprintf(stderr,"[motion-vk] calls=%zu blocks=%zu total_ms=%.3f\n",calls,blocks,ms);
-        dev->unmapMemory(*input.mem);
-        if(!lane20&&output.ptr)dev->unmapMemory(*output.mem);
-        if(bank20.ptr)dev->unmapMemory(*bank20.mem);
-        if(cached20.ptr)dev->unmapMemory(*cached20.mem);
     }
     void run(const std::vector<Plane>& planes,Params p,uint32_t nx,uint32_t ny,std::vector<Match>& result){
         auto start=std::chrono::steady_clock::now();
