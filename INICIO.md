@@ -1,13 +1,15 @@
 # VulkanVVC Studio 24.0.0-rc1 · Windows x64
 
-**MCTF 24 · Anticipado** calcula por adelantado movimiento y mezcla en la RTX. VVenC valida las referencias antes de reutilizar el resultado. Para verificar vectores, métricas y muestras selecciona **MCTF 24 · Auditoría**. En la parte inferior también encontrarás **RD22 N2 + MCTF 24** para probar en 1080p y **RD22 N3 + MCTF 24** para probar en 4K. Estos dos perfiles cambian decisiones de compresión y pueden perder calidad. Consulta SINCRONIA-2400.md.
+**MCTF 24 · Anticipado** calcula por adelantado movimiento y mezcla en la RTX. VVenC valida las referencias antes de reutilizar el resultado. Para verificar vectores, métricas y muestras selecciona **MCTF 24 · Auditoría**. En la parte inferior también encontrarás **RD22 N2 + 24 · 1080p**. Este perfil experimental cambia decisiones de compresión y puede perder calidad.
+
+**Para 4K elige MCTF 24 · Anticipado sin RD22.** En la prueba de Shang-Chi se registró ErrorDeviceLost en la reconstrucción RD22 incluso al desactivar el filtro Vulkan. La versión 24 conserva los perfiles antiguos y omite el acceso combinado N3 en Studio. Consulta SINCRONIA-2400.md.
 
 ```powershell
 ./vulkanvvc.exe entrada.mkv salida.mkv --modo vulkan --mctf24 --flujo --segundos 0 --preset faster --hilos 8 --qp 30
 ./banco24.ps1 -Entrada entrada.mkv -Directorio control24 -Inicio 0 -Segundos 4 -Rondas 2 -Nivel 2 -RD22 -Auditar
 ```
 
-El banco requiere PowerShell 7. Elige un directorio nuevo y un intervalo de vídeo disponible. Para 4K usa -Nivel 3. Se recomienda usar los dos controles de esta compilación, que comparten la cola Vulkan con RD22. El parámetro opcional -Control23 permite pasar la ruta al ejecutable original de la v23, con sus DLL al lado. El perfil combinado de esa compilación anterior registró un fallo ErrorDeviceLost en 4K. El banco guarda cada pasada con su SHA-256 y separa los controles de calidad original y RD22.
+El banco requiere PowerShell 7. Elige un directorio nuevo y un intervalo de vídeo disponible. En 4K omite -RD22 y -Nivel. Se recomienda usar los dos controles de esta compilación, que comparten la cola Vulkan con RD22. El parámetro opcional -Control23 permite pasar la ruta al ejecutable original de la v23, con sus DLL al lado. El perfil combinado de esa compilación anterior registró un fallo ErrorDeviceLost en 4K. El banco guarda cada pasada con su SHA-256 y separa los controles de calidad original y RD22.
 
 **MCTF 23 · Vulkan** y **MCTF 23 · Auditoría** siguen disponibles. La opción predeterminada sigue siendo CPU. Para comparar, usa el mismo preset, QP, número de hilos y decodificador en ambas pasadas. El filtro temporal conserva la selección de fotogramas de VVenC. En algunas escenas el codificador puede omitirlo. La auditoría ejecuta las dos rutas y comprueba vectores, métricas y muestras, así que tarda más.
 
