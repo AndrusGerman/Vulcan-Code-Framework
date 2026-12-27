@@ -145,7 +145,7 @@
         if(pass!=::regional::epoch){pass=::regional::epoch;sequence=0;}
         if(hinted)++sequence;
         Result best{};
-        if(::bounds::enabled||::regional::pixels||(::multi13::active&&!::multi13::audit)||(::resident12::active&&!::resident12::audit)){
+        if(::bounds::enabled||::regional::pixels||(::multi13::active&&!::multi13::audit&&!::multi13::shared15)||(::resident12::active&&!::resident12::audit)){
           best=evaluate(hinted,dx,dy,startCost);
           if(::regional::pixels)::regional::actual.add(counted);
           if(prune){::bounds::skip+=skipped;::bounds::skippedLanes+=lanes;}

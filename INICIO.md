@@ -1,4 +1,6 @@
-# VulkanVVC Studio 14.0.0 · Windows x64
+# VulkanVVC Studio 15.0.0 · Windows x64
+
+**Híbrido 15** activa la delegación por latencia. **Comparar híbrido 15** verifica el resultado contra SIMD. Para procesar una lista de conversiones sin cerrar el dispositivo entre trabajos utiliza --cola15. Consulta SINCRONIA-1500.md y sincronia15.ps1 para medir también CPU regional.
 
 **Autónomo · Auto** revisa la VRAM durante la conversión y decide cuántas cuadrículas TZ completas enviar. **Autónomo · 16** y **Autónomo · 32** solicitan una reserva inicial mayor. **Comparar autónomo** contrasta el resultado con CPU SIMD. Consulta AUTONOMO-1400.md y autonomo.ps1 para contrastar también con CPU regional.
 

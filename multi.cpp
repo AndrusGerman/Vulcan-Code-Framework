@@ -1,4 +1,5 @@
 #include "multi.hpp"
+#include "regional.hpp"
 #include "gpu.hpp"
 #include <thread>
 #include <deque>
@@ -221,6 +222,8 @@ void loop(){
         {std::lock_guard<std::mutex> lock(mu);initialized=true;}
         ready.notify_all();
         Cache cache;
+        int64_t previousGain=0;
+        double previousUpload=0;
         for(;;){
             std::unique_lock<std::mutex> lock(mu);
             ready.wait(lock,[]{return stop||!queue.empty();});
@@ -228,6 +231,16 @@ void loop(){
             auto job=std::move(queue.front());queue.pop_front();lock.unlock();
             auto m=run(e,cache,job);
             if(stats.errors)break;
+            if(shared15&&!audit&&stats.batches%16==0){
+                // Compare paired scan savings with host work, excluding the GPU wait.
+                const int64_t gain=regional::plain.load()-regional::seeded.load();
+                const double host=telemetry.upload+telemetry.download;
+                const unsigned old=mapInterval.load();
+                const bool wins=double(gain-previousGain)*64.0>(host-previousUpload)*1e6;
+                const unsigned next=wins?std::max(1u,old/2):std::min(8u,old*2);
+                if(next!=old){mapInterval=next;++mapChanges;}
+                previousGain=gain;previousUpload=host;
+            }
             auto& entry=entries[unsigned(m->poc)%64];
             std::atomic_store(&entry.map,std::move(m));
         }
@@ -249,6 +262,7 @@ Session::Session(bool on,bool verifyMode,unsigned policy,int w,int h){
     if(!on)return;
     pixels=size_t((w+127)/128*128)*((h+127)/128*128);
     stats={};telemetry={};stop=initialized=false;limit=4;
+    mapInterval=1;bypassedMaps=0;mapChanges=0;
     for(auto& e:entries)e.owner=-1;
     for(auto& d:demand)d=0;
     for(auto& c:hits)c=0;
@@ -277,7 +291,9 @@ bool claim(int poc){
     if(poc<0)return false;
     auto& owner=entries[unsigned(poc)%64].owner;
     int old=owner.load();
-    return old<poc&&owner.compare_exchange_strong(old,poc);
+    if(old>=poc||!owner.compare_exchange_strong(old,poc))return false;
+    if(shared15&&unsigned(poc)%mapInterval.load()!=0){++bypassedMaps;return false;}
+    return true;
 }
 void schedule(int poc,Plane org,Ref* refs,int n){
     if(!n){entries[unsigned(poc)%64].owner=-1;return;}

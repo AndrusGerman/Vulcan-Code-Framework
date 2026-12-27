@@ -99,6 +99,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::fastRaster=(opt.tz||opt.fastRaster)&&(gpu||!opt.serialControl);
     raster::dense=gpu&&opt.dense;raster::inter=gpu&&opt.inter;raster::resident=gpu&&(opt.frameCache||opt.continuous||opt.persistent12);
     multi13::autonomous=gpu&&opt.autonomous;
+    multi13::shared15=coop::sync15=gpu&&opt.sync15;
+    multi13::laneReady=false;
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
     raster::audit=opt.audit||(multi13::autonomous&&opt.verify12);
     raster::perPicture=coop::enabled?opt.pictureQuota:opt.perPicture;
@@ -131,18 +133,18 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
     if(multi13::autonomous){
-        multi13::quota=2;multi13::adjustments=0;
+        multi13::quota=multi13::shared15?8:2;multi13::adjustments=0;
         raster::perPicture=2;raster::threshold=1024;raster::limit=0;raster::slots=1;
         raster::inter=false;raster::hierarchical=false;
     }
     raster::overlap=gpu&&opt.batched;raster::prefixWork=0;
     filters::FlowSession flowSession(raster::overlap&&coop::stage(6));
-    raster::Session scheduler;
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
+    raster::Session scheduler;
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
     Encoded e;e.raw=raw;
@@ -304,6 +306,17 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     {"denied",z.denied},{"original_raw",z.original},{"original_sent",z.packed},
                     {"reused_sads",z.reusedSads},{"final_quota",multi13::quota.load()},{"adjustments",multi13::adjustments.load()},{"tz_batches",gridSubmissions},{"tz_grids",tz.grids},
                     {"tz_candidates",tz.candidates},{"tz_checked",tz.audited}};
+            }
+            if(multi13::shared15){
+                require(multi13::laneReady&&!tz.failed&&coop::suspended==coop::resumed.load(),"Error de coordinacion TZ");
+                json bands=json::array();
+                for(const auto& h:raster::latency)
+                    bands.push_back({{"cpu_ns",h.cpu.load()},{"gpu_ns",h.gpu.load()},{"samples",h.sampled.load()},
+                        {"completed",h.completed.load()},{"cpu_selected",h.routedCPU.load()}});
+                e.report["sync15"]={{"shared_device",true},{"warm",multi13::warm},{"queues",multi13::queueCount},
+                    {"map_interval",multi13::mapInterval.load()},{"map_changes",multi13::mapChanges},{"maps_skipped",multi13::bypassedMaps.load()},
+                    {"copies",z.transfers},{"suspended",coop::suspended.load()},{"resumed",coop::resumed.load()},
+                    {"filters",coop::tzHelp.load()},{"blocked_ms",coop::blockedNs.load()/1e6},{"bands",bands}};
             }
             cout<<"Multi "<<z.slots<<" plazas, "<<z.batches<<" envios, "<<z.reuse<<" reutilizaciones, "<<regional::hits.load()<<" predicciones."<<endl;
         }

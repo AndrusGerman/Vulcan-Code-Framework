@@ -324,5 +324,7 @@ $a=$v.autonomous
 if(!$r.identical -or $v.sha256 -ne $hashDirect -or !$a.tz_checked -or $a.tz_checked -ne $a.tz_candidates -or
    !$a.reused_sads -or !$a.budget_polls -or $a.original_sent -ge $a.original_raw -or $v.multi.errors -or
    $v.multi.submissions+$a.tz_batches+$a.copy_batches -ne $v.gpu.batches){throw 'Verificacion autonoma'}
+& "$root/sincronia15.ps1" -Entrada $src -Directorio "$dir/sync15" -Hilos 4 -Segundos 2 -Auditar
+if($LASTEXITCODE){throw 'Cola hibrida'}
 $global:LASTEXITCODE=0
 "OK. Resultados en $dir"

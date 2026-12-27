@@ -19,6 +19,8 @@ inline bool shared15=false;
 inline unsigned queueCount=0;
 inline bool warm=false;
 inline std::atomic<bool> laneReady{false};
+inline std::atomic<unsigned> mapInterval{1},bypassedMaps{0};
+inline unsigned mapChanges=0;
 std::shared_ptr<motionvk::Engine> acquire();
 inline unsigned profile=0;
 inline std::atomic<unsigned> quota{2},adjustments{0};
