@@ -1,4 +1,18 @@
-# VulkanVVC Studio 27.0.0-rc1 · Windows x64
+# VulkanVVC Studio 28.0.0-rc1 · Windows x64
+
+**RD 28 · Compartido** es experimental. Usa un único dispositivo para el cálculo Vulkan del codificador. Las reconstrucciones UHD se ejecutan en la cola del preanálisis, exclusivamente después de un análisis de originales y mientras siga llegando vídeo. VVenC usa su implementación local cuando falta el resultado. El límite de cuatro tareas pendientes evita acumular referencias prestadas. La interfaz conserva CPU optimizada como opción inicial. En RD28 elige un único segmento. La decodificación por hardware es independiente del dispositivo de cálculo.
+
+La ruta protegida de RD27 sigue disponible. Un prototipo de RD28 perdió el dispositivo al procesar el final del vídeo antes de introducir el límite anterior. Lee RD-2800.md para conocer las condiciones de la prueba y las limitaciones de estabilidad.
+
+```powershell
+./vulkanvvc.exe entrada.mkv prueba.mkv --modo vulkan --rd28 --flujo --segundos 60 --preset faster --qp 30 --hilos 8 --sin-perfil
+./banco28.ps1 -Entrada entrada.mkv -Directorio banco-nuevo -Segundos 60 -Calidad
+./diagnostico28.ps1 -Directorio validacion-nueva
+```
+
+El diagnóstico requiere PowerShell 7 y VK_LAYER_KHRONOS_validation del SDK Vulkan. Ejecuta por separado core, sync y gpu con un patrón FFV1 de 96 cuadros. Guarda registros y comprueba la identidad de las pistas. Para añadir la captura NVTX, pasa `-Nsight` con la ruta a nsys.exe. La capa de NVIDIA para trazar Vulkan no es necesaria en esta modalidad. Para compilar los marcadores opcionales define VVC_NVTX_INCLUDE con la carpeta que contiene nvtx3/nvToolsExt.h antes de configurar CMake. El paquete ya los incluye.
+
+## Perfiles de v27
 
 **RD 27 · Adaptativo** es experimental. Compara desplazamientos enteros, de medio píxel y de cuarto de píxel. Los bloques complejos conservan más ensayos de VVenC. Se prueban árboles de 32×32 hasta 8×8 sobre referencias reales. **RD 27 · Rápido 4K** cambia la partición mínima y el número de candidatos de fusión en UHD con el preset faster. A 1080p y con los valores predeterminados ambos perfiles aplican los mismos ajustes. **RD 27 · Auditoría** comprueba el cálculo en CPU y reduce mucho la velocidad.
 
