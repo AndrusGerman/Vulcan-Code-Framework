@@ -13,6 +13,7 @@
 using namespace std;
 namespace fs=std::filesystem;
 namespace {
+HWND codec,me,level,lp,avPreset,avDecoder,hint,qualityLabel;
 HWND win,source,dest,mode,decoder,quality,threads,parts,rangeBox,startBox,preset,output,status,bar;
 HFONT normal,bold,title;
 COLORREF bg=RGB(16,24,34),ink=RGB(238,244,251),muted=RGB(171,191,209),mint=RGB(102,232,192);
@@ -23,7 +24,7 @@ wstring smokeInput,smokeOutput;
 bool stopping=false;
 int scale=96;
 int px(int n){return MulDiv(n,scale,96);}
-enum {Open=101,Save,Start,Stop,Folder,Report,Mode,Range};
+enum {Open=101,Save,Start,Stop,Folder,Report,Mode,Range,Codec};
 HWND add(const wchar_t* cls,const wchar_t* text,int x,int y,int w,int h,DWORD style=0,int id=0,HFONT f=nullptr){
     auto c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,px(x),px(y),px(w),px(h),win,
         (HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);
@@ -38,7 +39,8 @@ void button(const wchar_t* s,int x,int y,int w,int id){
     add(L"BUTTON",s,x,y,w,32,BS_OWNERDRAW|WS_TABSTOP,id,bold);
 }
 HWND choice(const wchar_t* caption,int x,int y,int w,initializer_list<const wchar_t*> values,int sel=0,int id=0){
-    label(caption,x,y,w);
+    auto cap=label(caption,x,y,w);
+    if(x==610&&y==245)qualityLabel=cap;
     auto c=add(L"COMBOBOX",L"",x,y+23,w,220,WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,id);
     for(auto v:values)SendMessageW(c,CB_ADDSTRING,0,(LPARAM)v);
     SendMessageW(c,CB_SETCURSEL,sel,0);
@@ -54,16 +56,26 @@ void line(const wstring& msg){
     SendMessageW(output,EM_SETSEL,-1,-1);
     SendMessageW(output,EM_REPLACESEL,0,(LPARAM)(msg+L"\r\n").c_str());
 }
+bool av2(){return indexOf(codec)==1;}
 void refresh(){
     bool idle=!child;
     for(auto c:{source,dest,mode,decoder,quality,threads,rangeBox,preset,startBox})EnableWindow(c,idle);
     for(int id:{Open,Save,Start})EnableWindow(GetDlgItem(win,id),idle);
-    bool allow=idle&&(indexOf(mode)==0||indexOf(mode)==2||(indexOf(mode)>=4&&indexOf(mode)<6));
+    EnableWindow(codec,idle);
+    for(auto c:{mode,decoder,quality,threads,preset})ShowWindow(c,av2()?SW_HIDE:SW_SHOW);
+    for(auto c:{me,level,lp,avPreset,avDecoder}){
+        EnableWindow(c,idle);
+        ShowWindow(c,av2()?SW_SHOW:SW_HIDE);
+    }
+    SetWindowTextW(qualityLabel,av2()?L"Calidad · CRF":L"Calidad · QP");
+    SetWindowTextW(hint,av2()?L"AV2 · SDR de 10 bits · Solo vídeo IVF e informe JSON. Vulkan HME es experimental.":
+        L"Un QP menor conserva más detalle. Varios segmentos reinician la predicción en cada corte.");
+    bool allow=idle&&!av2()&&(indexOf(mode)==0||indexOf(mode)==2||(indexOf(mode)>=4&&indexOf(mode)<6));
     bool bank=indexOf(mode)==6;
     EnableWindow(decoder,idle&&!bank);
-    if(indexOf(mode)==12)SendMessageW(rangeBox,CB_SETCURSEL,0,0);
-    EnableWindow(rangeBox,idle&&!bank&&indexOf(mode)!=12);
-    if(bank){
+    if(!av2()&&indexOf(mode)==12)SendMessageW(rangeBox,CB_SETCURSEL,0,0);
+    EnableWindow(rangeBox,idle&&(av2()||(!bank&&indexOf(mode)!=12)));
+    if(bank&&!av2()){
         if(SendMessageW(decoder,CB_GETCOUNT,0,0)==3)SendMessageW(decoder,CB_ADDSTRING,0,(LPARAM)L"CPU y NVDEC");
         SendMessageW(decoder,CB_SETCURSEL,3,0);
         SendMessageW(rangeBox,CB_SETCURSEL,0,0);
@@ -81,8 +93,8 @@ void setSource(const wstring& file){
     SetWindowTextW(source,file.c_str());
     fs::path p=file, target;
     for(int i=0;i<9999;i++){
-        target=p.parent_path()/(p.stem().wstring()+L".H266"+(i?L"."+to_wstring(i):L"")+L".mkv");
-        bool free=true;
+        target=p.parent_path()/(p.stem().wstring()+(av2()?L".AV2":L".H266")+(i?L"."+to_wstring(i):L"")+(av2()?L".ivf":L".mkv"));
+        bool free=!fs::exists(target);
         for(auto ext:{L".mkv",L".html",L".json",L".csv"})if(fs::exists(fs::path(target).replace_extension(ext)))free=false;
         if(free)break;
     }
@@ -92,15 +104,15 @@ void setSource(const wstring& file){
 void browse(bool save){
     wchar_t path[32768]{};
     OPENFILENAMEW o{sizeof(o)};o.hwndOwner=win;o.lpstrFile=path;o.nMaxFile=32768;
-    o.lpstrFilter=save?L"Matroska\0*.mkv\0":L"Vídeo\0*.mkv;*.mp4;*.mov;*.m4v;*.webm;*.avi\0Todos\0*.*\0";
-    o.lpstrDefExt=L"mkv";o.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?0:OFN_FILEMUSTEXIST);
+    o.lpstrFilter=save?(av2()?L"AV2 IVF\0*.ivf\0":L"Matroska\0*.mkv\0"):L"Vídeo\0*.mkv;*.mp4;*.mov;*.m4v;*.webm;*.avi\0Todos\0*.*\0";
+    o.lpstrDefExt=av2()?L"ivf":L"mkv";o.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?0:OFN_FILEMUSTEXIST);
     if(save){if(GetSaveFileNameW(&o))SetWindowTextW(dest,path);}
     else if(GetOpenFileNameW(&o))setSource(path);
 }
 void launch(){
     fs::path in=text(source),out=text(dest);
-    if(!fs::is_regular_file(in)||!out.is_absolute()||out.extension()!=L".mkv"||out.wstring().find(L'"')!=wstring::npos)
-        throw runtime_error("Selecciona un video y una ruta de salida .mkv.");
+    if(!fs::is_regular_file(in)||!out.is_absolute()||fs::exists(out)||out.extension()!=(av2()?L".ivf":L".mkv")||out.wstring().find(L'"')!=wstring::npos)
+        throw runtime_error("Selecciona un vídeo y un destino nuevo con la extensión del códec.");
     for(auto ext:{L".mkv",L".html",L".json",L".csv"})
         if(fs::exists(fs::path(out).replace_extension(ext)))throw runtime_error("Ya existe el destino o un informe. Elige otro nombre.");
     auto start=text(startBox);
@@ -113,7 +125,17 @@ void launch(){
     const wchar_t* lengths[]={L"4",L"15",L"60",L"0"};
     int m=indexOf(mode);
     if(m<0 || unsigned(m)>=sizeof(modes)/sizeof(*modes))throw runtime_error("Perfil no válido");
-    wstring args=L"\""+exe.wstring()+L"\" \""+in.wstring()+L"\" \""+out.wstring()+L"\" --modo "+modes[m]
+    wstring args;
+    if(av2()){
+        const wchar_t* opts[]={L"cpu",L"auto",L"vulkan",L"auditar"};
+        int selected=indexOf(me);
+        if(selected<0||selected>3)throw runtime_error("Selecciona el modo de búsqueda.");
+        args=L"\""+exe.wstring()+L"\" --codec av2 \""+in.wstring()+L"\" \""+out.wstring()+
+            L"\" --perfil --modo "+opts[selected]+L" --preset "+text(avPreset)+
+            L" --lp "+text(lp)+L" --crf "+text(level)+L" --inicio "+start+
+            L" --segundos "+lengths[indexOf(rangeBox)]+(indexOf(avDecoder)?L" --vk-direct":L"");
+    }else{
+    args=L"\""+exe.wstring()+L"\" \""+in.wstring()+L"\" \""+out.wstring()+L"\" --modo "+modes[m]
         +dec[indexOf(decoder)]+L" --qp "+text(quality)+L" --hilos "+text(threads)+L" --preset "+text(preset)
         +L" --inicio "+start+L" --segundos "+lengths[indexOf(rangeBox)]+L" --segmentos "+text(parts)
         +L" --flujo";
@@ -176,6 +198,7 @@ void launch(){
     if(m==4)args+=L" --piramide 32";
     if(m==5)args+=L" --vram";
     if(m==1)args+=L" --repetir 2";
+    }
     cancelFlag=fs::temp_directory_path()/(L"vv-stop-"+to_wstring(GetCurrentProcessId())+L"-"+to_wstring(GetTickCount64())+L".tmp");
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE writer=nullptr;
     if(!CreatePipe(&reader,&writer,&sa,0))throw runtime_error("Error al crear el canal.");
@@ -189,7 +212,7 @@ void launch(){
     if(!started){CloseHandle(reader);throw runtime_error("No se pudo iniciar el conversor.");}
     child=pi.hProcess;CloseHandle(pi.hThread);last.clear();stopping=false;
     SetWindowTextW(output,L"");line(L"Destino   "+out.filename().wstring());
-    SetWindowTextW(status,m==1?L"Seleccionando perfil y convirtiendo…":L"Convirtiendo a H.266…");
+    SetWindowTextW(status,av2()?L"Convirtiendo a AV2…":m==1?L"Seleccionando perfil y convirtiendo…":L"Convirtiendo a H.266…");
     SendMessageW(bar,PBM_SETMARQUEE,TRUE,30);SetTimer(win,1,150,nullptr);refresh();
 }
 void poll(){
@@ -214,8 +237,11 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
     normal=font(15,400);bold=font(15,600);title=font(32,700);
     label(L"VKCF",28,16,264,45,title);
-    label(L"STUDIO     /     1.1.0-rc1",574,31,190,22,bold);
-    label(L"H.266    ·    Vídeo de 10 bits    ·    Contenedor MKV",30,61,670);
+    label(L"STUDIO     /     2.0.0-preview",574,31,190,22,bold);
+    codec=add(L"COMBOBOX",L"",30,60,330,140,WS_TABSTOP|CBS_DROPDOWNLIST,Codec);
+    for(auto name:{L"VVC / H.266   ·   MKV",L"SVT-AV2   ·   IVF   ·   Experimental"})
+        SendMessageW(codec,CB_ADDSTRING,0,(LPARAM)name);
+    SendMessageW(codec,CB_SETCURSEL,0,0);
     label(L"Origen",30,101,500,20,bold);
     source=edit(30,125,560);button(L"Elegir vídeo",606,122,130,Open);
     label(L"Destino",30,167,500,20,bold);
@@ -228,7 +254,18 @@ void init(){
     label(L"Inicio en segundos",265,313,180);startBox=edit(265,336,187);SetWindowTextW(startBox,L"0");
     threads=choice(L"Hilos",466,313,130,{L"4",L"8",L"12",L"16",L"24",L"32"},1);
     parts=choice(L"Segmentos",610,313,126,{L"1",L"2",L"3",L"4"});
-    label(L"Un QP menor conserva más detalle. Varios segmentos reinician la predicción en cada corte.",30,379,716);
+    auto combo=[](int x,int y,int width,initializer_list<const wchar_t*> opts,int sel){
+        auto c=add(L"COMBOBOX",L"",x,y,width,220,WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL);
+        for(auto name:opts)SendMessageW(c,CB_ADDSTRING,0,(LPARAM)name);
+        SendMessageW(c,CB_SETCURSEL,sel,0);
+        return c;
+    };
+    me=combo(30,268,221,{L"CPU SIMD",L"Automática",L"Vulkan HME",L"Auditar GPU y CPU"},0);
+    avDecoder=combo(265,268,187,{L"CPU",L"Vulkan Video"},0);
+    avPreset=combo(466,268,130,{L"5",L"4",L"3",L"2",L"1",L"0"},0);
+    level=combo(610,268,126,{L"64",L"80",L"100",L"120",L"144",L"160"},2);
+    lp=combo(466,336,130,{L"1",L"2",L"3",L"4",L"5",L"6"},2);
+    hint=label(L"",30,379,716);
     status=label(L"Listo · elige un vídeo o arrástralo a esta ventana",30,420,706,22,bold);
     bar=add(PROGRESS_CLASSW,L"",30,448,706,6,PBS_MARQUEE);
     output=add(L"EDIT",L"Los archivos originales se conservan. Cada salida necesita un nombre nuevo.",30,470,706,96,
@@ -264,6 +301,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
             switch(LOWORD(w)){
             case Open:browse(false);break;
             case Save:browse(true);break;
+            case Codec:
+                if(HIWORD(w)==CBN_SELCHANGE){
+                    if(!text(source).empty())setSource(text(source));else refresh();
+                }
+                break;
             case Mode:refresh();break;
             case Start:if(!child)launch();break;
             case Stop:if(child&&!stopping){
@@ -272,7 +314,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
                 CloseHandle(file);stopping=true;SetWindowTextW(status,L"Cancelando de forma segura…");refresh();
             }break;
             case Folder:case Report:if(!last.empty()){
-                auto file=LOWORD(w)==Folder?last.parent_path():fs::path(last).replace_extension(L".html");
+                auto file=LOWORD(w)==Folder?last.parent_path():fs::path(last).replace_extension(last.extension()==L".ivf"?L".json":L".html");
                 ShellExecuteW(h,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
             }break;
             }return 0;
@@ -299,11 +341,11 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
     DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
     RECT r{0,0,px(766),px(647)};AdjustWindowRect(&r,style,FALSE);
     int width=r.right-r.left,height=r.bottom-r.top;
-    auto h=CreateWindowW(cls.lpszClassName,L"Vulcan Code Framework Studio 1.1.0-rc1",style,(area.right+area.left-width)/2,
+    auto h=CreateWindowW(cls.lpszClassName,L"Vulcan Code Framework Studio 2.0.0-preview",style,(area.right+area.left-width)/2,
         (area.bottom+area.top-height)/2,width,height,nullptr,nullptr,app,nullptr);
     if(!h)return 1;
     int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);
-    if(n==4&&(wstring(args[1])==L"--smoke-rd30"||wstring(args[1])==L"--smoke-rd29"||wstring(args[1])==L"--smoke-rd28"||wstring(args[1])==L"--smoke-rd27"||wstring(args[1])==L"--smoke-rd26"||wstring(args[1])==L"--smoke-mctf25"||wstring(args[1])==L"--smoke-mctf24"||wstring(args[1])==L"--smoke-mctf23"||wstring(args[1])==L"--smoke-rd22"||wstring(args[1])==L"--smoke-rd22-3"||wstring(args[1])==L"--smoke-rd21"||wstring(args[1])==L"--smoke-rd21-3"||wstring(args[1])==L"--smoke-rd20"||wstring(args[1])==L"--smoke-rd20-3"||wstring(args[1])==L"--smoke-rd19"||wstring(args[1])==L"--smoke-rd19-3"||wstring(args[1])==L"--smoke-rd18"||wstring(args[1])==L"--smoke-rd18-3"||wstring(args[1])==L"--smoke-lotes173"||wstring(args[1])==L"--smoke-lotes173-3"||wstring(args[1])==L"--smoke-balance3"||wstring(args[1])==L"--smoke-balance"||wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
+    if(n==4&&(wstring(args[1])==L"--smoke-av2"||wstring(args[1])==L"--smoke-rd30"||wstring(args[1])==L"--smoke-rd29"||wstring(args[1])==L"--smoke-rd28"||wstring(args[1])==L"--smoke-rd27"||wstring(args[1])==L"--smoke-rd26"||wstring(args[1])==L"--smoke-mctf25"||wstring(args[1])==L"--smoke-mctf24"||wstring(args[1])==L"--smoke-mctf23"||wstring(args[1])==L"--smoke-rd22"||wstring(args[1])==L"--smoke-rd22-3"||wstring(args[1])==L"--smoke-rd21"||wstring(args[1])==L"--smoke-rd21-3"||wstring(args[1])==L"--smoke-rd20"||wstring(args[1])==L"--smoke-rd20-3"||wstring(args[1])==L"--smoke-rd19"||wstring(args[1])==L"--smoke-rd19-3"||wstring(args[1])==L"--smoke-rd18"||wstring(args[1])==L"--smoke-rd18-3"||wstring(args[1])==L"--smoke-lotes173"||wstring(args[1])==L"--smoke-lotes173-3"||wstring(args[1])==L"--smoke-balance3"||wstring(args[1])==L"--smoke-balance"||wstring(args[1])==L"--smoke-regional"||wstring(args[1])==L"--smoke-regional-cpu"||wstring(args[1])==L"--smoke-regional-vk"||wstring(args[1])==L"--smoke-trio"||wstring(args[1])==L"--smoke-ctu"||wstring(args[1])==L"--smoke-rtx"||wstring(args[1])==L"--smoke-bank"||wstring(args[1])==L"--smoke"||wstring(args[1])==L"--smoke-stop")){
         if(wstring(args[1])==L"--smoke-rd30"){SendMessageW(mode,CB_SETCURSEL,89,0);refresh();}
         else if(wstring(args[1])==L"--smoke-rd29"){SendMessageW(mode,CB_SETCURSEL,87,0);refresh();}
         else if(wstring(args[1])==L"--smoke-rd28"){SendMessageW(mode,CB_SETCURSEL,85,0);refresh();}
@@ -333,6 +375,11 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR,int show){
         if(wstring(args[1])==L"--smoke-rtx"){SendMessageW(mode,CB_SETCURSEL,7,0);refresh();}
         if(wstring(args[1])==L"--smoke-ctu"){SendMessageW(mode,CB_SETCURSEL,11,0);refresh();}
         if(wstring(args[1])==L"--smoke-trio"){SendMessageW(mode,CB_SETCURSEL,12,0);refresh();}
+        if(wstring(args[1])==L"--smoke-av2"){
+            SendMessageW(codec,CB_SETCURSEL,1,0);
+            SendMessageW(me,CB_SETCURSEL,2,0);
+            SendMessageW(rangeBox,CB_SETCURSEL,3,0);
+        }
         smokeInput=args[2];smokeOutput=args[3];setSource(smokeInput);SetWindowTextW(dest,smokeOutput.c_str());
         SendMessageW(decoder,CB_SETCURSEL,1,0);PostMessageW(h,WM_COMMAND,Start,0);
         if(wstring(args[1])==L"--smoke-stop")PostMessageW(h,WM_COMMAND,Stop,0);

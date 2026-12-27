@@ -118,7 +118,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     }
     pipe.finish();
     DWORD rc=1;
-    require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n&&(!goal||goal==d.n),"SVT-AV2 incomplete");
+    require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n,"SVT-AV2 incomplete");
+    require(!goal||goal==d.n,"Input shorter than requested duration. Use --segundos 0 for the whole input.");
     ifstream file(tmp,ios::binary);char header[32]{};
     require(file.read(header,32)&&!memcmp(header,"DKIF",4)&&!memcmp(header+8,"AV02",4)&&fs::file_size(tmp)>44,"Invalid AV2 IVF");
     file.close();

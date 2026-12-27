@@ -67,7 +67,7 @@ int vkcf_run_w(int argc, wchar_t** argv) try {
         return VKCF_OK;
     }
     if(argc==2 && !wcscmp(argv[1],L"--version")) {
-        std::puts("Vulcan Code Framework 1.1.0-rc1 | ABI 1 | VVC RD30");
+        std::puts("Vulcan Code Framework 2.0.0-preview | ABI 1 | VVC RD30 + AV2 HME");
         return VKCF_OK;
     }
     if(argc==1 || !wcscmp(argv[1],L"--help"))
@@ -92,18 +92,20 @@ int vkcf_encode_file(const vkcf_job_v1* j) try {
     auto c=findCodec(j->codec);
     if(!available(c)) return VKCF_UNSUPPORTED;
     if(!j->input || !*j->input || !j->output || !*j->output ||
-       j->backend>VKCF_VULKAN_RD30 || !j->threads || j->threads>64 || j->qp>63 ||
+       j->backend>VKCF_AV2_AUTO || !j->threads || j->threads>64 || j->qp>(c->run==vkcf_av2_main?255u:63u) ||
        j->start_seconds>=10000000 || j->duration_seconds>=1000000) return VKCF_INVALID;
     if(c->run==vkcf_av2_main){
-        if(j->backend!=VKCF_CPU)return VKCF_UNSUPPORTED;
+        if(j->backend==VKCF_VULKAN_RD30)return VKCF_UNSUPPORTED;
         std::vector<std::wstring> av={cliPath(),std::filesystem::u8path(j->input).wstring(),
             std::filesystem::u8path(j->output).wstring(),L"--qp",std::to_wstring(j->qp),
             L"--inicio",std::to_wstring(j->start_seconds),L"--segundos",std::to_wstring(j->duration_seconds),
+            L"--modo",j->backend==VKCF_AV2_HME?L"vulkan":j->backend==VKCF_AV2_AUTO?L"auto":L"cpu",
             L"--lp",std::to_wstring(j->threads<6?j->threads:6)};
         std::vector<wchar_t*> args;
         for(auto& v:av)args.push_back(v.data());
         return dispatch(c,args);
     }
+    if(j->backend>VKCF_VULKAN_RD30)return VKCF_UNSUPPORTED;
     std::vector<std::wstring> a={cliPath(),std::filesystem::u8path(j->input).wstring(),
         std::filesystem::u8path(j->output).wstring(),L"--modo",j->backend?L"vulkan":L"cpu",
         L"--hilos",std::to_wstring(j->threads),L"--qp",std::to_wstring(j->qp),
