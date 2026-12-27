@@ -1,4 +1,7 @@
 #include <vkcf/vkcf.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
@@ -7,6 +10,19 @@
 
 int vkcf_vvc_main(int, wchar_t**);
 namespace {
+// The host may have a narrow main(), with no CRT _wpgmptr. Resolve the
+// companion CLI relative to this module for segments and profile storage.
+std::wstring cliPath() {
+    HMODULE dll=nullptr;
+    static const wchar_t anchor[]=L"vkcf";
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,anchor,&dll)) throw std::runtime_error("module");
+    std::wstring file(32768,L'\0');
+    const DWORD n=GetModuleFileNameW(dll,file.data(),static_cast<DWORD>(file.size()));
+    if(!n || n>=file.size()) throw std::runtime_error("module path");
+    file.resize(n);
+    return (std::filesystem::path(file).parent_path()/L"vkcf.exe").wstring();
+}
 struct Codec {
     const char* name;
     int (*run)(int,wchar_t**);
@@ -47,7 +63,8 @@ int vkcf_run_w(int argc, wchar_t** argv) try {
     }
     if(argc==1 || !wcscmp(argv[1],L"--help"))
         std::puts("vkcf [--codec vvc] entrada salida.mkv [opciones] | --codecs | --version");
-    std::vector<wchar_t*> args{argv[0]};
+    auto app=cliPath();
+    std::vector<wchar_t*> args{app.data()};
     const Codec* chosen=nullptr;
     for(int i=1;i<argc;++i) {
         if(wcscmp(argv[i],L"--codec")) { args.push_back(argv[i]); continue; }
@@ -68,7 +85,7 @@ int vkcf_encode_file(const vkcf_job_v1* j) try {
     if(!j->input || !*j->input || !j->output || !*j->output ||
        j->backend>VKCF_VULKAN_RD30 || !j->threads || j->threads>64 || j->qp>63 ||
        j->start_seconds>=10000000 || j->duration_seconds>=1000000) return VKCF_INVALID;
-    std::vector<std::wstring> a={L"vkcf",std::filesystem::u8path(j->input).wstring(),
+    std::vector<std::wstring> a={cliPath(),std::filesystem::u8path(j->input).wstring(),
         std::filesystem::u8path(j->output).wstring(),L"--modo",j->backend?L"vulkan":L"cpu",
         L"--hilos",std::to_wstring(j->threads),L"--qp",std::to_wstring(j->qp),
         L"--inicio",std::to_wstring(j->start_seconds),L"--segundos",std::to_wstring(j->duration_seconds),

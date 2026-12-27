@@ -35,7 +35,7 @@ static int convertOne(int argc,wchar_t** argv)try{
               "  [--regional | --regional-cpu | --investigar] [--reusar-vk] [--cotas|--cotas-cpu|--verificar-cotas] [--pixeles] [--persistente|--verificar-persistente] [--multi|--verificar-multi] [--autonomo|--verificar-autonomo] [--pool16|--verificar-pool16|--intensivo16|--rapido16|--sprint16|--balance17|--auditar17] [--nivel17 1..3] [--hibrido15|--verificar-hibrido15] [--cache-vram auto|4|6|8|16|32] [--directo N | --lotes N | --continuo N | --adaptativo N] [--etapas 1..15] [--auditar-directo] [--ajustar-rtx] [--campo | --campo-turbo | --escenas | --plan7] [--energia] [--auditar-campo] [--inter-denso] [--inter] [--inter-vram] [--tz] [--tz-jerarquia] [--tz-lotes 1|2] [--tz-min 512] [--tz-limite 4096] [--tz-imagen 32] [--auditar-tz]\n";
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
-    Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
+    Options o;o.app=fs::absolute(argv[0]);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
     bool selected17=false,qp=false,repeatExplicit=false,directAudit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
