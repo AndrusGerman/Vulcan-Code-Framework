@@ -9,6 +9,7 @@
 #include <vector>
 
 int vkcf_vvc_main(int, wchar_t**);
+int vkcf_worker(int,wchar_t**);
 namespace {
 // The host may have a narrow main(), with no CRT _wpgmptr. Resolve the
 // companion CLI relative to this module for segments and profile storage.
@@ -53,6 +54,7 @@ int vkcf_has_codec(const char* name) {
 int vkcf_run_w(int argc, wchar_t** argv) try {
     if(!argv || argc<1) return VKCF_INVALID;
     for(int i=0;i<argc;i++) if(!argv[i]) return VKCF_INVALID;
+    if(argc>=2 && !wcscmp(argv[1],L"--frames-worker"))return vkcf_worker(argc,argv);
     if(argc==2 && !wcscmp(argv[1],L"--codecs")) {
         for(auto& c:codecs) std::printf("%s\t%s\n",c.name,c.run?"disponible":"reservado");
         return VKCF_OK;

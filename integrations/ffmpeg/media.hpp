@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "../../core/channel.hpp"
 #include <emmintrin.h>
 #include <vvenc/vvenc.h>
 #include <nlohmann/json.hpp>
@@ -30,6 +31,7 @@ inline void check(int rc,const char* what){
     if(rc<0){av_strerror(rc,msg,sizeof(msg));throw runtime_error(string(what)+": "+msg);}
 }
 struct Options{
+    vkcf::Port* port=nullptr;
     fs::path src,dst;
     string mode="comparar",preset="faster";
     int threads=16,kbps=4700,repeat=1,qp=30;
@@ -72,7 +74,15 @@ struct Input{
     AVStream* v=nullptr;
     AVRational fps{};
     int64_t origin=0;
-    explicit Input(const fs::path& name){
+    explicit Input(const fs::path& name,const vkcf_frame_config* frame=nullptr){
+        if(frame){
+            f=avformat_alloc_context();require(f!=nullptr,"Frame format");
+            v=avformat_new_stream(f,nullptr);
+            if(!v){avformat_free_context(f);f=nullptr;throw runtime_error("Frame stream");}
+            v->codecpar->width=frame->width;v->codecpar->height=frame->height;
+            fps={int(frame->fps_num),int(frame->fps_den)};
+            return;
+        }
         check(avformat_open_input(&f,name.u8string().c_str(),nullptr,nullptr),"Abrir");
         check(avformat_find_stream_info(f,nullptr),"Pistas");
         int i=av_find_best_stream(f,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
@@ -103,7 +113,8 @@ struct Decoder{
     bool drain=false;
     double first=-1,decodeMs=0,convertMs=0;
     int n=0;double start;
-    explicit Decoder(const Options& opt):in(opt.src),start(opt.start){
+    explicit Decoder(const Options& opt):in(opt.src,opt.port?&opt.port->channel->config:nullptr),start(opt.start){
+        if(opt.port)return;
         auto cp=in.v->codecpar;
         auto id=cp->codec_id;
         const AVCodec* codec=nullptr;

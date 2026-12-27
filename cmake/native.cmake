@@ -37,7 +37,7 @@ if(VVC_NVTX28_INCLUDE)
   target_compile_definitions(vvenc PRIVATE VVC_HAVE_NVTX28)
 endif()
 
-add_library(vkcf_runtime SHARED core/registry.cpp codecs/vvc/driver.cpp core/profiler/energy.cpp)
+add_library(vkcf_runtime SHARED core/registry.cpp core/frames.cpp codecs/vvc/driver.cpp core/profiler/energy.cpp)
 set_target_properties(vkcf_runtime PROPERTIES OUTPUT_NAME vkcf ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 target_compile_definitions(vkcf_runtime PRIVATE VKCF_BUILD)
 target_include_directories(vkcf_runtime PUBLIC include PRIVATE ${INTERNAL_DIRS} ffmpeg/include "${GEN}/src/thirdparty/nlohmann_json/single_include")

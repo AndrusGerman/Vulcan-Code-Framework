@@ -27,7 +27,7 @@ void verifyOutput(const fs::path& file,int expected,int tracks){
     }
     require(n==expected,"MKV incompleto");
 }
-static int convertOne(int argc,wchar_t** argv)try{
+static int convertOne(int argc,wchar_t** argv,vkcf::Port* port=nullptr)try{
     av_log_set_level(AV_LOG_ERROR);
     if(argc<3){
         cout<<"vkcf entrada.mkv salida.mkv [--modo cpu|vulkan|comparar|auto|banco|trio] [--inicio 0] [--segundos 4] [--tr16 N] [--tr32 N] [--alf N] [--sao-bo N] [--tr8 N] [--sao N] [--dinamico] [--sondeo-clasico] [--piramide N] [--vram] [--fusion] [--franjas N] [--i16] [--subpel N] [--lotes173 128..8192] [--rd30 | --auditar30] [--medir30] [--rd29 | --auditar29] [--rd28 | --auditar28] [--diagnostico28 core|sync|gpu|trace] [--rd27 | --rd27-rapido | --auditar27] [--rd26 | --auditar26] [--politica26 1..4] [--mctf25 | --auditar25 | --rd25 [--compactar25] | --mctf24 | --auditar24 | --mctf23 | --auditar23] [--rd18 | --auditar18 | --rd19 | --rd19-rapido | --auditar19 | --rd20 | --auditar20 | --rd21 | --auditar21 | --rd22 | --auditar22] [--fijo20] [--fuerza20 1..3] [--frac N] [--dmvr N] [--auditar-filtros] [--nvdec | --vk-decode] [--recalibrar | --sin-cache] [--flujo] [--raster-simd] [--control-serie]\n"
@@ -256,6 +256,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     require(!o.frameLimit||(!o.bitrate&&o.frameLimit<=o.threads&&o.segments==1),"Cuadros requiere QP fijo, un segmento e hilos suficientes");
     require(o.segments>=1&&o.segments<=4&&o.segments<=o.threads,"Numero de segmentos incorrecto");
     if(o.fragment||o.segments>1)require(!cmp&&!automatic&&!o.bitrate&&o.repeat==1,"Segmentos requieren --modo cpu o vulkan con --qp fijo");
+    if(port){o.port=port;o.seconds=0;convert(o,o.mode=="vulkan",{});return 0;}
     if(o.fragment)return writeFragment(o);
     auto js=o.dst;js.replace_extension(".json");
     auto csv=o.dst;csv.replace_extension(".csv");
@@ -363,6 +364,16 @@ namespace multi13 {void shutdown27();}
 struct Shutdown27 {
     ~Shutdown27(){raster::shutdown27();filters::shutdown27();multi13::shutdown27();}
 };
+int vkcf_worker_encode(vkcf::Port& port){
+    Shutdown27 shutdown;
+    auto c=port.channel->config;
+    vector<wstring> words={L"vkcf",L"frames.yuv",L"packets.mkv",L"--modo",c.backend?L"vulkan":L"cpu",
+        L"--hilos",to_wstring(c.threads),L"--qp",to_wstring(c.qp),L"--preset",L"faster",L"--flujo",L"--sin-perfil"};
+    if(c.backend)words.emplace_back(L"--rd30");
+    vector<wchar_t*> args;
+    for(auto& a:words)args.push_back(a.data());
+    return convertOne(int(args.size()),args.data(),&port);
+}
 int vkcf_vvc_main(int argc,wchar_t** argv)try{
     struct RestoreLog { int level=av_log_get_level(); ~RestoreLog(){av_log_set_level(level);} } restoreLog;
     diag28::mode="off"; diag28::tracing=false; diag28::compact29=false;

@@ -98,6 +98,7 @@ struct Encoder{
         require(au->payloadUsedSize>0,"Falta cabecera VVC");
     }
 };
+#include "frame_loop.hpp"
 inline json profileReport(){
     const char* names[]={
 #include "labels.inc"
@@ -227,6 +228,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     raster::Session scheduler;
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
+    if(opt.port){serveFrames(*opt.port,enc,gpu);return {};}
     Encoded e;e.raw=raw;
     e.headers.assign(enc.au->payload,enc.au->payload+enc.au->payloadUsedSize);
     ofstream out(raw,ios::binary);
