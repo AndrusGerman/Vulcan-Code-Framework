@@ -1,8 +1,22 @@
-# VulkanVVC Studio 24.0.0-rc1 · Windows x64
+# VulkanVVC Studio 25.0.0-rc1 · Windows x64
+
+Para conservar la salida del codificador de referencia, selecciona **CPU optimizada** o prueba **MCTF 25 · Cola**. Este último mantiene hasta tres búsquedas pendientes en la GPU. **MCTF 25 · Auditoría** repite el cálculo en CPU para comprobar los vectores, las métricas y los píxeles. La auditoría añade trabajo.
+
+**RD 25 · Experimental** combina el filtro con las decisiones rápidas de RD22 en nivel 2 y fuerza 2. Puede perder detalle. Conviene empezar por un tramo y revisar el resultado. En UHD, si se pierde el dispositivo de mapas RD y falla su recuperación, el conversor descarta el vídeo parcial y repite la conversión en CPU desde el principio. Comprueba el campo `fallback25` del JSON. Las auditorías y el banco rechazan esa sustitución. El filtro temporal y ciertos cálculos de coste usan Vulkan. VVenC sigue codificando en CPU. Para una conversión completa usa un segmento y selecciona la duración completa.
+
+```powershell
+./vulkanvvc.exe entrada.mkv prueba.mkv --modo comparar --mctf25 --flujo --segundos 60 --preset faster --hilos 8 --qp 30
+./vulkanvvc.exe entrada.mkv rd.mkv --modo vulkan --rd25 --flujo --segundos 60 --preset faster --hilos 8 --qp 30
+./banco25.ps1 -Entrada entrada.mkv -Directorio control25 -Inicio 0 -Segundos 60 -Rondas 2 -Control24 -RD25 -Auditar -Calidad
+```
+
+El banco necesita PowerShell 7 y una carpeta de destino nueva. Alterna el orden entre rondas, compara hashes por familia y mide VMAF, PSNR y SSIM con FFmpeg al solicitar `-Calidad`. La opción experimental `--compactar25` en la línea de comandos de RD25 empaqueta originales y referencias en anchos múltiplos de 48. Consulta COLA-2500.md para las medidas y límites de esta versión.
+
+## Histórico de la versión 24
 
 **MCTF 24 · Anticipado** calcula por adelantado movimiento y mezcla en la RTX. VVenC valida las referencias antes de reutilizar el resultado. Para verificar vectores, métricas y muestras selecciona **MCTF 24 · Auditoría**. En la parte inferior también encontrarás **RD22 N2 + 24 · 1080p**. Este perfil experimental cambia decisiones de compresión y puede perder calidad.
 
-**Para 4K elige MCTF 24 · Anticipado sin RD22.** En la prueba de Shang-Chi se registró ErrorDeviceLost en la reconstrucción RD22 incluso al desactivar el filtro Vulkan. La versión 24 conserva los perfiles antiguos y omite el acceso combinado N3 en Studio. Consulta SINCRONIA-2400.md.
+**En la versión 24 se recomendó MCTF 24 · Anticipado para 4K.** En la prueba de Shang-Chi se registró ErrorDeviceLost en la reconstrucción RD22 incluso al desactivar el filtro Vulkan. La versión 24 conserva los perfiles antiguos y omite el acceso combinado N3 en Studio. Consulta SINCRONIA-2400.md.
 
 ```powershell
 ./vulkanvvc.exe entrada.mkv salida.mkv --modo vulkan --mctf24 --flujo --segundos 0 --preset faster --hilos 8 --qp 30

@@ -13,6 +13,7 @@ struct Totals {
     double prepMs=0,copyMs=0,waitMs=0,deviceMs=0;
 };
 extern Totals stats;
+inline std::atomic<bool> exhausted25{false};
 inline bool v21=false,v22=false,compact25=false,isolated25=false;
 struct Counts22 {
     std::atomic<uint64_t> missed{0},direct{0},idChecks{0},pending{0},overlap{0},copies{0},restored{0};

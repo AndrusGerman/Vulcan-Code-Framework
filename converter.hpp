@@ -105,6 +105,7 @@ inline json profileReport(){
     for(int i:indices)out.push_back({{"stage",names[i]},{"calls",data[i].calls},{"thread_ms",data[i].ns/1e6},{"percent",100.0*data[i].ns/sum}});
     return out;
 }
+struct RD25Exhausted:std::runtime_error{using std::runtime_error::runtime_error;};
 inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     checkCancel();
     energy::Monitor monitor(opt.energy,gpu&&opt.scenes&&!opt.planner&&opt.energy,opt.threads);
@@ -442,6 +443,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                             {"leaves",r.leaves.load()},{"late",r.late.load()},{"waits",r.waits.load()},{"saved",r.saved},{"copy_ms",r.copyMs},{"device_ms",r.deviceMs},
                             {"wait_ms",r.waitMs},{"prep_ms",r.prepMs},{"matches",r.hits.load()},{"rejected",r.miss.load()},{"pixels",r.samples.load()},
                             {"reuse",r.reuse.load()},{"fast",r.fast.load()},{"errors",r.errors.load()},{"checked",r.checked.load()}};
+                        if(recon19::exhausted25&&!opt.check19&&!opt.audit23&&!opt.audit17&&!opt.filterAudit)
+                            throw RD25Exhausted("RD25: dispositivo perdido tras reintento");
                         if(r.errors)throw runtime_error(string("RD: error en calculo o auditoria ")+e.report["rd19"].dump());
                     }
                     if(rd18::enabled){

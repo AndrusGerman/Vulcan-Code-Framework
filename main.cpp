@@ -261,7 +261,26 @@ static int convertOne(int argc,wchar_t** argv)try{
         }
         string name=trio?three[route]:bench?labels[route]:gpu?"Vulkan":"CPU";
         cout<<name<<" ronda "<<r+1<<endl;
-        last=convert(pass,gpu,temp.root/"video.266");
+        auto started=Clock::now();
+        try{
+            last=convert(pass,gpu,temp.root/"video.266");
+        }catch(const RD25Exhausted& why){
+            if(!gpu||!pass.rd22||pass.mode!="vulkan"||pass.segments!=1)throw;
+            checkCancel();
+            // Never mux samples from a failed device or mix two coding profiles.
+            const double lost=elapsed(started);
+            cerr<<why.what()<<". Repitiendo la conversion completa en CPU SIMD."<<endl;
+            Options cpu;
+            cpu.src=pass.src;cpu.dst=pass.dst;cpu.app=pass.app;cpu.mode="cpu";
+            cpu.threads=pass.threads;cpu.qp=pass.qp;cpu.preset=pass.preset;
+            cpu.start=pass.start;cpu.seconds=pass.seconds;cpu.profile=pass.profile;
+            cpu.pipeline=pass.pipeline;cpu.frameLimit=pass.frameLimit;
+            last=convert(cpu,false,temp.root/"video.266");
+            name="CPU SIMD (recuperacion RD25)";
+            last.report["recovery25"]={{"reason",why.what()},{"lost_ms",lost},
+                {"combined_ms",elapsed(started)},{"restarts",1}};
+            report["fallback25"]=true;
+        }
         last.report["variant"]=name;
         last.report["round"]=r+1;
         if(initial.empty())initial=last.hash;
@@ -287,7 +306,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         }
     }
     if(o.segments==1)report["identical"]=equal;
-    report["backend"]=o.deep25?(o.rd22?"RD22+MCTF25":"MCTF25"):o.overlap24?(o.rd22?"RD22+MCTF24":"MCTF24"):o.mctf23?(o.rd22?"RD22+MCTF23":"MCTF23"):o.rd22?"RD22":o.rd21?"RD21":o.rd20?"RD20":o.rd19?(o.quick19?"RD19Quick":"RD19"):o.rd18?"RD18":o.balance17?"Balance17":o.sprint16?"Sprint16":o.rapid16?"Rapido16":o.pool16?"Pool16":o.sync15?"Hibrido15":o.autonomous?"Autonomo":o.multi?"Multirreferencia":o.persistent12?"Persistente":o.limits?(o.regionalCpu?"Cotas CPU":"Cotas Vulkan"):o.regional10?"Regional":o.regionalCpu?"Regional CPU":o.adaptive9?"Adaptativo":o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
+    report["backend"]=report.value("fallback25",false)?"CPU SIMD (recuperacion RD25)":o.deep25?(o.rd22?"RD22+MCTF25":"MCTF25"):o.overlap24?(o.rd22?"RD22+MCTF24":"MCTF24"):o.mctf23?(o.rd22?"RD22+MCTF23":"MCTF23"):o.rd22?"RD22":o.rd21?"RD21":o.rd20?"RD20":o.rd19?(o.quick19?"RD19Quick":"RD19"):o.rd18?"RD18":o.balance17?"Balance17":o.sprint16?"Sprint16":o.rapid16?"Rapido16":o.pool16?"Pool16":o.sync15?"Hibrido15":o.autonomous?"Autonomo":o.multi?"Multirreferencia":o.persistent12?"Persistente":o.limits?(o.regionalCpu?"Cotas CPU":"Cotas Vulkan"):o.regional10?"Regional":o.regionalCpu?"Regional CPU":o.adaptive9?"Adaptativo":o.continuous?"Continuo":o.batched?"Lotes":o.direct?"Directo":o.planner?"Plan7":o.scenes?"Escenas":o.fieldME?(o.fieldFast?"Campo Turbo":"Campo exacto"):automatic?report["tuning"]["selected"].get<string>():o.tz?"TZ":"MCTF";
     checkCancel();
     auto tmp=temp.root/"output.mkv";
     if(equal){

@@ -129,6 +129,7 @@ Session::Session(bool use,bool quick,bool check){
     s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
     s22.missed=s22.direct=s22.idChecks=s22.pending=s22.overlap=s22.copies=s22.restored=0;
     s22.hits=s22.winners=s22.checked=s22.tus=s22.samples=s22.verified=0;
+    exhausted25=false;
     s22.restarts25=s22.saved25=0;s22.residualMs=0;residualTime={};
     s21.restored=0;
     s21.trees=s21.tested=s21.capacity=0;
@@ -192,6 +193,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     auto calculate=[map=m.get(),org,w,h,count,coeffQP,modes]{
       std::lock_guard<std::mutex> guard(dispatchLock);
       try{
+       if(exhausted25)return;
        if(!gpu)throw std::runtime_error("RD25 unavailable");
        for(;;)try{
         const auto start=trace::Clock::now();
@@ -304,11 +306,12 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         map->done.store(true,std::memory_order_release);
         break;
        }catch(const vk::DeviceLostError&){
-           if(!isolated25||s22.restarts25)throw;
+           if(!isolated25)throw;
+           if(s22.restarts25){exhausted25=true;throw;}
            ++s22.restarts25;
            std::fprintf(stderr,"[rd25] ErrorDeviceLost: rebuilding isolated device and replaying map\n");
            gpu.reset();storedW=storedH=0;
-           initMapDevice();
+           try{initMapDevice();}catch(...){exhausted25=true;throw;}
            // Re-enter the whole map, including table and reference uploads.
        }
       }catch(const std::exception& e){std::fprintf(stderr,"[recon] Vulkan: %s\n",e.what());++stats.errors;}
