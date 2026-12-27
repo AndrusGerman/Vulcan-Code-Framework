@@ -1,4 +1,5 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
+set_property(SOURCE "${LAB}/multi.cpp" "${LAB}/recon19.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/slot28.hpp")
 set_property(SOURCE "${LAB}/mctf23.cpp" "${LAB}/recon19.cpp" "${LAB}/multi.cpp" "${LAB}/tz.cpp" "${LAB}/filters.cpp" "${LAB}/field.cpp" "${LAB}/bounds.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/diagnostic28.hpp")
 find_path(VVC_NVTX28_INCLUDE nvtx3/nvToolsExt.h HINTS "$ENV{VVC_NVTX_INCLUDE}" "$ENV{CUDA_PATH}/include")
 if(VVC_NVTX28_INCLUDE)

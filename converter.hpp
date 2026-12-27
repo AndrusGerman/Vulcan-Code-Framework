@@ -1,5 +1,6 @@
 #pragma once
 #include "diagnostic28.hpp"
+#include "slot28.hpp"
 #include "pool16.hpp"
 #include "subpel172.hpp"
 #include "lotes173.hpp"
@@ -196,6 +197,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::defer173=lotes173::capacity && filters::audit;
     Decoder d(opt);
     mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23,opt.overlap24,opt.deep25);
+    slot28::reset();
+    if(!gpu||!opt.rd28)slot28::draining=true;
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
     filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
@@ -243,6 +246,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pipe)input=pipe->get();
             else if((!goal||fed<goal)&&d.next(enc.buf))input=enc.buf;
             drain=input==nullptr;
+            if(drain)slot28::draining=true;
             if(input&&regional::device&&!opt.persistent12){
                 const auto& p=input->planes[0];
                 schedule.feed(fed,p,[&](const int16_t* prev){
@@ -442,7 +446,9 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                                     "RD28 device or validation failure");
                                 e.report["rd28"]={{"validation",diag28::mode},{"errors",diag28::errors.load()},
                                     {"loader_manifest_issues",diag28::manifestIssues.load()},{"warnings",diag28::warnings.load()},{"devices",diag28::owners.load()},
-                                    {"children",diag28::children.load()},{"queue0_shared",true},{"nvtx_compiled",diag28::nvtxAvailable()},{"reads",recon19::bytes28},
+                                    {"children",diag28::children.load()},{"queue0_shared",true},{"paced_maps",uhdGuard27},
+                                    {"offered",slot28::offered.load()},{"ran",slot28::ran.load()},
+                                    {"cancelled",slot28::expired.load()},{"bypassed",slot28::bypassed.load()},{"nvtx_compiled",diag28::nvtxAvailable()},{"reads",recon19::bytes28},
                                     {"bands",diag28::bands.load()-baseBands28},{"copies",diag28::copies.load()-baseCopies28}};
                             }
                             e.report["rd22"]={{"uhd_guard",uhdGuard27&&!recon19::isolated25&&!recon19::shared28},{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},

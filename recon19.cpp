@@ -1,4 +1,5 @@
 #include "recon19.hpp"
+#include "slot28.hpp"
 #include "gpu.hpp"
 #include "CommonLib/Rom.h"
 #include "multi.hpp"
@@ -54,11 +55,13 @@ struct Map {
     std::vector<uint32_t> scores;
     std::atomic<bool> done{false};
     std::shared_future<void> pending;
-    ~Map(){if(pending.valid())pending.wait();}
+    std::shared_ptr<slot28::Ticket> ticket;
+    ~Map(){if(ticket)ticket->cancel();if(pending.valid())pending.wait();}
 };
 #include "check20.hpp"
 #include "check21.hpp"
 bool protect21(const Map& m,int x,int y,int size){
+    if(m.ticket)return false; // Availability must not change the partition tree.
     if((v22 && y<m.rows*8)||!m.trial||(size!=16&&size!=32)||x<0||y<0||((x|y)&(size-1))||x/32>=m.cols/2||y/32>=m.rows/2)return false;
     if(!m.done.load(std::memory_order_acquire)){
         ++stats.waits;m.pending.wait();
@@ -169,7 +172,7 @@ Session::Session(bool use,bool quick,bool check){
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
     try{
-        if(isolated25||shared28){
+        if(isolated25||(shared28&&!uhd27)){
             mapQueue=std::make_unique<MapQueue25>();
             mapQueue->submit(std::packaged_task<void()>(initMapDevice)).get();
         }else initMapDevice();
@@ -197,6 +200,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     // Adjacent B pictures 1 and 3 share the completed reference at POC 2.
     // Keep the same number of deterministic maps per GOP as RD21.
     const bool trial=v20 && (fixed20 || (v22?((poc&31)==1||(poc&31)==3):(poc&15)==1));
+    if(shared28&&uhd27&&trial&&slot28::draining){++slot28::bypassed;return {};}
     if(v20){
         if(!past||!future)return {};
         // Only extra, bit-exact lookups depend on time. The trial set
@@ -388,7 +392,10 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
       }catch(const std::exception& e){std::fprintf(stderr,"[recon] Vulkan: %s\n",e.what());++stats.errors;}
       catch(...){std::fprintf(stderr,"[recon] unknown error\n");++stats.errors;}
     };
-    if(mapQueue)m->pending=mapQueue->submit(std::packaged_task<void()>(std::move(calculate)));
+    if(shared28&&uhd27){
+        m->ticket=slot28::offer(std::move(calculate));
+        if(!m->ticket)return {};
+    }else if(mapQueue)m->pending=mapQueue->submit(std::packaged_task<void()>(std::move(calculate)));
     else m->pending=std::async(std::launch::async,std::move(calculate)).share();
     return m;
 }

@@ -33,7 +33,7 @@ $code=Set-HotHook $code 'identity22,dx20,dy20,&coded20);' 'identity22,dx20,dy20,
 $code=Set-HotHook $code '        // Optional approximation: only allow a regular merge on upper layers' @'
         // Exact YUV match on the real motion-compensated reference. No coded
         // residual can improve zero distortion. Keep CABAC and merge costs live.
-        if(::recon19::rd27 && cached19 && !skipResidual && cu.mergeFlag &&
+        if(::recon19::rd27 && !::recon19::uhd27 && cached19 && !skipResidual && cu.mergeFlag &&
            !cu.mmvdMergeFlag && cu.mergeType==MRG_TYPE_DEFAULT_N && luma && chroma &&
            numValidComponents==3 && !(sums[0]|sums[1]|sums[2])){
           skip19=true;++::recon19::exact27;

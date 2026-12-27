@@ -1,4 +1,5 @@
 #include "multi.hpp"
+#include "slot28.hpp"
 #include "rd18.hpp"
 #include "regional.hpp"
 #include "gpu.hpp"
@@ -7,6 +8,32 @@
 #include <condition_variable>
 #include <memory>
 #include <unordered_set>
+namespace slot28 {
+static std::mutex lock;
+static std::deque<std::weak_ptr<Ticket>> pending;
+void reset(){
+    std::lock_guard<std::mutex> guard(lock);
+    pending.clear();offered=ran=expired=bypassed=0;draining=false;
+}
+std::shared_ptr<Ticket> offer(std::function<void()> work){
+    auto t=std::make_shared<Ticket>();t->work=std::move(work);
+    std::lock_guard<std::mutex> guard(lock);
+    while(!pending.empty()&&pending.front().expired())pending.pop_front();
+    if(draining||pending.size()>=4){++bypassed;return {};}
+    pending.emplace_back(t);++offered;return t;
+}
+void afterSource(){
+    while(!draining.load()){
+        std::shared_ptr<Ticket> t;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if(pending.empty())return;
+            t=pending.front().lock();pending.pop_front();
+        }
+        if(t&&t->claim())return;
+    }
+}
+}
 namespace multi13 {
 static trace::Vulkan telemetry;
 namespace {
@@ -356,6 +383,7 @@ void loop(){
                 if(rd18::enabled){
                     {std::lock_guard<std::mutex> sync(mu);published18=m->poc;}
                     progress18.notify_all();
+                    if(!slot28::draining)slot28::afterSource();
                 }
                 continue;
             }
