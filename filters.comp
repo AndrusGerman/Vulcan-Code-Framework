@@ -136,6 +136,15 @@ void main(){
         barrier();
         if(lane<104)dst[outBase+lane]=tmp[lane];
     }
+    if(pc.kind==11){
+        int n=w*h+1;
+        for(int k=lane;k<n*n;k+=128){
+            int sum=0;
+            for(int j=0;j<16;j++)sum+=pel(16*(k/n)+j)*pel(16*(k%n)+j);
+            dst[outBase+k]=sum;
+        }
+        return;
+    }
     if(pc.kind==4){
         if(lane<64)tmp[lane]=0;
         barrier();

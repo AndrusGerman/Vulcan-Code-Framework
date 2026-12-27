@@ -12,7 +12,7 @@ if(::multi13::rapid && !isBoundary && !cuECtx.qtEnforced && partitioner.chType==
     const auto height=partitioner.currArea().lumaSize().height;
     auto advice=::multi13::action(slice.poc,pos.x,pos.y,width,height);
     if(::multi13::balance && (bestCU->rootCbf || slice.TLayer<3 ||
-          ::multi13::balance==1 || advice<3))advice=0;
+          ::multi13::balance==1 || advice<2))advice=0;
     if((!::multi13::sprint||slice.TLayer>=2||!bestCU->rootCbf) &&
        (advice>=2 || (advice==1 && width<=32 && height<=32))){
       if(split==CU_QUAD_SPLIT)cuECtx.didQuadSplit=false;
@@ -39,7 +39,7 @@ $text=$text.Insert($text.IndexOf($key)+$key.Length,@'
             if(::multi13::balance && prune){
               // Protect all references and coded residuals. A low temporal
               // difference between originals does not certify a merge mode.
-              prune=::multi13::balance>1 && advice>=3 && slice.TLayer>=3 && !cu->rootCbf;
+              prune=::multi13::balance>1 && advice>=2 && slice.TLayer>=2 && (!cu->rootCbf || (::multi13::balance==3 && advice>=3 && slice.TLayer>=4));
               if(!prune)++::multi13::protectedRD;
             }
             if(prune){
@@ -51,7 +51,7 @@ $start=$text.IndexOf('bool EncCu::xTryIntraMode(')
 $idx=$text.IndexOf('// INTRA MODES:',$start)
 if($idx -lt 0){throw 'Intra decision hook'}
 $text=$text.Insert($idx,@'
-if(!::multi13::balance && ::multi13::rapid && !slice.isIntra() && !slice.isIRAP() && !partitioner.isConsIntra() &&
+if((!::multi13::balance || (::multi13::balance>=2 && slice.TLayer>=3 && bestCU && !bestCU->rootCbf)) && ::multi13::rapid && !slice.isIntra() && !slice.isIRAP() && !partitioner.isConsIntra() &&
        partitioner.chType==CH_L && bestCU && CU::isInter(*bestCU) && cuECtx.bestTU &&
        cuECtx.bestCS && cuECtx.bestCS->cost!=MAX_DOUBLE && bestCU->mergeFlag &&
        ::multi13::action(slice.poc,lumaArea.x,lumaArea.y,lumaArea.width,lumaArea.height)>=2){
@@ -89,7 +89,7 @@ $idx=$text.IndexOf($pattern,$start)
 if($idx -lt 0){throw 'SATD loop hook'}
 $text=$text.Remove($idx,$pattern.Length).Insert($idx,@'
 unsigned limit16=unsigned(mergeCtx.numValidMergeCand);
-  if(!::multi13::balance && ::multi13::sprint && pu.slice->TLayer>=3 && limit16>2){
+  if((!::multi13::balance || ::multi13::balance>=2) && ::multi13::sprint && pu.slice->TLayer>=3 && limit16>2){
     const auto p=pu.lumaPos();
     auto hint=::multi13::action(pu.slice->poc,p.x,p.y,pu.lwidth(),pu.lheight());
     if(hint>=2){limit16=hint>=3?2u:3u;}
@@ -191,7 +191,10 @@ if(!$header.Contains('bool                          useSAO;')){throw 'Picture fl
 $header=$header.Replace('bool                          useSAO;', "bool                          useSAO;`n  bool                          skipAlf16=false;")
 [IO.File]::WriteAllText((Resolve-Path $picture),$header)
 $alf='src/source/Lib/EncoderLib/EncAdaptiveLoopFilter.cpp'
-$filter=Get-Content $alf -Raw
+$filter='#include "filters.hpp"'+"`n"+(Get-Content $alf -Raw)
+$idx=$filter.IndexOf('if( numDistinctBins <= 2 )')
+if($idx -lt 0){throw 'ALF covariance hook'}
+$filter=$filter.Insert($idx,(Get-Content cov17.hpp -Raw)+"`n")
 $key='if( !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers'
 if(!$filter.Contains($key)){throw 'ALF picture hook'}
 $filter=$filter.Replace($key,'if( pic.skipAlf16 || !pic.cs->sps->alfEnabled || ( pic.cs->sps->maxTLayers')

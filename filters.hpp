@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstring>
 namespace filters {
-enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, SaoAll, Size };
+enum Kind { Fraction=1, Dmvr=2, Transform=3, Sao=4, Tr16, Tr32, Alf, Offset, Subpel, SaoAll, Cov17, Size };
 struct StripeStats {
     uint64_t batches=0,blocks=0,candidates=0,peak=0,uploaded=0,read=0,legacy=0;
     bool local=false;

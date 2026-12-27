@@ -36,7 +36,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         return argc==1||wstring(argv[1])==L"--help"?0:1;
     }
     Options o;o.app=fs::path(_wpgmptr);o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);
-    bool qp=false,repeatExplicit=false,directAudit=false;
+    bool selected17=false,qp=false,repeatExplicit=false,directAudit=false;
     for(int i=3;i<argc;i++){
         string key=fs::path(argv[i]).u8string();
         if(key=="--sondeo-clasico"){o.dynamicMode=o.classic=true;continue;}
@@ -62,6 +62,7 @@ static int convertOne(int argc,wchar_t** argv)try{
         if(key=="--escenas"){o.scenes=o.fieldME=o.fieldFast=o.fastRaster=true;continue;}
         if(key=="--reusar-vk"){o.retainVk=true;continue;}
         if(key=="--balance17"||key=="--auditar17"){
+            selected17=true;
             o.pool16=o.sync15=o.autonomous=o.multi=o.persistent12=o.regional10=o.fieldME=o.pipeline=o.fastRaster=true;
             o.sprint16=o.rapid16=true;o.audit17=key=="--auditar17";
             if(!o.balance17)o.balance17=2;
@@ -145,7 +146,7 @@ static int convertOne(int argc,wchar_t** argv)try{
     }
     require(!directAudit||o.direct,"--auditar-directo requiere --directo N, --lotes N o --continuo N");
     require(o.adaptive9||o.stagesMask==15,"--etapas requiere --adaptativo");
-    require(!o.balance17||(o.sprint16&&o.qp>=0&&o.qp<=63),"Usa --nivel17 con --balance17");
+    require(!o.balance17||(selected17&&o.qp>=0&&o.qp<=63),"Usa --nivel17 con --balance17");
     require(!o.rapid16||(o.mode=="vulkan"&&!o.verify12&&!o.stress16&&!o.bitrate&&o.repeat==1),"Rapido16 cambia decisiones y requiere --modo vulkan con QP fijo, sin auditoria exacta");
     if(o.direct)require(o.tzMin==1&&o.perPicture==0&&o.dmvr==(o.tzLimit?unsigned(o.tzLimit):0xffffffffu)&&!o.fuse&&(o.mode=="vulkan"||o.mode=="comparar")&&!o.inter&&!o.hierarchy&&!o.fieldME&&!o.dynamicMode&&!o.sao&&!o.offset&&!o.stripes&&!o.subpel&&!o.alf&&!o.transform&&!o.transform16&&!o.transform32&&!o.pyramid&&!o.frac&&!o.serialControl&&o.segments==1&&o.audit==o.filterAudit,"Directo requiere vulkan o comparar sin otros motores. Usa --auditar-directo para comprobar.");
     require(!(o.stripes&&o.subpel),"Elige --franjas o --subpel");

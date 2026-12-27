@@ -74,7 +74,8 @@ struct Cache {
         auto dest=static_cast<uint32_t*>(e.input.ptr);
         const auto planeBytes=j.org->data.size()*2;
         head[0]=uint32_t(pixels*3/4);
-        head[1]=m.offsets[5];head[3]=sprint?2u:rapid?1u:0u;
+        head[1]=m.offsets[5];head[3]=balance?3u:sprint?2u:rapid?1u:0u;
+        head[31]=quant17;head[32]=m.offsets[5]*m.n;
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
@@ -112,7 +113,10 @@ struct Cache {
                 uint64_t best=~uint64_t(0);
                 for(unsigned s=0;s<e.cacheSlots;s++)if(!pinned[s]){
                     auto& v=slots[s];
-                    const uint64_t score=v.poc<0?0:1ull+v.last+std::min(3u,v.uses/3);
+                    // The look-back reference is read once more and then expires.
+                    // Refreshing it on that final use evicts the next reference.
+                    const uint64_t score=v.poc<0?0:balance?1ull+v.poc:
+                        1ull+v.last+std::min(3u,v.uses/3);
                     if(score<best){best=score;id=s;}
                 }
                 if(id>=e.cacheSlots)throw std::runtime_error("cache capacity");
@@ -132,6 +136,7 @@ struct Cache {
         stats.occupied=std::max<uint64_t>(stats.occupied,(live+1)*j.org->data.size()*3);
     }
 };
+#include "check17.hpp"
 bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
     int shape=0;
     while(shape<4&&id>=m.offsets[shape+1])++shape;
@@ -173,8 +178,9 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     m->n=std::min<int>(engine.cacheSlots,int(j.refs.size()));
     for(int i=0;i<m->n;i++)m->refs[i]=j.refs[i]->poc;
     for(int i=0;i<5;i++)m->offsets[i+1]=m->offsets[i]+(m->w/widths[i])*(m->h/heights[i]);
+    if(balance)for(int i=2;i<=5;i++)m->offsets[i]=m->offsets[1];
     const unsigned n=m->offsets[5],total=n*m->n;
-    if(total*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
+    if((balance?2u:1u)*total*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
     m->data.resize(total);
     auto& v=telemetry;
     auto start=trace::Clock::now();
@@ -189,7 +195,22 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
         m->quiet=100u*votes/m->offsets[1];
     }
     std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
-    if(autonomous)for(auto& r:m->data){
+    if(balance){
+        stats.trials+=4ull*total-static_cast<const uint32_t*>(engine.input.ptr)[33];
+        const auto costs=static_cast<const Result*>(engine.output.ptr)+total;
+        if(audit17)for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i+=127){
+            ++stats.checked;
+            if(!check17(j,r,i,m->data[r*n+i],costs[r*n+i]))++stats.errors;
+        }
+        // A stable secondary reference detects occlusion and periodic motion.
+        if(m->n>1)for(unsigned i=0;i<n;i++){
+            auto& hint=m->data[i].xy;
+            if((hint>>16)>=3 && (m->data[n+i].xy>>16)==0){
+                hint=(hint&4095u)|(1u<<16);
+                ++protectedBlocks;
+            }
+        }
+    }else if(autonomous)for(auto& r:m->data){
         stats.reusedSads+=r.score>>24;
         r.score&=0x00ffffff;
     }
@@ -313,10 +334,16 @@ void ahead(int poc,Plane org){
     if(!(poc&1)){prior=std::make_shared<Frame>(poc,org);return;}
     if(!prior||prior->poc!=poc-1||prior->w!=org.w||prior->h!=org.h)return;
     Job j{std::make_shared<Frame>(poc,org),{prior}};
+    if(balance){
+        if(!recent.empty()&&recent.back()->w==org.w&&recent.back()->h==org.h)
+            j.refs.push_back(recent.back());
+        recent.push_front(prior);
+        while(recent.size()>std::min(12u,limit.load()-1))recent.pop_back();
+    }
     prior.reset();
     {
         std::lock_guard<std::mutex> lock(mu);
-        if(queue.size()>=12){++drops;return;}
+        if(queue.size()>=(balance?24u:12u)){++drops;return;}
         queue.push_back(std::move(j));
     }
     ready.notify_one();
@@ -339,7 +366,7 @@ unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
         if(!cached||cached->poc!=id)return 0;
     }
     auto& m=*cached;
-    int shape=w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
+    int shape=balance?0:w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
     int bw=widths[shape],bh=heights[shape];
     int col=(x+w/2)/bw,row=(y+h/2)/bh;
     if(col>=m.w/bw||row>=m.h/bh)return 0;

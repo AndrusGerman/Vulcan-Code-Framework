@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 layout(local_size_x=64) in;
 layout(std430,binding=0) buffer Cache {uint a[];};
 layout(std430,binding=1) buffer Maps {uvec2 maps[];};
@@ -13,6 +14,7 @@ uint pos(ivec2 v){return uint(v.y)*p.w+uint(v.x);}
 shared uint costs[64];
 shared ivec2 vector;
 shared uint best;
+#include "balance17.glsl"
 // One group per block. Search downsampled luma, refine to two and one pixel.
 void main(){
     uint r=gl_WorkGroupID.z;
@@ -80,6 +82,7 @@ void main(){
         }
         barrier();
     }
+    if(a[3]==3u)refine17(lane,org,b,r*a[1]+id);
     // Exact SAD on even rows, for matching VVenC 2:1 sampled blocks.
     uint partial=0u;
     // Larger aligned blocks can compose the exact even-row SAD from 16x16
@@ -116,12 +119,13 @@ void main(){
             uint level=mean<=9u&&speed<=3u?3u:mean<=24u&&speed<=12u?2u:mean<=52u?1u:0u;
             // Select a work budget, including an explicit high-confidence
             // class for smooth, slowly moving regions. Keep textured motion.
-            if(a[3]==2u){
+            if(a[3]>=2u){
                 level=mean<=5u&&speed<=1u?4u:mean<=13u&&speed<=6u?3u:
                       mean<=32u&&speed<=16u?2u:mean<=62u?1u:0u;
                 // One vote per non-overlapping 16x16 source block. The map
                 // consumer latches a single decision before the CTU wave.
-                if(shape==0 && level>=2u)atomicAdd(a[30],1u);
+                if(a[3]==3u && satd17>6144u)level=min(level,1u);
+                if(shape==0 && level>=2u && r==0u)atomicAdd(a[30],1u);
             }
             xy|=level<<16;
         }

@@ -227,7 +227,7 @@ $t=$t.Replace($needle,@'
         ::filters::Probe probe;
         auto& sm=::filters::meters[::filters::Sao];
         bool used=false;
-        if(channelBitDepth==10 && endX>0 && endY>0 && endX<=128 && endY<=128 && probe.take(sm)){
+        if(channelBitDepth==10 && endX>0 && endY>0 && endX<=128 && endY<=128 && sm.issued.load(std::memory_order_relaxed)<sm.limit && probe.take(sm)){
           std::vector<int16_t> input;
           ::filters::pack(input,srcLine,srcStride,endX,endY);
           ::filters::pack(input,orgLine,orgStride,endX,endY);

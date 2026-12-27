@@ -37,6 +37,7 @@ struct Encoder{
         c.m_FrameRate=in.fps.num;c.m_FrameScale=in.fps.den;c.m_TicksPerSecond=-1;
         c.m_numThreads=o.threads;c.m_IntraPeriod=120;c.m_framesToBeEncoded=limit;c.m_RCNumPasses=1;
         if(o.frameLimit)c.m_maxParallelFrames=o.frameLimit;
+        if(o.balance17)c.m_IBCMode=0;
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
         if(v->color_trc==AVCOL_TRC_SMPTE2084){
@@ -125,14 +126,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::pyramidJobs=0;filters::pyramidFailures=0;filters::pyramidValues=0;filters::pyramidChecks=0;
     filters::resident=gpu&&opt.resident;
     filters::uploaded=filters::reused=0;
-    filters::audit=opt.filterAudit;
+    filters::audit=opt.filterAudit||multi13::audit17;
     filters::meters[filters::Subpel].reset(gpu?opt.subpel:0);
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::dmvrWinners=0;filters::dmvrVerified=0;
     filters::meters[filters::SaoAll].reset(gpu&&opt.direct&&coop::stage(4)?opt.dmvr:0);
     filters::meters[filters::Dmvr].reset(gpu&&coop::stage(2)?opt.dmvr:0);
     filters::meters[filters::Transform].reset(gpu?opt.transform:0);
-    filters::meters[filters::Sao].reset(gpu?opt.sao:0);
+    unsigned samples17=multi13::balance?(multi13::audit17?64u:8u):0;
+    filters::meters[filters::Sao].reset(gpu&&opt.sao?opt.sao:samples17);
+    filters::meters[filters::Cov17].reset(samples17);
     filters::meters[filters::Tr16].reset(gpu?opt.transform16:0);
     filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
@@ -147,7 +150,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse))filterInit=std::async(std::launch::async,filters::prepareFilters);
     Decoder d(opt);
-    multi13::Session multi(gpu&&opt.multi,opt.verify12,opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
+    multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
@@ -296,7 +299,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"dispatch_ms",stripe.dispatchMs},{"checked",filters::stripeChecked.load()},{"errors",filters::stripeErrors.load()}};
     e.report["fusion"]={{"levels",filters::quantLevels.load()},{"used",filters::quantUsed.load()},{"errors",filters::quantErrors.load()}};
     require(!filters::quantErrors,"Error de precuantizacion");
-    const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all"};
+    const char* labels[]={"","fraction","dmvr","transform8","sao","transform16","transform32","alf","offset","subpel","sao_all","cov17"};
     if(regional::active){
         if(multi13::active){
             const auto& z=multi13::stats;
@@ -320,7 +323,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
-                    e.report["balance17"]={{"level",multi13::balance},{"preserved",multi13::protectedBlocks.load()},
+                    e.report["balance17"]={{"level",multi13::balance},{"satd_trials",z.trials},{"rd_options",z.trials*2},{"audit",multi13::audit17},{"checked",z.checked},{"preserved",multi13::protectedBlocks.load()},
                         {"searches",multi13::protectedSearch.load()},{"rd",multi13::protectedRD.load()}};
                 }
                 e.report["pool16"]={{"sprint",multi13::sprint},{"histograms",multi13::observedFrames.load()},
@@ -423,6 +426,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         if(!m.limit)continue;
         cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
         if((opt.dynamicMode||opt.direct)&&!m.values&&!m.errors&&!opt.filterAudit)continue;
+        if(multi13::balance && (i==filters::Cov17||i==filters::Sao) && !m.values&&!m.errors&&!m.issued)continue;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
             {"eligible",opt.classic?uint64_t(m.eligible.load()):filters::totalCount(i)},{"cooldown",opt.classic?1u:m.cooldown.load()},{"samples",m.samples.load()},
