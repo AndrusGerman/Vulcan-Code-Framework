@@ -4,6 +4,7 @@
 #include "lotes173.hpp"
 #include "rd18.hpp"
 #include "recon19.hpp"
+#include "mctf23.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -110,7 +111,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     auto begin=Clock::now();
     trace::start(opt.profile);ctumeter::reset();
     trace::batches.clear();
-    trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.tz&&!opt.fieldME;
+    trace::vkdata={};trace::vkdata.enabled=gpu&&!opt.mctf23&&!opt.tz&&!opt.fieldME;
     field::adaptive=gpu&&opt.scenes;
     field::planner=gpu&&opt.planner;field::planQP=opt.qp;
     coop::reset(gpu&&opt.continuous,opt.pictureQuota,opt.adaptive9,opt.stagesMask);
@@ -183,6 +184,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::group173=lotes173::capacity && opt.dmvr>=64;
     filters::defer173=lotes173::capacity && filters::audit;
     Decoder d(opt);
+    mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
     filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
@@ -286,12 +288,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         require(!tz.failed&&!tz.mismatch&&(!raster::audit||tz.audited==tz.candidates),"Error en TZ Vulkan");
         if(!v.calls&&!opt.audit&&opt.mode!="auto")cout<<"Sin barridos elegibles, se uso SIMD."<<endl;
         else require(v.calls>0,"Ningun barrido elegible. Baja --tz-min o elige otro tramo.");
-    }else if(gpu&&!opt.fieldME&&!opt.adaptive9)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
+    }else if(gpu&&!opt.mctf23&&!opt.fieldME&&!opt.adaptive9)require(!v.failed&&v.calls,"El shader no se activo. Usa un tramo mas largo o --modo cpu");
     uint8_t digest[32];av_sha_final(hash.get(),digest);
     ostringstream hexstr;for(auto b:digest)hexstr<<hex<<setw(2)<<setfill('0')<<int(b);
     e.hash=hexstr.str();e.first=d.first;
+    if(mctf23::active)setup+=mctf23::stats.init;
     double wall=elapsed(begin);
-    e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!v.calls&&!fsME.sends&&!filters::dispatches[filters::Dmvr]&&!filters::dispatches[filters::SaoAll]?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
+    e.report={{"mode",gpu?((opt.tz||opt.fieldME)&&!opt.mctf23&&!v.calls&&!fsME.sends&&!filters::dispatches[filters::Dmvr]&&!filters::dispatches[filters::SaoAll]?"cpu-simd":"vulkan"):"cpu"},{"frames",d.n},{"fps",1000*d.n/wall},{"sha256",e.hash},
         {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
@@ -300,6 +303,26 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
         {"stages",profileReport()}};
+    if(mctf23::active){
+        auto& a=mctf23::stats;
+        if(!a.frames)cout<<"VVenC no selecciono cuadros para filtrado temporal en este tramo."<<endl;
+        if(!a.refs&&!opt.rd22)e.report["mode"]="cpu-simd";
+        e.report["mctf23"]={{"device",a.name},{"bytes",a.bytes},{"local",a.local},{"uploads",a.uploads},{"hits",a.hits},
+            {"refs",a.refs},{"blocks",a.blocks},{"filtered",a.frames},{"pixels",a.pixels},{"submits",a.submits},
+            {"dispatches",a.dispatches},{"audit",opt.audit23},{"mv_diff",a.mvDiff},{"metric_diff",a.metricDiff},
+            {"y_diff",a.diff[0]},{"u_diff",a.diff[1]},{"v_diff",a.diff[2]},{"max_diff",a.maxDiff},
+            {"timed",a.timed},{"pyramid_gpu_ms",a.times[0]},{"integer_gpu_ms",a.times[1]},{"fractional_gpu_ms",a.times[2]},
+            {"neighbors_gpu_ms",a.times[3]},{"metrics_gpu_ms",a.times[4]},{"blend_gpu_ms",a.times[5]},
+            {"init_ms",a.init},{"search_ms",a.search},{"blend_ms",a.blend},{"wait_ms",a.wait}};
+        if(!opt.rd22){
+            auto& base=e.report["gpu"];
+            base["device"]=a.name;base["batches"]=a.submits;base["blocks"]=a.blocks;base["init_ms"]=a.init;
+            base["timed_batches"]=a.timed;base["shader_ms"]=a.times[0]+a.times[1]+a.times[2]+a.times[3]+a.times[4]+a.times[5];
+            base["submit_wait_ms"]=a.wait;
+        }
+        if(opt.audit23)cout<<"Diferencias MCTF23: vectores "<<a.mvDiff<<", metricas "<<a.metricDiff<<", YUV "<<a.diff[0]+a.diff[1]+a.diff[2]<<endl;
+        cout<<"MCTF23 "<<a.name<<", "<<a.frames<<" filtrados, "<<a.refs<<" referencias, "<<a.submits<<" envios"<<endl;
+    }
     if(field::planner){
         auto& z=fsME;
         require(z.accepted&&(!opt.fieldAudit||z.validated),"Faltan mapas Plan7");

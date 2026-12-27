@@ -1,0 +1,30 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <vector>
+#include <functional>
+#include <string>
+namespace vvenc { struct Picture; struct PelStorage; struct TemporalFilterSourcePicInfo; }
+namespace mctf23 {
+struct Stats {
+    std::string name;
+    uint64_t bytes=0,uploads=0,hits=0,refs=0,blocks=0,frames=0,pixels=0,submits=0,dispatches=0;
+    uint64_t mvDiff=0,metricDiff=0,diff[3]={},maxDiff=0;
+    double init=0,search=0,blend=0,wait=0;
+    double times[6]={};
+    uint64_t timed=0;
+    bool local=false;
+};
+extern Stats stats;
+extern bool active,audit;
+struct Session {
+    Session(bool enable,bool check);
+    ~Session();
+    Session(const Session&)=delete;
+};
+using List=std::deque<vvenc::TemporalFilterSourcePicInfo>;
+using Poll=std::function<void()>;
+void search(int poc,const vvenc::PelStorage&,const std::vector<vvenc::Picture*>&,List&,int bs,bool extra,int pattern,
+            const int16_t (*)[4],const int16_t (*)[8],const Poll&);
+void blend(int poc,List&,vvenc::PelStorage&,double,const double*,const double*,double,bool,const Poll&);
+}

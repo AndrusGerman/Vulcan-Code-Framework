@@ -1,0 +1,277 @@
+#version 460
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// One 32-lane subgroup per block. All offsets into the sample bank count uint16s.
+layout(local_size_x=32) in;
+layout(binding=0,std430) buffer Samples { uint pel[]; };
+layout(binding=1,std430) buffer Motion { ivec4 mv[]; };
+layout(binding=2,std430) readonly buffer Meta {
+    int f4[64],f8[128],refs[16],fresh[16];
+    double strength[12],scale[2],sigma[2];
+};
+layout(binding=3,std430) writeonly buffer Result { uint dst[]; };
+layout(push_constant) uniform Job {
+    int pitch,capacity,original,width,height,start,source,bs;
+    int nx,ny,prevWidth,prevHeight,prev,base,diag,first;
+    int total,correctPlane,planeSize,pattern;
+    int allocatedX,allocatedY;
+};
+int lane=int(gl_LocalInvocationIndex);
+int sampleAt(int p){return int(pel[p>>1]>>((p&1)*16))&65535;}
+int edge(int offset,ivec2 xy,ivec2 size){
+    xy=clamp(xy,ivec2(0),size-1);
+    return sampleAt(offset+xy.x+xy.y*size.x);
+}
+int clip10(int a){return clamp((a+32)>>6,0,1023);}
+#ifdef MIP
+void main(){
+    int s=fresh[gl_WorkGroupID.z]*pitch;
+    int x=int(gl_GlobalInvocationID.x)*2,y=int(gl_GlobalInvocationID.y);
+    if(x>=width)return;
+    // At 1/8 scale a multiple-of-eight input can have odd row length.
+    // A packed pair may straddle two rows. Exactly one invocation owns it.
+    if((width&1)!=0){
+        x+=y&1;
+        if(x>=width)return;
+        int index=y*width+x;
+        uint word=0;
+        for(int k=0;k<2&&index+k<width*height;k++){
+            int q=index+k,addr=s+source+4*(q/width)*width+2*(q%width);
+            int sum=sampleAt(addr)+sampleAt(addr+1)+sampleAt(addr+2*width)+sampleAt(addr+2*width+1);
+            word|=uint((sum+2)>>2)<<(16*k);
+        }
+        pel[(s+start+index)>>1]=word;
+        return;
+    }
+    int i=s+source+4*y*width+2*x;
+    uint pair=0;
+    for(int k=0;k<2&&x+k<width;k++,i+=2){
+        int t=sampleAt(i)+sampleAt(i+1)+sampleAt(i+2*width)+sampleAt(i+2*width+1);
+        pair|=uint((t+2)>>2)<<(k*16);
+    }
+    pel[(s+start+y*width+x)>>1]=pair;
+}
+#elif defined(BLEND)
+// Horizontal pass is signed here. Only motion search clips both passes.
+shared int row[16*21],corr[256],dif[256];
+int slope(int weight,int v,int sum,int w){
+    int64_t den=int64_t(w==16?5440:w==8?336:20)*w*w;
+    int64_t num=int64_t(weight)*w*w*(2*v-(w-1)*sum)/2;
+    return clamp(int((num+(num<0?-den:den)/2)/den),-32768,32767);
+}
+void main(){
+    int c=int(gl_WorkGroupID.z),ch=min(c,1),b=bs>>ch;
+    ivec2 size=ivec2(width,height)>>ch;
+    ivec2 pos=ivec2(gl_WorkGroupID.xy)*b;
+    ivec2 dim=min(ivec2(b),size-pos);
+    int w=dim.x,h=dim.y,n=w*h;
+    int off=c==0?0:planeSize+(c-1)*(planeSize/4);
+    int i=int(gl_WorkGroupID.y)*nx+int(gl_WorkGroupID.x);
+    int minE=2147483647;
+    for(int r=0;r<total;r++)minE=min(minE,mv[refs[r]*capacity+i].z);
+    int org[8]; precise float sum[8],val[8];
+    for(int j=0,t=lane;t<n;t+=32,j++){
+        org[j]=sampleAt(original*pitch+off+pos.x+t%w+(pos.y+t/w)*size.x);
+        val[j]=float(org[j]);sum[j]=1.0;
+    }
+    for(int r=0;r<total;r++){
+        ivec4 v=mv[refs[r]*capacity+i];
+        ivec2 delta=v.xy>>ch,anchor=pos+(delta>>4);
+        int fx=(delta.x&15)*8,fy=(delta.y&15)*8;
+        for(int t=lane;t<n+5*w;t+=32){
+            int s=0;
+            for(int a=1;a<7;a++)s+=f8[fx+a]*edge(refs[r]*pitch+off,anchor+ivec2(t%w+a-3,t/w-2),size);
+            row[t]=(s+32)>>6;
+        }
+        barrier();
+        ivec3 z=ivec3(0);
+        for(int j=0,t=lane;t<n;t+=32,j++){
+            int s=0;
+            for(int a=1;a<7;a++)s+=f8[fy+a]*row[t+(a-1)*w];
+            corr[t]=clip10(s);
+            z+=ivec3(t%w,t/w,1)*(corr[t]-org[j]);
+        }
+        z=subgroupAdd(z);
+        int b0=0,b1=0,b2=0;
+        if(correctPlane!=0&&v.w>0&&w==h){
+            int mw=min(512,v.w*v.w);
+            b1=slope(mw,z.x,z.z,w);b2=slope(mw,z.y,z.z,w);
+            b0=(mw*z.z-(b1+b2)*(n*(w-1)/2)+n/2)>>(2*findMSB(w));
+        }
+        for(int j=0,t=lane;t<n;t+=32,j++){
+            corr[t]=clamp(corr[t]-((b0+b1*(t%w)+b2*(t/w)+256)>>9),0,1023);
+            dif[t]=org[j]-corr[t];
+        }
+        barrier();
+        ivec2 noise=ivec2(0);
+        for(int t=lane;t<n;t+=32){
+            int d=dif[t],dx=t%w==w-1?0:d-dif[t+1],dy=t+w>=n?0:d-dif[t+w];
+            noise+=ivec2(d*d,dx*dx+dy*dy);
+        }
+        noise=subgroupAdd(noise);
+        bool fine=(15.0lf*(2*n-w-h)/n*noise.x+5.0lf)<24.5lf*(noise.y+5.0lf);
+        float ww=fine?1.0:0.6,sw=fine?1.0:0.8;
+        ww=float(double(ww)*(v.z<50?1.2lf:v.z>100?0.6lf:1.0lf));
+        sw=float(double(sw)*(v.z<50?1.0lf:0.8lf));
+        ww=float(double(ww)*((minE+1.0lf)/(v.z+1.0lf)));
+        ww=float(double(ww)*scale[ch]*strength[r]);
+        sw=float(double(sw*2)*sigma[ch]);
+        for(int j=0,t=lane;t<n;t+=32,j++){
+            precise float f=1.0-float(double(dif[t]*dif[t])/double(sw*1024.0));
+            for(int k=0;k<10;k++)f*=f;
+            f*=ww;
+            val[j]+=f*float(corr[t]);sum[j]+=f;
+        }
+        barrier();
+    }
+    for(int j=0,t=lane;t<n;t+=32,j++){
+        precise float outVal=float(double(val[j])/double(sum[j]))+0.5;
+        corr[t]=clamp(int(outVal),0,1023);
+    }
+    barrier();
+    for(int t=2*lane;t<n;t+=64)
+        dst[(off+pos.x+t%w+(pos.y+t/w)*size.x)>>1]=uint(corr[t]|(corr[t+1]<<16));
+}
+#else
+ivec2 size=ivec2(width,height),pos,dim;
+int refBase,srcBase,count;
+int subpel(ivec2 p,ivec2 d){
+    p+=d>>4;
+    int fx=(d.x&15)*4,fy=(d.y&15)*4;
+    int v=0;
+    for(int y=0;y<4;y++){
+        int u=0;
+        for(int x=0;x<4;x++)u+=f4[fx+x]*edge(refBase,p+ivec2(x,y)-1,size);
+        v+=f4[fy+y]*clip10(u);
+    }
+    return clip10(v);
+}
+ivec3 best;
+void test(ivec2 d,bool frac){
+    if(best.z==0||best.xy==d)return;
+    int cost=0;
+    for(int t=lane;t<count;t+=32){
+        ivec2 p=pos+ivec2(t%dim.x,t/dim.x);
+        int delta=sampleAt(srcBase+p.x+p.y*width)-
+            (frac?subpel(p,d):edge(refBase,p+(d>>4),size));
+        cost+=delta*delta;
+    }
+    cost=subgroupAdd(cost);
+    if(cost<best.z)best=ivec3(d,cost);
+}
+#ifdef FRACTION
+// The maximum displacement from the integer start is 6+2+1 sixteenths.
+// Cache a two-pixel halo; a column of candidates shares its horizontal pass.
+shared int window23[20*20],horizontal23[20*16];
+void refine(inout ivec3 winner){
+    int w=dim.x,h=dim.y,stride=w+4;
+    ivec2 anchor=winner.xy;
+    if(winner.z==0)return;
+    for(int t=lane;t<stride*(h+4);t+=32)
+        window23[t]=edge(refBase,pos+(anchor>>4)+ivec2(t%stride,t/stride)-2,size);
+    barrier();
+    int originalPel[8];
+    for(int t=lane,j=0;t<count;t+=32,j++)
+        originalPel[j]=sampleAt(srcBase+pos.x+t%w+(pos.y+t/w)*width);
+    for(int k=0;k<3;k++){
+        ivec2 center=winner.xy;
+        int stepSize=k==0?(pattern==1?4:6):k==1?2:1;
+        int radius=k==0?6:stepSize;
+        int side=2*radius/stepSize+1,rank=0;
+        for(int x=0;x<side;x++){
+            int dx=center.x+x*stepSize-radius;
+            int fx=(dx&15)*4;
+            for(int t=lane;t<w*(h+4);t+=32){
+                int startX=t+(t/w)*4+1+((dx-anchor.x)>>4);
+                int u=0;
+                for(int a=0;a<4;a++)u+=f4[fx+a]*window23[startX+a];
+                horizontal23[t]=clip10(u);
+            }
+            barrier();
+            for(int y=0;y<side;y++){
+                int dy=center.y+y*stepSize-radius;
+                if(ivec2(dx,dy)==center)continue;
+                int fy=(dy&15)*4,cost=0;
+                int startY=w*(1+((dy-anchor.y)>>4));
+                for(int t=lane,j=0;t<count;t+=32,j++){
+                    int v=0;
+                    for(int a=0;a<4;a++)v+=f4[fy+a]*horizontal23[t+startY+w*a];
+                    int d=originalPel[j]-clip10(v);
+                    cost+=d*d;
+                }
+                cost=subgroupAdd(cost);
+                // Restore native row-major tie breaking after column-major reuse.
+                int order=1+x+y*side;
+                if(cost<winner.z||(cost==winner.z&&order<rank)){
+                    winner=ivec3(dx,dy,cost);rank=order;
+                }
+            }
+            barrier();
+        }
+    }
+}
+#endif
+void main(){
+    int r=refs[gl_WorkGroupID.z];
+    ivec2 tile=ivec2(gl_WorkGroupID.xy);
+#ifdef WAVE
+    tile.x+=first;tile.y=diag-tile.x;
+#endif
+    pos=tile*bs;
+    dim=min(ivec2(bs),size-pos)&~7;
+    count=dim.x*dim.y;
+    int block=tile.y*nx+tile.x;
+    int index=r*capacity+base+block;
+    refBase=r*pitch+start;srcBase=original*pitch+start;
+#ifdef SEARCH
+    best=ivec3(999999,999999,2147483647);
+    if(prev>=0){
+        for(int n=0;n<9;n++){
+            ivec2 p=tile/2+ivec2(n%3,n/3)-1;
+            if(any(lessThan(p,ivec2(0)))||any(greaterThanEqual(p,ivec2(allocatedX,allocatedY))))continue;
+            // VVenC allocates a zero-padded predictor row/column even for exact multiples.
+            ivec2 v=ivec2(0);
+            if(p.x<prevWidth&&p.y<prevHeight)v=mv[r*capacity+prev+p.y*prevWidth+p.x].xy;
+            test(v*(base==0?1:2),false);
+        }
+        test(ivec2(0),false);
+    }
+    if(base!=0){
+        ivec2 center=prev<0?ivec2(0):best.xy;
+        int radius=prev<0?8:pattern==1?5:3,stepSize=prev<0&&pattern==2?2:1;
+        for(int y=-radius;y<=radius;y+=stepSize)
+            for(int x=-radius;x<=radius;x+=stepSize)test(center+ivec2(x,y)*16,false);
+    }
+#elif defined(FRACTION)
+    best=mv[index].xyz;
+    refine(best);
+#elif defined(WAVE)
+    best=mv[index].xyz;
+    if(tile.y>0){
+        ivec2 d=mv[index-nx].xy;
+        test(d,((d.x|d.y)&15)!=0);
+    }
+    if(tile.x>0){
+        ivec2 d=mv[index-1].xy;
+        test(d,((d.x|d.y)&15)!=0);
+    }
+#elif defined(METRIC)
+    best=mv[index].xyz;
+    ivec2 stats=ivec2(0);
+    for(int t=lane;t<count;t+=32){
+        int s=sampleAt(srcBase+pos.x+t%dim.x+(pos.y+t/dim.x)*width);
+        stats+=ivec2(s,s*s);
+    }
+    stats=subgroupAdd(stats);
+    if(lane==0){
+        int avg=(stats.x*16)/count;
+        double var=double(stats.y)-double(stats.x)*avg/8.0lf+double(avg)*avg*count/256.0lf;
+        double mse=double(best.z)/count;
+        mv[index]=ivec4(best.xy,int(20.0lf*((best.z+5.0lf)/(var+5.0lf))+mse/50.0lf),int(0.5lf+sqrt(mse)));
+    }
+    return;
+#endif
+    if(lane==0)mv[index]=ivec4(best,0);
+}
+#endif

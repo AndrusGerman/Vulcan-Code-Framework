@@ -57,6 +57,19 @@ th{font-size:13px;color:#b2c8d6}details{margin:18px 0;background:#19272e;border-
         f<<"<details "<<(i==0?"open":"")<<"><summary>Pasada "<<(i+1)<<" · "<<r["mode"].get<string>()<<" · "<<r["wall_ms"].get<double>()/1000<<" s</summary>";
         ++i;
         f<<"<p>Espera de entrada · "<<r["input_wait_ms"].get<double>()<<" ms. Fotogramas convertidos por SSE2 · "<<r["simd_frames"]<<".</p>";
+        if(r.contains("mctf23")){
+            auto& a=r["mctf23"];
+            f<<"<h3>MCTF 23 · Vulkan Compute</h3><p>"<<a["filtered"]<<" imágenes filtradas · "<<a["refs"]<<" referencias · "
+             <<a["blocks"]<<" bloques · "<<a["submits"]<<" envíos · "<<a["dispatches"]<<" despachos · "
+             <<a["bytes"].get<double>()/1048576<<" MiB de búferes · "<<a["hits"]<<" reutilizaciones</p>";
+            if(a["timed"].get<int>())f<<"<p>Tiempo GPU en ms · Pirámide "<<a["pyramid_gpu_ms"].get<double>()
+             <<" · Entera "<<a["integer_gpu_ms"].get<double>()<<" · Fraccionaria "<<a["fractional_gpu_ms"].get<double>()
+             <<" · Vecinos "<<a["neighbors_gpu_ms"].get<double>()<<" · Métricas "<<a["metrics_gpu_ms"].get<double>()
+             <<" · Filtro "<<a["blend_gpu_ms"].get<double>()<<"</p>";
+            f<<"<p>Espera del hilo de VVenC · "<<a["wait_ms"].get<double>()<<" ms</p>";
+            if(a["audit"].get<bool>())f<<"<p>Auditoría · Diferencias de vectores "<<a["mv_diff"]<<" · Métricas "<<a["metric_diff"]
+               <<" · Y / U / V "<<a["y_diff"]<<" / "<<a["u_diff"]<<" / "<<a["v_diff"]<<" · Máxima "<<a["max_diff"]<<"</p>";
+        }
         if(r["references"]["bytes"].get<uint64_t>())
             f<<"<p>Referencias completas de luminancia · "<<r["references"]["bytes"].get<double>()/1e6
              <<" MB enviados · "<<r["references"]["rows_reused"]<<" filas reutilizaron la copia.</p>";

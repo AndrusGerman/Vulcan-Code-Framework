@@ -1,6 +1,15 @@
-# VulkanVVC Studio 22.0.0-rc1 · Windows x64
+# VulkanVVC Studio 23.0.0-rc1 · Windows x64
 
-**RD 22** añade cuatro perfiles experimentales al final de la lista. Para reproducir las mediciones elige N2 intensivo en 1080p y N3 normal en 4K. En ambos casos usa decodificación CPU, ocho hilos, preset faster y QP 30. El perfil inicial de la aplicación sigue siendo CPU. Se mantienen los perfiles anteriores.
+**MCTF 23 · Vulkan** y **MCTF 23 · Auditoría** están al final de la lista. La opción predeterminada sigue siendo CPU. Para comparar, usa el mismo preset, QP, número de hilos y decodificador en ambas pasadas. El filtro temporal conserva la selección de fotogramas de VVenC. En algunas escenas el codificador puede omitirlo. La auditoría ejecuta las dos rutas y comprueba vectores, métricas y muestras, así que tarda más.
+
+```powershell
+./vulkanvvc.exe entrada.mkv salida.mkv --modo vulkan --mctf23 --preset faster --hilos 8 --qp 30
+./banco23.ps1 -Entrada entrada.mkv -Directorio control23 -Inicio 0 -Segundos 6 -Rondas 2 -Auditar
+```
+
+El banco requiere PowerShell 7 y un directorio de salida nuevo. Para convertir una película completa añade `--segundos 0` al comando del conversor. Consulta MCTF-2300.md para los requisitos, los límites del perfil y los resultados medidos.
+
+**RD 22** ofrece cuatro perfiles experimentales. Para reproducir las mediciones elige N2 intensivo en 1080p y N3 normal en 4K. En ambos casos usa decodificación CPU, ocho hilos, preset faster y QP 30. El perfil inicial de la aplicación sigue siendo CPU. Se mantienen los perfiles anteriores.
 
 La opción --rd22 activa los mapas compactos en Vulkan Compute. --auditar22 comprueba ganadores y reconstrucciones con CPU. Los niveles de fuerza 2 y 3 limitan a tres los candidatos de fusión regular del preset faster sin GEO. Con --fuerza20 1 se conserva el límite del preset. --fijo20 amplía las pruebas a todas las imágenes elegibles y puede cambiar tanto el tiempo como el vídeo. En la cola se admite el motor rd22 y los mismos campos que rd21.
 

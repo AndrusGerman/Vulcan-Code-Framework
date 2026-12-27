@@ -1,6 +1,7 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
-target_sources(vvenc PRIVATE "${LAB}/recon19.cpp")
+target_sources(vvenc PRIVATE "${LAB}/recon19.cpp" "${LAB}/mctf23.cpp")
 set_property(SOURCE "${LAB}/recon19.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/recon19.inc;${LAB}/recon20.inc;${LAB}/recon21.inc;${LAB}/tree21.inc;${LAB}/winner22.inc;${LAB}/tree22.inc;${LAB}/residual22.inc;${LAB}/recon22.hpp;${LAB}/check21.hpp;${LAB}/check20.hpp;${LAB}/recon19.hpp")
+set_property(SOURCE "${LAB}/mctf23.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/mctf23_MIP.inc;${LAB}/mctf23_SEARCH.inc;${LAB}/mctf23_FRACTION.inc;${LAB}/mctf23_WAVE.inc;${LAB}/mctf23_METRIC.inc;${LAB}/mctf23_BLEND.inc")
 target_compile_options(vvenc PRIVATE /GT)
 target_sources(vvenc PRIVATE "${LAB}/pool16.cpp" "${LAB}/multi.cpp" "${LAB}/resident.cpp" "${LAB}/bounds.cpp" "${LAB}/filters.cpp" "${LAB}/tz.cpp" "${LAB}/field.cpp")
 set_property(SOURCE "${LAB}/multi.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/multi.inc;${LAB}/multi18.inc;${LAB}/check18.hpp;${LAB}/rd18.hpp;${LAB}/gpu.hpp")
