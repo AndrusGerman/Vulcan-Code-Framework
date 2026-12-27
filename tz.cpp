@@ -1,4 +1,5 @@
 #include "tz.hpp"
+#include "pool16.hpp"
 #include "multi.hpp"
 #include "coop.hpp"
 #include "field.hpp"
@@ -247,7 +248,7 @@ std::condition_variable work;
 std::vector<std::thread> workers;
 void failQueue(){
     stats.failed=true;
-    for(auto* j:queue)j->done=true;
+    for(auto* j:queue)j->signal();
     queue.clear();
     ready.notify_all();work.notify_all();
 }
@@ -275,7 +276,7 @@ void runLane(unsigned slot){
         if(stopping||stats.failed)return;
         // Busy collect briefly, never wait for another CTU indefinitely.
         const auto deadline=trace::Clock::now()+std::chrono::microseconds(multi13::shared15?38:coop::enabled?0:dense?165:inter?12:52);
-        if(multi13::shared15&&queue.size()==1)
+        if(multi13::shared15&&!pool16::capacity&&queue.size()==1)
             work.wait_until(lk,deadline,[]{return stopping||stats.failed||queue.size()>=2;});
         if(stopping||stats.failed)return;
         while(!multi13::shared15&&queue.size()<std::min(dense?6u:4u,batchLimit)&&!queue.empty()&&trace::Clock::now()<deadline){
@@ -324,7 +325,7 @@ void runLane(unsigned slot){
         stats.inputBytes+=amount.input;stats.outputBytes+=amount.output;
         stats.peak=std::max<uint64_t>(n,stats.peak);
         for(unsigned i=0;i<n;i++){
-            group[i]->done=true;group[i]->valid=success;
+            group[i]->valid=success;group[i]->signal();
             if(success){if(group[i]->g.seed!=UINT32_MAX)stats.guesses+=4;stats.grids++;stats.candidates+=group[i]->g.columns*group[i]->g.lines;}
         }
         busy[slot]=false;ready.notify_all();
@@ -391,7 +392,11 @@ void checked(unsigned n,unsigned wrong){
     std::lock_guard<std::mutex> lk(mu);
     stats.audited+=n;stats.mismatch+=wrong;
 }
+bool fiberPicture(int poc){
+    return multi13::laneReady.load()&&(pool16::stress||audit||poc%8==0);
+}
 bool chooseDevice(unsigned bucket,int poc){
+    if(pool16::capacity)return pool16::attached()&&(audit||pool16::stress||poc%32==0||bucket>=2);
     auto& h=latency[bucket];
     const auto cpu=h.cpu.load(std::memory_order_relaxed);
     const auto gpu=h.gpu.load(std::memory_order_relaxed);
@@ -418,7 +423,7 @@ bool eligible(unsigned count,int poc){
         if(lastPass==passId && exhausted==poc)return false;
         std::lock_guard<std::mutex> lock(budgetMutex);
         auto& b=pictureBudget[poc];
-        const unsigned quota=multi13::autonomous?multi13::quota.load(std::memory_order_relaxed):perPicture;
+        const unsigned quota=pool16::capacity&&(pool16::stress||audit)?128u:multi13::autonomous?multi13::quota.load(std::memory_order_relaxed):perPicture;
         if(b.used>=(coop::adaptive?coop::control[0].limit.load():quota)){lastPass=passId;exhausted=poc;return false;}
         // Keep the first scan. In dense pictures let SIMD start the wavefront,
         // then favour large scans once several independent CTUs are available.
@@ -447,6 +452,7 @@ bool Request::launch(){
     if(audit)out.costs.resize(count);
     std::unique_lock<std::mutex> lk(mu);
     if(stats.failed)return false;
+    if(pool16::attached()){host=coop::local.pool;notify=coop::local.notify;}
     queue.push_back(this);
     pending=true;++inflight;
     work.notify_one();
@@ -461,7 +467,13 @@ bool Request::consume(){
     // owns the request, run dependency-ready filters only, never EncCu.
     const bool parked=coop::sync15&&!done;
     if(parked)++coop::suspended;
-    if(coop::enabled||parked){
+    if(parked&&pool16::attached()){
+        const auto addr=currentAddress,cap=regionLimit,used=regionTaken;
+        lk.unlock();
+        pool16::suspend(fence);
+        currentAddress=addr;regionLimit=cap;regionTaken=used;
+        lk.lock();
+    }else if(coop::enabled||parked){
         for(unsigned i=0;i<24&&!done;i++){
             lk.unlock();
             bool useful=coop::help(false);

@@ -65,12 +65,21 @@ inline History latency[5];
 inline unsigned band(uint64_t pixels){
     return pixels<262144?0:pixels<1048576?1:pixels<4194304?2:pixels<16777216?3:4;
 }
+bool fiberPicture(int poc);
 bool chooseDevice(unsigned bucket,int poc);
 bool eligible(unsigned count,int poc);
 struct Request {
     const Grid& g;
     Answer* answer;
     bool done=false,valid=false,pending=false;
+    std::atomic<bool> fence{false};
+    void* host=nullptr;
+    void (*notify)(void*)=nullptr;
+    void signal(){
+        done=true;
+        fence.store(true,std::memory_order_release);
+        if(notify)notify(host);
+    }
     Request(const Grid& grid,Answer& result):g(grid),answer(&result){}
     Request(const Request&)=delete;
     ~Request();

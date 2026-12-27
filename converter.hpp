@@ -1,4 +1,5 @@
 #pragma once
+#include "pool16.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -144,6 +145,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     Decoder d(opt);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
+    pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
     int goal=opt.seconds?max(1,int(llround(av_q2d(d.in.fps)*opt.seconds))):0;
     Encoder enc;enc.init(opt,d.in,goal);
@@ -306,6 +308,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     {"denied",z.denied},{"original_raw",z.original},{"original_sent",z.packed},
                     {"reused_sads",z.reusedSads},{"final_quota",multi13::quota.load()},{"adjustments",multi13::adjustments.load()},{"tz_batches",gridSubmissions},{"tz_grids",tz.grids},
                     {"tz_candidates",tz.candidates},{"tz_checked",tz.audited}};
+            }
+            if(pool16::capacity){
+                require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
+                e.report["pool16"]={{"contexts",pool16::capacity},{"leases",pool16::leases.load()},{"peak",pool16::peak.load()},
+                    {"full",pool16::misses.load()},{"parked",pool16::parked.load()},{"continued",pool16::continued.load()},
+                    {"peak_pending",pool16::peakPending.load()},{"migrated",pool16::migrated.load()},{"wins",pool16::wins.load()},{"reused",pool16::reused.load()}};
             }
             if(multi13::shared15){
                 require(multi13::laneReady&&!tz.failed&&coop::suspended==coop::resumed.load(),"Error de coordinacion TZ");

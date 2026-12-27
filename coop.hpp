@@ -54,6 +54,7 @@ struct Assist {
     bool (*step)(void*,int)=nullptr;
     uint64_t region=0;
     bool exhausted=false;
+    void (*notify)(void*)=nullptr;
 };
 inline thread_local Assist local;
 struct Scope {
