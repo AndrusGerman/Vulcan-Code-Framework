@@ -1,6 +1,8 @@
 # Vulcan Code Framework · VKCF
 
-**0.2.0-rc1 · Windows x64 · VVC/H.266 · ABI C 1**
+**1.1.0-rc1 · Windows x64 · VVC/H.266 y SVT-AV2 · ABI C 1**
+
+La versión actual incorpora sesiones independientes por fotograma, conversión Vulkan de planos y un FFmpeg personalizado. Revisa los [cambios y límites](docs/v1.1.md). El documento de arquitectura de v0.2 y los datos de referencia se conservan como antecedentes.
 
 VKCF conserva el backend híbrido de VulkanVVC 30.0.0-rc1. Studio mantiene sus controles y perfiles. El procesamiento de movimiento, reconstrucción y filtros usa Vulkan Compute en las rutas compatibles. VVenC sigue coordinando las decisiones de codificación y la salida de entropía en la CPU. El rendimiento de RD30 incluye sus políticas de búsqueda y particionado.
 
@@ -15,11 +17,23 @@ Desde la raíz del proyecto en PowerShell, con los binarios en `bin` (en el ZIP 
 ./bin/vkcf.exe --codec vvc entrada.mkv salida.mkv --modo vulkan --rd30 --flujo --inicio 0 --segundos 60 --hilos 8 --qp 30 --preset faster --sin-perfil
 ```
 
-`--segundos 0` procesa hasta el final. `--codec` acepta vvc o h266. Omitirlo conserva la sintaxis de VulkanVVC. AV2 está reservado y devuelve el código 4. Para comparar en CPU utiliza `--modo cpu` y retira `--rd30`. En el JSON comprueba `backend`, `fallback25` y `runs[-1].rd28.errors` antes de atribuir una medición a Vulkan. En CPU revisa `runs[-1].mode`, que debe ser `cpu`. El campo histórico `version` identifica al backend y `framework` identifica la distribución.
+`--segundos 0` procesa hasta el final. `--codec` acepta vvc, h266 o av2. Omitirlo conserva la sintaxis de VulkanVVC. Para comparar en CPU utiliza `--modo cpu` y retira `--rd30`. En el JSON comprueba `backend`, `fallback25` y `runs[-1].rd28.errors` antes de atribuir una medición a Vulkan. En CPU revisa `runs[-1].mode`, que debe ser `cpu`. El campo histórico `version` identifica al backend y `framework` identifica la distribución.
+
+## FFmpeg y AV2
+
+Studio conserva la interfaz de VVC. En la consola, con el ejecutable personalizado al lado de la DLL:
+
+```powershell
+./bin/vkcf-ffmpeg.exe -hide_banner -encoders | Select-String 'vkcf|svtav2'
+./bin/vkcf-ffmpeg.exe -f lavfi -i "testsrc2=size=528x304:rate=24:duration=4" -c:v libvkcf_vvc -vkcf_gpu 1 -vkcf_qp 30 salida-ffmpeg.mkv
+./bin/vkcf.exe --codec av2 entrada-sdr.mkv salida.ivf --segundos 4 --preset 5 --crf 100
+```
+
+El ejecutable personalizado se distribuye como **vkcf-ffmpeg.exe**. Conserva el ffmpeg.exe habitual para conversión de formatos, métricas y compatibilidad. La salida AV2 es IVF de vídeo SDR procesado por SVT-AV2 en CPU. `--vk-direct` importa imágenes de Vulkan Video y ejecuta un shader en los formatos compatibles. VVenC todavía recibe los planos en memoria accesible desde CPU.
 
 ## Usar la biblioteca
 
-La aplicación incluye `vkcf.dll`, `vkcf.lib` y `include/vkcf/vkcf.h`. El contrato público recibe rutas UTF-8, copia las opciones al entrar y devuelve un código de estado. Las estructuras se inicializan con su tamaño. Se admite un trabajo síncrono por proceso. Los trabajos concurrentes reciben VKCF_BUSY. El host debe conservar la DLL y las dependencias de FFmpeg en la ruta de carga durante la sesión. Distribuye el directorio completo para conservar la CLI que sirve a Studio y a los segmentos.
+La aplicación incluye `vkcf.dll`, `vkcf.lib` y `include/vkcf/vkcf.h`. La API de archivos recibe rutas UTF-8, copia las opciones al entrar y devuelve un código de estado. Las estructuras se inicializan con su tamaño. En la API de archivos se admite un trabajo síncrono por proceso. Los trabajos concurrentes reciben VKCF_BUSY. El host debe conservar la DLL y las dependencias de FFmpeg en la ruta de carga durante la sesión. Distribuye el directorio completo para conservar la CLI que sirve a Studio y a los segmentos.
 
 Desde una consola de desarrollo MSVC x64 en la raíz del SDK:
 
@@ -31,7 +45,7 @@ $env:Path = "$PWD/bin;$PWD;" + $env:Path
 ./build/example/encode.exe entrada.mkv ejemplo.mkv
 ```
 
-El ejemplo procesa cuatro segundos. [FFmpeg](integrations/ffmpeg/README.md) describe el flujo y sus límites. [AV2](codecs/av2/README.md) documenta el contrato pendiente.
+El ejemplo procesa cuatro segundos. La API por fotogramas de VVC se expone en `include/vkcf/frames.h` y permite múltiples sesiones a la vez. [FFmpeg](integrations/ffmpeg/README.md) describe el flujo y sus límites. [AV2](codecs/av2/README.md) documenta la ruta de SVT-AV2.
 
 ## Compilar y comprobar
 
@@ -40,9 +54,14 @@ Se requieren Visual Studio 2022 con C++ x64, CMake 3.22 o posterior, Ninja, Powe
 ```powershell
 if (!(Test-Path ffmpeg)) { pwsh -File restore.ps1 }
 pwsh -File build.ps1
+# Para reconstruir también el complemento multicódec con las herramientas en PATH
+pwsh -File build-ffmpeg.ps1
+pwsh -File tests/multicodec.ps1 -Directorio build/formatos
 pwsh -File tests/smoke.ps1 -Directorio build/prueba
 pwsh -File tests/diagnostico30.ps1 -Directorio build/validacion
 ```
+
+La compilación de FFmpeg utiliza Git para Windows, GNU Make de MSYS2 y NASM 2.16.03. Si no están en PATH, indica los directorios con `-MakeDir` y `-NasmDir`. El script requiere un subdirectorio build/companion nuevo. No hace falta compilar para utilizar los binarios instalados.
 
 Usa directorios nuevos por prueba. El diagnóstico adicional requiere las capas de validación del SDK. Para comparar sobre un minuto con el ejecutable original:
 
@@ -50,7 +69,7 @@ Usa directorios nuevos por prueba. El diagnóstico adicional requiere las capas 
 pwsh -File benchmarks/paridad.ps1 -Original "../VulkanVVC/bin/vulkanvvc.exe" -Entrada entrada.mkv -Inicio 1920 -Segundos 60 -Rondas 2 -Directorio build/banco
 ```
 
-El banco calcula fotogramas totales divididos por tiempo acumulado de codificación. Exige al menos +92,56 % frente a CPU para esta prueba 4K. `-Estricto -ExigirIdentidad` fija la prioridad de trabajos y verifica todas las pistas Vulkan. Puede cambiar el rendimiento. `-ProbarPool` añade la variante experimental de reinicio de grupos solo para UHD. En el ZIP los scripts están en la raíz. `banco30.ps1 -Calidad` compara CPU, RD29 y RD30 con VMAF, PSNR y SSIM.
+El banco calcula fotogramas totales divididos por tiempo acumulado de codificación. Exige al menos +98,70 % frente a CPU para esta prueba 4K. `-Estricto -ExigirIdentidad` fija la prioridad de trabajos y verifica todas las pistas Vulkan. Puede cambiar el rendimiento. `-ProbarPool` añade la variante experimental de reinicio de grupos solo para UHD. En el ZIP los scripts están en la raíz. `banco30.ps1 -Calidad` compara CPU, RD29 y RD30 con VMAF, PSNR y SSIM.
 
 ## Estructura
 
@@ -65,6 +84,6 @@ El banco calcula fotogramas totales divididos por tiempo acumulado de codificaci
 | tests y benchmarks | Caché, ABI, interoperabilidad, calidad, rendimiento y validación |
 | third_party y cmake | Fuentes externas fijadas y preparación en build/generated |
 
-Los complementos de códec se registran al compilar. Todavía hay estado global y componentes de cálculo ligados a VVenC. Esta entrega separa consumidores y motor manteniendo el camino de ejecución. Los documentos y bancos de `history` corresponden a versiones antiguas y conservan sus nombres y rutas originales. Para reconstruir aquellas versiones usa sus etiquetas Git en otra copia.
+El registro incluye VVC y AV2. La disponibilidad de AV2 depende de vkcf-ffmpeg.exe. Todavía hay estado global y componentes de cálculo ligados a VVenC. Esta entrega separa consumidores y motor manteniendo el camino de ejecución. Los documentos y bancos de `history` corresponden a versiones antiguas y conservan sus nombres y rutas originales. Para reconstruir aquellas versiones usa sus etiquetas Git en otra copia.
 
-La licencia de VVenC se incluye en third_party/vvenc. En el paquete portátil se adjuntan las licencias de VVenC y FFmpeg. El origen y el hash del paquete compartido de FFmpeg constan en restore.ps1.
+La licencia de VVenC se incluye en third_party/vvenc. En el paquete portátil se adjuntan las licencias de VVenC, las dos compilaciones de FFmpeg y SVT-AV2. El origen y el hash del paquete compartido de FFmpeg constan en restore.ps1.
