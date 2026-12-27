@@ -173,9 +173,7 @@ struct Engine {
             device->updateDescriptorSets(1,&write,0,nullptr);
         }
         auto compile=[&](int k,const auto& words){
-            auto shader=device->createShaderModuleUnique({{},sizeof(words),words});
-            vk::ComputePipelineCreateInfo info({},{ {},stage,*shader,"main"},*pipelineLayout);
-            pipeline[k]=device->createComputePipelineUnique({},info).value;
+            pipeline[k]=vkcf::compute::kernel(*device,*pipelineLayout,words,sizeof(words));
         };
         if(!peer){
         compile(Mip,codeMIP);compile(Search,codeSEARCH);compile(Fraction,codeFRACTION);

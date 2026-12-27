@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "../../compute/kernel.hpp"
 #include "../memory/vram.hpp"
 #include "diagnostic28.hpp"
 #include <vulkan/vulkan.hpp>
@@ -47,16 +48,10 @@ struct Engine : vkcf::memory::Budget {
     vk::UniquePipelineLayout layout;
     vk::UniquePipeline pipeline,tree21,residual22;
     void addResidual22(const uint32_t* program,size_t bytes){
-        auto module=dev->createShaderModuleUnique({{},bytes,program});
-        auto stage=vk::ShaderStageFlagBits::eCompute;
-        auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*module,"main"},*layout);
-        residual22=dev->createComputePipelineUnique({},ci).value;
+        residual22=vkcf::compute::kernel(*dev,*layout,program,bytes);
     }
     void addTree21(const uint32_t* program,size_t bytes){
-        auto module=dev->createShaderModuleUnique({{},bytes,program});
-        auto stage=vk::ShaderStageFlagBits::eCompute;
-        auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*module,"main"},*layout);
-        tree21=dev->createComputePipelineUnique({},ci).value;
+        tree21=vkcf::compute::kernel(*dev,*layout,program,bytes);
     }
     vk::UniqueCommandPool cmdPool;
     vk::UniqueQueryPool timestamps;
@@ -237,11 +232,11 @@ struct Engine : vkcf::memory::Budget {
                 if(wave){custom=bw;bytes=bwBytes;}
             }else if(wave){custom=waveCode;bytes=sizeof(waveCode);}
         }
-        auto shader=dev->createShaderModuleUnique({{},custom?bytes:(raster?sizeof(tzCode):sizeof(code)),custom?custom:(raster?tzCode:code)});
-        auto ci=vk::ComputePipelineCreateInfo({},{{},stage,*shader,"main"},*layout);
-        if(execFeature.pipelineExecutableInfo)ci.flags|=vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
+        vk::PipelineCreateFlags flags;
+        if(execFeature.pipelineExecutableInfo)flags|=vk::PipelineCreateFlagBits::eCaptureStatisticsKHR;
         stamp(5);
-        pipeline=dev->createComputePipelineUnique({},ci).value;
+        pipeline=vkcf::compute::kernel(*dev,*layout,custom?custom:(raster?tzCode:code),
+            custom?bytes:(raster?sizeof(tzCode):sizeof(code)),flags);
         if(execFeature.pipelineExecutableInfo){
             auto properties=reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
                 vkGetDeviceProcAddr(*dev,"vkGetPipelineExecutablePropertiesKHR"));
