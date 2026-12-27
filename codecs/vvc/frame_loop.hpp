@@ -18,15 +18,16 @@ inline void serveFrames(vkcf::Port& port,Encoder& enc,bool gpu){
     while(port.wait(&port)){
         if(m.action==vkcf::Stop)break;
         require(!done,"Already drained");
+        vvencYUVBuffer mapped=*enc.buf;
         vvencYUVBuffer* pic=nullptr;
         if(m.action==vkcf::InputFrame){
-            pic=enc.buf;
-            auto src=m.pixels();
-            for(unsigned k=0;k<3;k++){
-                auto& plane=pic->planes[k];
-                int bytes=plane.width*2;
-                for(int y=0;y<plane.height;y++,src+=bytes)
-                    memcpy(plane.ptr+y*plane.stride,src,bytes);
+            // The caller cannot overwrite the shared input until the reply.
+            // VVenC consumes the planes inside vvenc_encode.
+            pic=&mapped;
+            auto src=reinterpret_cast<int16_t*>(m.pixels());
+            for(auto& plane:pic->planes){
+                plane.ptr=src;plane.stride=plane.width;
+                src+=size_t(plane.width)*plane.height;
             }
             pic->sequenceNumber=fed;pic->cts=fed++;pic->ctsValid=true;
             if(multi13::rapid){
