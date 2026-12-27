@@ -9,7 +9,7 @@
 
 namespace mctf23 {
 Stats stats;
-bool active=false,audit=false,overlap=false;
+bool active=false,audit=false,overlap=false,deep=false;
 namespace {
 using namespace std::chrono;
 using Clock=steady_clock;
@@ -37,6 +37,9 @@ const uint32_t codeBLEND[]=
 enum Kernel {Mip,Search,Fraction,Wave,Metric,Blend,Kernels};
 constexpr int Slots=2*VVENC_MCTF_RANGE+1;
 static_assert(Slots==13);
+// 14 future POCs plus both six-picture halos, with spare slots.
+// Every lane binds the same immutable originals and mip levels.
+constexpr int Cache=29;
 struct Meta {
     int f4[64],f8[128],refs[16],fresh[16];
     double strength[12],scale[2],sigma[2];
@@ -71,8 +74,10 @@ struct Engine {
     uint32_t queries=0,valid=0;
     int phases[32]{};
     double period=0;
-    int W,H,B,N,pitch,capacity,offset[4]{},poc[Slots]{};
-    const void* address[Slots]{};
+    Engine* root;
+    int slots=deep?Cache:Slots;
+    int W,H,B,N,pitch,capacity,offset[4]{},poc[Cache]{};
+    const void* address[Cache]{};
     Meta* meta=nullptr;
     Job job{};
     int bound=-1;
@@ -84,22 +89,23 @@ struct Engine {
     Clock::time_point submitted{};
     bool same(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,int b,bool extra,int pattern)const{
         if(state!=SearchPending||p!=target||int(refs.size())!=numRefs||B!=b||
-           extra!=extraLevel||pattern!=job.pattern||address[slot(p)]!=org.Y().buf)return false;
+           extra!=extraLevel||pattern!=job.pattern||root->poc[slot(p)]!=p||root->address[slot(p)]!=org.Y().buf)return false;
         for(int i=0;i<numRefs;i++){
             int s=meta->refs[i];
-            if(refs[i]->poc!=poc[s]||address[s]!=refs[i]->getOrigBuffer().Y().buf)return false;
+            if(refs[i]->poc!=root->poc[s]||root->address[s]!=refs[i]->getOrigBuffer().Y().buf)return false;
         }
         return true;
     }
-    Engine(int w,int h,int b):W(w),H(h),B(b),N(((w+b-1)/b)*((h+b-1)/b)){
+    Engine(int w,int h,int b,Engine* peer):root(peer?peer:this),W(w),H(h),B(b),N(((w+b-1)/b)*((h+b-1)/b)){
         auto begin=Clock::now();
         check(w>=128&&h>=64&&w%8==0&&h%8==0&&w<=4096&&h<=2304&&(b==16||b==8),"MCTF23: dimensiones o bloque incompatibles");
         vk::ApplicationInfo app("VulkanVVC MCTF",1,nullptr,0,VK_API_VERSION_1_1);
-        if(multi13::active&&multi13::shared15&&multi13::bank20){
+        if(peer)parent=peer->parent;
+        else if(multi13::active&&multi13::shared15&&multi13::bank20){
             parent=multi13::acquire();
             check(parent&&parent->handle,"MCTF24: missing RD device");
         }else instance=vk::createInstanceUnique({{},&app});
-        auto devices=parent?std::vector<vk::PhysicalDevice>{parent->phys}:instance->enumeratePhysicalDevices();
+        auto devices=peer?std::vector<vk::PhysicalDevice>{peer->phys}:parent?std::vector<vk::PhysicalDevice>{parent->phys}:instance->enumeratePhysicalDevices();
         for(auto p:devices){
             vk::PhysicalDeviceSubgroupProperties sub;
             vk::PhysicalDeviceProperties2 props;
@@ -124,7 +130,10 @@ struct Engine {
         vk::PhysicalDeviceFeatures f;
         f.shaderInt64=f.shaderFloat64=true;
         vk::DeviceCreateInfo di({},1,&qi);di.pEnabledFeatures=&f;
-        if(parent){
+        if(peer){
+            if(parent)family=parent->family;
+            handle=peer->handle;queue=peer->queue;queueLock=peer->queueLock;
+        }else if(parent){
             family=parent->family;handle=parent->handle;
             queue=parent->queue;queueLock=parent->queueLock;
             stats.sharedQueue=true;
@@ -136,18 +145,21 @@ struct Engine {
         for(int i=1;i<=3;i++){offset[i]=pitch;pitch+=(w>>i)*(h>>i);}
         pitch=(pitch+1)&~1;
         capacity=N*2;
-        size_t size[]={size_t(Slots)*pitch*2,size_t(Slots)*capacity*sizeof(Candidate),sizeof(Meta),
+        size_t size[]={size_t(slots)*pitch*2,size_t(slots)*capacity*sizeof(Candidate),sizeof(Meta),
                        overlap?size_t(w)*h*3+size_t(Slots)*N*sizeof(Candidate):std::max(size_t(w)*h*3,size_t(Slots)*N*sizeof(Candidate))};
         vk::DescriptorSetLayoutBinding binding[4];
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         for(unsigned i=0;i<4;i++){
             check(size[i]<=phys.getProperties().limits.maxStorageBufferRange,"MCTF23 supera maxStorageBufferRange");
-            bank[i].create(*device,phys,size[i],i==3,i==1||i==3);
-            stats.bytes+=size[i];
+            if(i||!peer){
+                bank[i].create(*device,phys,size[i],i==3,i==1||i==3);
+                stats.bytes+=size[i];
+            }
             binding[i]=vk::DescriptorSetLayoutBinding(i,type,1,stage);
         }
-        stats.local=bank[0].local&&bank[1].local;
+        stats.lanes++;
+        stats.local=root->bank[0].local&&bank[1].local;
         meta=static_cast<Meta*>(bank[2].ptr);
         layout=device->createDescriptorSetLayoutUnique({{},4,binding});
         vk::PushConstantRange push(stage,0,sizeof(Job));
@@ -156,7 +168,7 @@ struct Engine {
         descriptors=device->createDescriptorPoolUnique({{},1,1,&count});
         set=device->allocateDescriptorSets({*descriptors,1,&*layout}).front();
         for(unsigned i=0;i<4;i++){
-            vk::DescriptorBufferInfo info(*bank[i].buf,0,size[i]);
+            vk::DescriptorBufferInfo info(*(i?bank[i]:root->bank[0]).buf,0,size[i]);
             vk::WriteDescriptorSet write(set,i,0,1,type,nullptr,&info);
             device->updateDescriptorSets(1,&write,0,nullptr);
         }
@@ -165,8 +177,10 @@ struct Engine {
             vk::ComputePipelineCreateInfo info({},{ {},stage,*shader,"main"},*pipelineLayout);
             pipeline[k]=device->createComputePipelineUnique({},info).value;
         };
+        if(!peer){
         compile(Mip,codeMIP);compile(Search,codeSEARCH);compile(Fraction,codeFRACTION);
         compile(Wave,codeWAVE);compile(Metric,codeMETRIC);compile(Blend,codeBLEND);
+        }
         pool=device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         cb=device->allocateCommandBuffers({*pool,vk::CommandBufferLevel::ePrimary,1}).front();
         fence=device->createFenceUnique({});
@@ -176,13 +190,13 @@ struct Engine {
         stats.init+=elapsed(begin);
     }
     ~Engine(){if(state!=Idle){VkFence f=VkFence(*fence);vkWaitForFences(VkDevice(*device),1,&f,VK_TRUE,UINT64_MAX);}for(auto& b:bank)if(b.ptr)device->unmapMemory(*b.mem);}
-    static int slot(int p){return (p%Slots+Slots)%Slots;}
+    int slot(int p)const{return (p%slots+slots)%slots;}
     int upload(int p,const vvenc::PelStorage& frame,int& fresh){
         int s=slot(p);
         check(frame.bufs.size()==3,"MCTF23 requiere YUV420");
-        if(address[s]==frame.bufs[0].buf&&poc[s]==p){stats.hits++;return s;}
-        address[s]=frame.bufs[0].buf;poc[s]=p;
-        auto out=static_cast<int16_t*>(bank[0].ptr)+s*pitch;
+        if(root->address[s]==frame.bufs[0].buf&&root->poc[s]==p){stats.hits++;return s;}
+        root->address[s]=frame.bufs[0].buf;root->poc[s]=p;
+        auto out=static_cast<int16_t*>(root->bank[0].ptr)+s*pitch;
         for(int c=0;c<3;c++){
             auto& plane=frame.bufs[c];int w=W>>int(c!=0),h=H>>int(c!=0);
             check(int(plane.width)==w&&int(plane.height)==h,"MCTF23: plano incorrecto");
@@ -208,7 +222,7 @@ struct Engine {
             phases[queries]=k;
             cb.writeTimestamp(vk::PipelineStageFlagBits::eComputeShader,*timer,queries++);
         }
-        if(bound!=k){cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline[k]);bound=k;}
+        if(bound!=k){cb.bindPipeline(vk::PipelineBindPoint::eCompute,*root->pipeline[k]);bound=k;}
         cb.pushConstants(*pipelineLayout,vk::ShaderStageFlagBits::eCompute,0,sizeof(job),&job);
         cb.dispatch(x,y,z);stats.dispatches++;
     }
@@ -253,21 +267,52 @@ struct Engine {
         }
     }
 };
-std::unique_ptr<Engine> engine;
+constexpr int Depth=3;
+std::unique_ptr<Engine> lanes[Depth];
+Engine* engine=nullptr;
+int capacity25(){return deep?Depth:1;}
+void retire(Engine& e){
+    check(e.state==Engine::SearchPending,"MCTF25: unfinished output");
+    e.join({});stats.discarded++;
 }
-Session::Session(bool enable,bool verify,bool async){
-    stats={};active=enable;audit=enable&&verify;overlap=enable&&async;
+Engine* findTarget(int p){
+    for(auto& e:lanes)if(e&&e->state==Engine::SearchPending&&e->target==p)return e.get();
+    return nullptr;
 }
-Session::~Session(){active=audit=overlap=false;engine.reset();}
-bool busy(){return engine&&engine->state!=Engine::Idle;}
+void selectFree(int p,int w,int h,int b){
+    // Prefer an already allocated lane, including adaptive extensions of
+    // the current picture which need its earlier motion fields.
+    if(engine&&engine->state==Engine::Idle&&engine->target==p)return;
+    for(int i=0;i<capacity25();i++){
+        auto& e=lanes[i];
+        if(!e)e=std::make_unique<Engine>(w,h,b,lanes[0].get());
+        if(e->state==Engine::Idle){engine=e.get();return;}
+    }
+    // A changed GOP can introduce an unplanned earlier job. Evict the
+    // farthest speculative target, never an unpublished filtered image.
+    Engine* victim=nullptr;
+    for(auto& e:lanes)if(e&&e->state==Engine::SearchPending&&(!victim||e->target>victim->target))victim=e.get();
+    check(victim!=nullptr,"MCTF25: no free lane");
+    retire(*victim);engine=victim;
+}
+}
+Session::Session(bool enable,bool verify,bool async,bool queued){
+    stats={};active=enable;audit=enable&&verify;overlap=enable&&async;deep=overlap&&queued;
+}
+Session::~Session(){
+    for(int i=Depth;i-->0;)lanes[i].reset();
+    active=audit=overlap=deep=false;engine=nullptr;
+}
+bool busy(){
+    for(int i=0;i<capacity25();i++)if(!lanes[i]||lanes[i]->state==Engine::Idle)return false;
+    return true;
+}
 void drain(){
-    if(!busy())return;
-    check(engine->state==Engine::SearchPending,"MCTF24: unfinished output");
-    engine->join({});stats.discarded++;
+    for(auto& e:lanes)if(e&&e->state!=Engine::Idle)retire(*e);
 }
 static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
             int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8],const BlendPlan* plan){
-    if(!engine)engine=std::make_unique<Engine>(org.Y().width,org.Y().height,bs);
+    selectFree(p,org.Y().width,org.Y().height,bs);
     auto& e=*engine;
     auto t=Clock::now();
     int count=int(refs.size()),fresh=0;
@@ -299,7 +344,10 @@ static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vve
         check(j.base+j.nx*j.ny<=e.capacity,"MCTF23: capacidad");
         e.dispatch(Search,j.nx,j.ny,count);
         if(level<0)e.dispatch(Fraction,j.nx,j.ny,count);
-        for(j.diag=1;j.diag<j.nx+j.ny-1;j.diag++){
+        // The top level tests one common grid. Induction along each
+        // diagonal shows neither neighbor can introduce a new vector.
+        if(deep&&j.prev<0)stats.skipped+=j.nx+j.ny-2;
+        else for(j.diag=1;j.diag<j.nx+j.ny-1;j.diag++){
             j.first=std::max(0,j.diag-j.ny+1);
             e.dispatch(Wave,std::min(j.diag+1,j.nx)-j.first,1,count);
         }
@@ -307,6 +355,9 @@ static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vve
         j.allocatedX=j.width/j.bs+1;j.allocatedY=j.height/j.bs+1;
     }
     check(j.nx*j.ny==e.N,"MCTF23: cuadricula final");
+    // Reuse SEARCH-only constants for METRIC's optional output base.
+    e.mvOffset=plan?size_t(e.W)*e.H*3:0;
+    j.allocatedX=deep?int(e.mvOffset/4)+1:0;
     e.dispatch(Metric,j.nx,j.ny,count);
     // The initial reference list often survives adaptation intact. Keep the
     // speculative filtered image and the host MV copy in disjoint byte ranges.
@@ -323,29 +374,45 @@ static void startSearch(int p,const vvenc::PelStorage& org,const std::vector<vve
         e.mvOffset=size_t(e.W)*e.H*3;e.hasBlend=true;stats.plannedBlends++;
     }
     e.endKernel();
+    if(deep){
+        stats.packed+=size_t(e.N)*count;
+        vk::MemoryBarrier visible(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
+        e.cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&visible,0,nullptr,0,nullptr);
+    }else{
     vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
     e.cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eTransfer,{},1,&barrier,0,nullptr,0,nullptr);
     for(int i=0;i<count;i++){
         vk::BufferCopy region(size_t(e.meta->refs[i])*e.capacity*sizeof(Candidate),e.mvOffset+size_t(i)*e.N*sizeof(Candidate),e.N*sizeof(Candidate));
         e.cb.copyBuffer(*e.bank[1].buf,*e.bank[3].buf,1,&region);
     }
+    }
     e.launch(Engine::SearchPending);
     stats.search+=elapsed(t);
 }
 void prefetch(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,
               int bs,bool extra,int pattern,const int16_t (*a)[4],const int16_t (*b)[8],const BlendPlan* plan){
-    if(!overlap||busy())return;
+    if(!overlap||busy()||findTarget(p))return;
+    // Sweep predictions skipped by a changed GOP before a host upload
+    // can wrap onto a slot still referenced by that prediction.
+    for(auto& lane:lanes)if(lane&&lane->state==Engine::SearchPending&&
+        p-lane->target+2*VVENC_MCTF_RANGE>=lane->slots)retire(*lane);
     startSearch(p,org,refs,bs,extra,pattern,a,b,plan);
     stats.ahead++;
+    uint64_t pending=0;
+    for(auto& lane:lanes)if(lane&&lane->state==Engine::SearchPending)pending++;
+    stats.peak=std::max(stats.peak,pending);
 }
 void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*>& refs,List& list,int bs,bool extra,int pattern,
             const int16_t (*a)[4],const int16_t (*b)[8],const Poll& poll){
     check(list.size()<Slots&&list.size()>=refs.size(),"MCTF24: reference list");
-    if(busy()&&engine->same(p,org,refs,bs,extra,pattern)){
+    for(auto& lane:lanes)if(lane&&lane->state==Engine::SearchPending&&lane->target<p)retire(*lane);
+    auto* queued=findTarget(p);
+    if(queued)engine=queued;
+    if(queued&&engine->same(p,org,refs,bs,extra,pattern)){
         stats.consumed++;stats.leadMs+=elapsed(engine->submitted);
         if(engine->ready())stats.ready++;
     }else{
-        drain();
+        if(queued)retire(*queued);
         startSearch(p,org,refs,bs,extra,pattern,a,b,nullptr);
     }
     auto& e=*engine;
@@ -359,7 +426,13 @@ void search(int p,const vvenc::PelStorage& org,const std::vector<vvenc::Picture*
         auto* data=reinterpret_cast<const Candidate*>(static_cast<const uint8_t*>(e.bank[3].ptr)+e.mvOffset)+i*e.N;
         check(field.w()==j.nx&&field.h()==j.ny,"MCTF23: rejilla nativa");
         for(int y=0;y<j.ny;y++)for(int x=0;x<j.nx;x++){
-            auto& dst=field.get(x,y);auto& src=data[y*j.nx+x];
+            auto& dst=field.get(x,y);
+            int idx=y*j.nx+x;
+            Candidate src;
+            if(deep){
+                auto* q=static_cast<const uint32_t*>(e.bank[3].ptr)+e.mvOffset/4+3*(i*e.N+idx);
+                src={int16_t(q[0]),int16_t(q[0]>>16),int(q[1]),int(q[2])};
+            }else src=data[idx];
             if(audit){
                 stats.mvDiff+=dst.x!=src.x||dst.y!=src.y;
                 stats.metricDiff+=dst.error!=src.error||dst.rmsme!=src.rms;
@@ -381,7 +454,7 @@ void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double*
         match=e.meta->scale[c]==strength*(c?chroma:0.4)&&e.meta->sigma[c]==sigma[c];
     for(int i=0;match&&i<e.numRefs;i++){
         int s=e.meta->refs[i];
-        match=int(list[i].vkGeneration)==s&&e.address[s]==list[i].picBuffer.Y().buf&&
+        match=int(list[i].vkGeneration)==s&&e.root->address[s]==list[i].picBuffer.Y().buf&&
               e.meta->strength[i]==table[list[i].index];
     }
     if(match){
@@ -395,7 +468,7 @@ void blend(int p,List& list,vvenc::PelStorage& dst,double strength,const double*
     j.total=int(list.size());j.correctPlane=correct;
     for(int i=0;i<j.total;i++){
         int s=int(list[i].vkGeneration);
-        check(s>=0&&s<Slots&&e.address[s]==list[i].picBuffer.Y().buf,"MCTF23: referencia caducada");
+        check(s>=0&&s<e.slots&&e.root->address[s]==list[i].picBuffer.Y().buf,"MCTF23: referencia caducada");
         e.meta->refs[i]=s;e.meta->strength[i]=table[list[i].index];
     }
     for(int c=0;c<2;c++){e.meta->scale[c]=strength*(c?chroma:0.4);e.meta->sigma[c]=sigma[c];}

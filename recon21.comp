@@ -20,7 +20,15 @@ const int inv[6]=int[](40,45,51,57,64,72);
 #endif
 const int fy[16]=int[](-1,4,-11,40,40,-11,4,-1, -1,4,-10,58,17,-5,1,0);
 const int fc[8]=int[](-4,54,16,-2, -2,58,10,-2);
+#ifdef PACK25
+// Eight 32-bit words hold 24 samples in three slices, exactly 10 bits each.
+int at(uint i){
+    uint g=i/24u, t=i-g*24u;
+    return int((samples[g*8u+(t&7u)]>>((t>>3u)*10u))&1023u);
+}
+#else
 int at(uint i){return int((samples[i>>1]>>((i&1)*16))&65535u);}
+#endif
 int predict(uint l,uint r,uint idx,int x,int y,int width,int height,int c,int m){
     if(m==0)return at(l+idx);
     if(m==1)return at(r+idx);
@@ -38,7 +46,11 @@ int predict(uint l,uint r,uint idx,int x,int y,int width,int height,int c,int m)
 }
 #ifdef TREE
 void tree(uint l,uint t,uint id,uint base){
+#ifdef RD22
+    int qp=int((config>>16)&255u),per=qp/6;
+#else
     int qp=int(config>>16),per=qp/6;
+#endif
     uint lambda=1u<<uint(clamp((qp-24)/3,0,13));
     if(t==0)shape=0;
     for(int lg=3;lg<=5;lg++){
@@ -95,7 +107,11 @@ void tree(uint l,uint t,uint id,uint base){
     if(t==0){outv[id]=shape;outv[id+1]=child[0];}
 }
 void main(){
+#ifdef RD22
+    uint col=gl_WorkGroupID.x,row=gl_WorkGroupID.y+(config>>24);
+#else
     uint col=gl_WorkGroupID.x,row=gl_WorkGroupID.y;
+#endif
     uint total=(w/16)*(h/16);
     tree((config&255u)*(w*h*3/2),gl_LocalInvocationIndex,
          #ifdef RD22

@@ -9,13 +9,14 @@ $code24=Set-HotHook $code24 '      filter( picFifo, filterIdx );' @'
 '@
 $code24=Set-HotHook $code24 '  m_filterPoc += 1;' @'
   m_filterPoc += 1;
-  // The FIFO is POC ordered. Only prime the first eligible future search,
+  // The FIFO is POC ordered. Prime eligible future searches in order,
   // and only after the entire initial reference window has arrived.
   if(::mctf23::overlap && !m_encCfg->m_fga &&
      m_encCfg->m_vvencMCTF.MCTFFutureReference && !::mctf23::busy()){
     for(auto next:picList){
       int p=next->poc;
       if(p<m_filterPoc)continue;
+      if(p-m_filterPoc>14)break;
       if(m_encCfg->m_framesToBeEncoded>0 && p>=m_encCfg->m_framesToBeEncoded)break;
       if(!next->gopEntry || next->gopEntry->m_mctfIndex<0 ||
          (!next->useMCTF && !next->gopEntry->m_isStartOfGop))continue;
@@ -35,9 +36,17 @@ $code24=Set-HotHook $code24 '  m_filterPoc += 1;' @'
         ::mctf23::prefetch(p,next->getOrigBuffer(),ahead,m_mctfUnitSize,m_area.width>=1920,
           m_searchPttrn,m_interpolationFilter4,m_interpolationFilter8,next->useMCTF?&plan:nullptr);
       }
-      break;
+      if(!::mctf23::deep || ::mctf23::busy())break;
     }
   }
 '@
 $code24=Set-HotHook $code24 'sigmaSqCh,m_chromaFactor,m_encCfg->m_QP<=32,[this]' 'sigmaSqCh,m_chromaFactor,m_encCfg->m_QP<=32,!m_encCfg->m_fga,[this]'
 [IO.File]::WriteAllText((Resolve-Path $path24),$code24.Replace("`r",""))
+$enc25=Resolve-Path 'src/source/Lib/EncoderLib/EncLib.cpp'
+$c25=[IO.File]::ReadAllText($enc25).Replace("`r","")
+$c25=Set-HotHook $c25 '#include "CommonLib/MCTF.h"' @'
+#include "CommonLib/MCTF.h"
+#include "mctf23.hpp"
+'@
+$c25=Set-HotHook $c25 'leadFrames + 1 + VVENC_MCTF_RANGE )' 'leadFrames + 1 + VVENC_MCTF_RANGE + (::mctf23::deep ? 14 : 0) )'
+[IO.File]::WriteAllText($enc25,$c25.Replace("`r",""))

@@ -14,6 +14,10 @@ glslc -O -DRD22 -mfmt=c recon21.comp -o winner22.inc
 if($LASTEXITCODE){throw 'winner22'}
 glslc -O -DRD22 -DTREE -mfmt=c recon21.comp -o tree22.inc
 if($LASTEXITCODE){throw 'tree22'}
+glslc -O -DRD22 -DPACK25 -mfmt=c recon21.comp -o winner25.inc
+if($LASTEXITCODE){throw 'winner25'}
+glslc -O -DRD22 -DTREE -DPACK25 -mfmt=c recon21.comp -o tree25.inc
+if($LASTEXITCODE){throw 'tree25'}
 glslc -O -mfmt=c residual22.comp -o residual22.inc
 if($LASTEXITCODE){throw 'residual22'}
 glslc -O -DTREE -mfmt=c recon21.comp -o tree21.inc

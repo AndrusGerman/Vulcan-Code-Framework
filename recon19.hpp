@@ -13,11 +13,12 @@ struct Totals {
     double prepMs=0,copyMs=0,waitMs=0,deviceMs=0;
 };
 extern Totals stats;
-inline bool v21=false,v22=false;
+inline bool v21=false,v22=false,compact25=false;
 struct Counts22 {
     std::atomic<uint64_t> missed{0},direct{0},idChecks{0},pending{0},overlap{0},copies{0},restored{0};
     uint64_t hits=0,winners=0,checked=0,tus=0,samples=0,verified=0;
     double residualMs=0;
+    uint64_t saved25=0;
 };
 extern Counts22 s22;
 struct Plane22 {const int16_t *p,*r,*o;int16_t* dst;ptrdiff_t pp,rp,op,dp;};

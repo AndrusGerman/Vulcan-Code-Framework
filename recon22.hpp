@@ -18,6 +18,9 @@ bool reconstruct22(const Plane22 planes[3],unsigned side,uint32_t* dist){
     // queue behind analysis. Slot zero is scratch; slots 1..N remain immutable.
     std::unique_lock<std::mutex> guard(dispatchLock,std::try_to_lock);
     if(!guard || !gpu || !gpu->residual22 || (side!=16&&side!=32))return false;
+    // A single tiny TU is cheaper locally than a synchronous round trip
+    // on a queue shared with UHD picture analysis.
+    if(storedW*storedH>=6000000||storedW*storedH<4608)return false;
     auto begin=trace::Clock::now();
     auto* input=static_cast<int16_t*>(gpu->input.ptr);
     const unsigned count=side*side*3/2;

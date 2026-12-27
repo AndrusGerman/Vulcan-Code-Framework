@@ -133,6 +133,9 @@ struct Engine {
         vk::DeviceQueueCreateInfo qi({},family,queues,priorities);
         vk::DeviceCreateInfo info({},1,&qi);
         vk::PhysicalDeviceFeatures enabled;
+        if(shared15 && phys.getFeatures().robustBufferAccess){
+            enabled.robustBufferAccess=true;info.pEnabledFeatures=&enabled;
+        }
         // The combined temporal filter borrows this device and queue.
         if(slotBytes&&shared15&&phys.getFeatures().shaderInt64&&phys.getFeatures().shaderFloat64){
             enabled.shaderInt64=enabled.shaderFloat64=true;info.pEnabledFeatures=&enabled;
@@ -455,13 +458,13 @@ struct Engine {
         }else if(residual22){
             // Disjoint bands; no host waits between bands and the tree.
             for(uint32_t row=0;row<(ny+1)/2;row+=4){
-                auto sp=p;sp.block=row;
+                auto sp=p;sp.block=row+(p.step>>24);
                 cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(sp),&sp);
                 cb.dispatch((nx+1)/2,std::min(4u,(ny+1)/2-row),1);
             }
             cb.bindPipeline(vk::PipelineBindPoint::eCompute,*tree21);
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
-            cb.dispatch(nx/2,ny/2,1);
+            if(ny>=2)cb.dispatch(nx/2,ny/2,1);
         }else if(tree21){
             // One queue submission, disjoint output ranges. Limit each dense
             // dispatch to two modes. The tree has its own workgroup layout.

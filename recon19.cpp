@@ -24,6 +24,12 @@ static const uint32_t winner22[]=
 static const uint32_t treeProgram22[]=
 #include "tree22.inc"
 ;
+static const uint32_t winner25[]=
+#include "winner25.inc"
+;
+static const uint32_t treeProgram25[]=
+#include "tree25.inc"
+;
 static const uint32_t residualProgram22[]=
 #include "residual22.inc"
 ;
@@ -58,10 +64,11 @@ static std::mutex dispatchLock;
 static std::shared_ptr<motionvk::Engine> parent;
 static std::unique_ptr<motionvk::Engine> gpu;
 static trace::Vulkan timing;
-#include "recon22.hpp"
+
 struct Slot {int poc;const int16_t* ptr;uint64_t last;};
 static Slot slots[17];
 static int storedW=0,storedH=0;
+#include "recon22.hpp"
 unsigned bankMask(){return parent?parent->clients20.load():0;}
 bool resident20(){return gpu&&gpu->input.local;}
 Session::Session(bool use,bool quick,bool check){
@@ -69,7 +76,7 @@ Session::Session(bool use,bool quick,bool check){
     s21.quarter=s21.reused=s21.fractional=s21.protectedRD=s21.votes=s21.eligible=s21.verified=s21.fromGpu=0;
     s22.missed=s22.direct=s22.idChecks=s22.pending=s22.overlap=s22.copies=s22.restored=0;
     s22.hits=s22.winners=s22.checked=s22.tus=s22.samples=s22.verified=0;
-    s22.residualMs=0;residualTime={};
+    s22.saved25=0;s22.residualMs=0;residualTime={};
     s21.restored=0;
     s21.trees=s21.tested=s21.capacity=0;
     s20.audited=0;s20.avgMs=0;
@@ -81,9 +88,10 @@ Session::Session(bool use,bool quick,bool check){
     if(!use)return;
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
-    gpu=std::make_unique<motionvk::Engine>(false,v22?winner22:v21?program21:v20?program20:program,v22?sizeof(winner22):v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
+    gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:v22?winner22:v21?program21:v20?program20:program,compact25?sizeof(winner25):v22?sizeof(winner22):v21?sizeof(program21):v20?sizeof(program20):sizeof(program),false,false,nullptr,0,parent.get(),0,0,true,true,true,v20?2u:0u);
     if(v22){
-        gpu->addTree21(treeProgram22,sizeof(treeProgram22));
+        if(compact25)gpu->addTree21(treeProgram25,sizeof(treeProgram25));
+        else gpu->addTree21(treeProgram22,sizeof(treeProgram22));
         gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
     }else if(v21)gpu->addTree21(treeProgram21,sizeof(treeProgram21));
     // Submit to the same queue under the same external synchronization as the frame analysis.
@@ -154,6 +162,27 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
             }
         }
         auto copy=[&](unsigned slot,const Planes& src){
+            if(compact25){
+                // Leave the DCT table at its original address. The TU scratch
+                // region at slot 0 never overlaps a cached reference.
+                if(w%48)throw std::runtime_error("RD25: unaligned packed planes");
+                auto* out=static_cast<__m128i*>(gpu->input.ptr)+slot*(bytes/24);
+                const __m128i zero=_mm_setzero_si128();
+                for(const auto& p:src.c)for(int y=0;y<p.h;y++){
+                    const auto* row=p.p+y*p.pitch;
+                    for(int x=0;x<p.w;x+=24){
+                        auto* v=reinterpret_cast<const __m128i*>(row+x);
+                        auto a=_mm_loadu_si128(v),b=_mm_loadu_si128(v+1),c=_mm_loadu_si128(v+2);
+                        auto store3=[&](__m128i i,__m128i j,__m128i k){
+                            _mm_stream_si128(out++,_mm_or_si128(i,_mm_or_si128(_mm_slli_epi32(j,10),_mm_slli_epi32(k,20))));
+                        };
+                        store3(_mm_unpacklo_epi16(a,zero),_mm_unpacklo_epi16(b,zero),_mm_unpacklo_epi16(c,zero));
+                        store3(_mm_unpackhi_epi16(a,zero),_mm_unpackhi_epi16(b,zero),_mm_unpackhi_epi16(c,zero));
+                    }
+                }
+                stats.upload+=bytes*2/3;s22.saved25+=bytes/3;
+                return;
+            }
             auto* dst=static_cast<int16_t*>(gpu->input.ptr)+slot*(bytes/2);
             for(const auto& p:src.c){
                 for(int y=0;y<p.h;y++,dst+=p.w){
@@ -186,7 +215,15 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         stats.copyMs+=trace::elapsed(start);
         const unsigned readback=unsigned(map->scores.size()*4);
         if(v21){
-            gpu->dispatch(map->cols,map->rows,modes,{unsigned(w),unsigned(h),table,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
+            // Bound UHD submissions. The upper byte is the first 32-pixel row.
+            // Only the final transfer reads the complete set of disjoint outputs.
+            const int band=v22 && (w*h>=6000000)?24:map->rows;
+            for(int y=0;y<map->rows;y+=band){
+                const int rows=std::min(band,map->rows-y);
+                unsigned config=a+(b<<8)+(coeffQP<<16)+(unsigned(y/2)<<24);
+                gpu->dispatch(map->cols,rows,modes,{unsigned(w),unsigned(h),table,config},timing,0,
+                              y+rows==map->rows?readback:0);
+            }
             if(v22)s22.winners+=count/modes+(w/32)*(h/32);
             s21.trees+=(w/32)*(h/32);
         }else if(v20)gpu->dispatch((map->cols+7)/8,(map->rows+3)/4,modes,{unsigned(w),unsigned(h),map->mask,a+(b<<8)+(coeffQP<<16)},timing,0,readback);

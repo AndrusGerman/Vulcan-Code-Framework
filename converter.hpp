@@ -184,7 +184,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::group173=lotes173::capacity && opt.dmvr>=64;
     filters::defer173=lotes173::capacity && filters::audit;
     Decoder d(opt);
-    mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23,opt.overlap24);
+    mctf23::Session temporal(gpu&&opt.mctf23,opt.audit23,opt.overlap24,opt.deep25);
     multi13::Session multi(gpu&&opt.multi,opt.verify12,multi13::balance&&!opt.cache13?16:opt.cache13,d.in.v->codecpar->width,d.in.v->codecpar->height);
     if(multi13::active)regional::audit=opt.verify12;
     filters::FlowSession flowSession((raster::overlap&&coop::stage(6))||filters::group173||filters::defer173);
@@ -195,6 +195,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     });
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
+    recon19::compact25=recon19::v22&&opt.compact25&&d.in.v->codecpar->width%48==0;
     recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
     raster::Session scheduler;
@@ -317,6 +318,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             {"init_ms",a.init},{"search_ms",a.search},{"blend_ms",a.blend},{"wait_ms",a.wait}};
         if(mctf23::overlap){
             require(a.ahead==a.consumed+a.discarded,"MCTF24: lotes pendientes");
+            if(mctf23::deep)e.report["async25"]={{"peak",a.peak},{"lanes",a.lanes},{"diagonals_saved",a.skipped},
+                {"vector_bytes",12*a.packed},{"vector_bytes_saved",4*a.packed}};
             e.report["overlap24"]={{"prefetched",a.ahead},{"consumed",a.consumed},{"discarded",a.discarded},
                 {"ready",a.ready},{"deferred_blends",a.lateBlend},{"ready_blends",a.readyBlend},
                 {"planned_blends",a.plannedBlends},{"reused_blends",a.reusedBlends},
@@ -330,7 +333,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             base["submit_wait_ms"]=a.wait;
         }
         if(opt.audit23)cout<<"Diferencias MCTF23: vectores "<<a.mvDiff<<", metricas "<<a.metricDiff<<", YUV "<<a.diff[0]+a.diff[1]+a.diff[2]<<endl;
-        cout<<(mctf23::overlap?"MCTF24 ":"MCTF23 ")<<a.name<<", "<<a.frames<<" filtrados, "<<a.refs<<" referencias, "<<a.submits<<" envios"<<endl;
+        cout<<(mctf23::deep?"MCTF25 ":mctf23::overlap?"MCTF24 ":"MCTF23 ")<<a.name<<", "<<a.frames<<" filtrados, "<<a.refs<<" referencias, "<<a.submits<<" envios"<<endl;
     }
     if(field::planner){
         auto& z=fsME;
@@ -413,7 +416,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     if(recon19::v20){
                         if(recon19::v22){
                             const auto& z=recon19::s22;
-                            e.report["rd22"]={{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
+                            e.report["rd22"]={{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
                                 {"fallback",z.missed.load()},{"identity",z.direct.load()},{"identity_checked",z.idChecks.load()},
                                 {"cpu_while_pending",z.pending.load()},{"overlap_maps",z.overlap.load()},
                                 {"deferred",z.copies.load()},{"materialized",z.restored.load()},

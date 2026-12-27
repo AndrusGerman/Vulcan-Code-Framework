@@ -12,16 +12,16 @@ struct Stats {
     uint64_t mvDiff=0,metricDiff=0,diff[3]={},maxDiff=0;
     double init=0,search=0,blend=0,wait=0;
     double times[6]={};
-    uint64_t timed=0;
+    uint64_t timed=0,peak=0,lanes=0,skipped=0,packed=0;
     uint64_t plannedBlends=0,reusedBlends=0;
     uint64_t ahead=0,consumed=0,discarded=0,ready=0,lateBlend=0,readyBlend=0,polls=0;
     double searchWait=0,blendWait=0,pollMs=0,leadMs=0,blendLeadMs=0;
     bool local=false,sharedQueue=false;
 };
 extern Stats stats;
-extern bool active,audit,overlap;
+extern bool active,audit,overlap,deep;
 struct Session {
-    Session(bool enable,bool check,bool async);
+    Session(bool enable,bool check,bool async,bool queued=false);
     ~Session();
     Session(const Session&)=delete;
 };

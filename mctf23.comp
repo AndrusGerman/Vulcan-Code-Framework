@@ -268,7 +268,13 @@ void main(){
         int avg=(stats.x*16)/count;
         double var=double(stats.y)-double(stats.x)*avg/8.0lf+double(avg)*avg*count/256.0lf;
         double mse=double(best.z)/count;
-        mv[index]=ivec4(best.xy,int(20.0lf*((best.z+5.0lf)/(var+5.0lf))+mse/50.0lf),int(0.5lf+sqrt(mse)));
+        ivec4 value=ivec4(best.xy,int(20.0lf*((best.z+5.0lf)/(var+5.0lf))+mse/50.0lf),int(0.5lf+sqrt(mse)));
+        mv[index]=value;
+        if(allocatedX>0){
+            int i=allocatedX-1+3*(int(gl_WorkGroupID.z)*nx*ny+block);
+            dst[i]=(uint(value.x)&65535u)|(uint(value.y)<<16);
+            dst[i+1]=uint(value.z);dst[i+2]=uint(value.w);
+        }
     }
     return;
 #endif
