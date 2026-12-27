@@ -36,6 +36,7 @@ void main(){
         a[b+p.w*p.h/2u+y*(p.w/2u)+x]=coeff;
         return;
     }
+    if(a[3]==3u && p.phase==2u){pack17();return;}
     uint id=gl_WorkGroupID.x+256u*gl_WorkGroupID.y;
     if(p.tag==65530u){
         if(p.phase==1u&&id>=a[25])return;
@@ -82,7 +83,19 @@ void main(){
         }
         barrier();
     }
-    if(a[3]==3u)refine17(lane,org,b,r*a[1]+id);
+    if(a[3]==3u){
+        refine17(lane,org,b,r*a[1]+id);
+        if(lane==0u){
+            uint xy=uint(vector.x+32)+64u*uint(vector.y+32);
+            uint mean=even17/128u,speed=uint(max(abs(vector.x),abs(vector.y)));
+            uint level=mean<=5u&&speed<=1u?4u:mean<=13u&&speed<=6u?3u:
+                       mean<=32u&&speed<=16u?2u:mean<=62u?1u:0u;
+            if(satd17>6144u)level=min(level,1u);
+            if(level>=2u && r==0u)atomicAdd(a[30],1u);
+            maps[r*a[1]+id]=uvec2(xy|(level<<16),even17);
+        }
+        return;
+    }
     // Exact SAD on even rows, for matching VVenC 2:1 sampled blocks.
     uint partial=0u;
     // Larger aligned blocks can compose the exact even-row SAD from 16x16
@@ -124,7 +137,6 @@ void main(){
                       mean<=32u&&speed<=16u?2u:mean<=62u?1u:0u;
                 // One vote per non-overlapping 16x16 source block. The map
                 // consumer latches a single decision before the CTU wave.
-                if(a[3]==3u && satd17>6144u)level=min(level,1u);
                 if(shape==0 && level>=2u && r==0u)atomicAdd(a[30],1u);
             }
             xy|=level<<16;

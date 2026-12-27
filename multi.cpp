@@ -26,6 +26,7 @@ struct Map {
     int refs[8]{};
     unsigned offsets[6]{};
     std::vector<Result> data;
+    std::vector<uint16_t> hints;
 };
 struct Entry {std::atomic<int> owner{-1};std::shared_ptr<Map> map;};
 Entry entries[64];
@@ -76,6 +77,7 @@ struct Cache {
         head[0]=uint32_t(pixels*3/4);
         head[1]=m.offsets[5];head[3]=balance?3u:sprint?2u:rapid?1u:0u;
         head[31]=quant17;head[32]=m.offsets[5]*m.n;
+        head[34]=head[32]*(audit17?2:1);
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
@@ -180,34 +182,41 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     for(int i=0;i<5;i++)m->offsets[i+1]=m->offsets[i]+(m->w/widths[i])*(m->h/heights[i]);
     if(balance)for(int i=2;i<=5;i++)m->offsets[i]=m->offsets[1];
     const unsigned n=m->offsets[5],total=n*m->n;
-    if((balance?2u:1u)*total*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
-    m->data.resize(total);
+    const unsigned packedOffset=total*(audit17?2:1);
+    if((balance?packedOffset+(n+3)/4:total)*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
+    if(balance)m->hints.resize(n);
+    else m->data.resize(total);
     auto& v=telemetry;
     auto start=trace::Clock::now();
     cache.adapt(engine);
     cache.prepare(engine,j,*m);
     v.upload+=trace::elapsed(start);
-    engine.dispatch(256,(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),autonomous?65530u:65531u,0},v);
+    engine.dispatch(balance?(n+255)/256:256,balance?1:(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),autonomous?65530u:65531u,0},v);
     auto read=trace::Clock::now();
     if(sprint&&m->offsets[1]){
         const auto votes=static_cast<const uint32_t*>(engine.input.ptr)[30];
         if(votes>m->offsets[1])throw std::runtime_error("Invalid motion histogram");
         m->quiet=100u*votes/m->offsets[1];
     }
-    std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
+    if(!balance)std::memcpy(m->data.data(),engine.output.ptr,total*sizeof(Result));
     if(balance){
         stats.trials+=4ull*total-static_cast<const uint32_t*>(engine.input.ptr)[33];
-        const auto costs=static_cast<const Result*>(engine.output.ptr)+total;
-        if(audit17)for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i+=127){
-            ++stats.checked;
-            if(!check17(j,r,i,m->data[r*n+i],costs[r*n+i]))++stats.errors;
-        }
-        // A stable secondary reference detects occlusion and periodic motion.
-        if(m->n>1)for(unsigned i=0;i<n;i++){
-            auto& hint=m->data[i].xy;
-            if((hint>>16)>=3 && (m->data[n+i].xy>>16)==0){
-                hint=(hint&4095u)|(1u<<16);
-                ++protectedBlocks;
+        const auto results=static_cast<const Result*>(engine.output.ptr);
+        const auto veto=static_cast<const uint32_t*>(engine.input.ptr)[35];
+        protectedBlocks+=veto;
+        std::memcpy(m->hints.data(),results+packedOffset,n*sizeof(uint16_t));
+        stats.mapBytes+=n*sizeof(uint16_t);
+        if(audit17){
+            unsigned count=0;
+            for(unsigned i=0;i<n;i++){
+                unsigned w=results[i].xy,level=w>>16;
+                if(m->n>1&&level>=3&&(results[n+i].xy>>16)==0){level=1;++count;}
+                if(m->hints[i]!=((w&4095u)|(level<<12)))++stats.errors;
+            }
+            if(count!=veto)++stats.errors;
+            for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i+=127){
+                ++stats.checked;
+                if(!check17(j,r,i,results[r*n+i],results[total+r*n+i]))++stats.errors;
             }
         }
     }else if(autonomous)for(auto& r:m->data){
@@ -366,7 +375,14 @@ unsigned action(int poc,int x,int y,int w,int h,int* vx,int* vy){
         if(!cached||cached->poc!=id)return 0;
     }
     auto& m=*cached;
-    int shape=balance?0:w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
+    if(balance){
+        const int col=(x+w/2)>>4,row=(y+h/2)>>4,pitch=m.w>>4;
+        if(col>=pitch||row>=(m.h>>4))return 0;
+        unsigned packed=m.hints[row*pitch+col];
+        if(vx&&vy){*vx=int(packed&63)-32;*vy=int((packed>>6)&63)-32;}
+        return packed>>12;
+    }
+    int shape=w>=64&&h>=64?2:w>=32&&h>=32?1:w>=32?3:h>=32?4:0;
     int bw=widths[shape],bh=heights[shape];
     int col=(x+w/2)/bw,row=(y+h/2)/bh;
     if(col>=m.w/bw||row>=m.h/bh)return 0;

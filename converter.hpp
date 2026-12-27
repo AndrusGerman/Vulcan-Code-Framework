@@ -117,6 +117,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::laneReady=false;
     multi13::rapid=gpu&&opt.rapid16;multi13::sprint=gpu&&opt.sprint16;
     multi13::balance=gpu?opt.balance17:0;
+    multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
     multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
@@ -264,7 +265,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         {"max_parallel_frames",enc.parallelFrames},{"threads",opt.threads},{"input_buffers",d.fastInput?opt.buffers:0},{"batch_limit",opt.batch},
         {"width",d.in.v->codecpar->width},{"height",d.in.v->codecpar->height},{"decoder",d.videoVk?"Vulkan Video":d.ctx->codec->name},
         {"raster_simd",raster::fastRaster},{"pipeline",d.fastInput},{"input_wait_ms",waitInput},{"simd_frames",d.packedFrames},
-        {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"decode_ms",d.decodeMs},
+        {"video_bytes",fs::file_size(raw)},{"wall_ms",wall},{"setup_ms",setup},{"steady_ms",wall-setup},{"steady_fps",wall>setup?1000*d.n/(wall-setup):0.0},{"decode_ms",d.decodeMs},
         {"copy_convert_ms",d.convertMs},{"encode_api_ms",encoding},{"write_hash_ms",writing},
         {"gpu",{{"device",v.gpu},{"batches",v.calls},{"blocks",v.blocks},{"init_ms",v.setup},{"upload_ms",v.upload},
             {"submit_wait_ms",v.submitWait},{"read_ms",v.download},{"timed_batches",v.queries},{"shader_ms",v.device}}},
@@ -335,7 +336,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
-                    e.report["balance17"]={{"level",multi13::balance},{"satd_trials",z.trials},{"rd_options",z.trials*2},{"audit",multi13::audit17},{"checked",z.checked},{"preserved",multi13::protectedBlocks.load()},
+                    e.report["balance17"]={{"level",multi13::balance},{"average_pixels",multi13::averagePixels.load()},{"dmvr_direct_pixels",multi13::directPixels.load()},{"map_read_bytes",z.mapBytes},{"satd_trials",z.trials},{"rd_options",z.trials*2},{"audit",multi13::audit17},{"checked",z.checked},{"preserved",multi13::protectedBlocks.load()},
                         {"searches",multi13::protectedSearch.load()},{"rd",multi13::protectedRD.load()}};
                 }
                 e.report["pool16"]={{"sprint",multi13::sprint},{"histograms",multi13::observedFrames.load()},

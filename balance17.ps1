@@ -69,11 +69,15 @@ try{
             if(Select-String -Path "$tag.ffmpeg.log" -Pattern 'failed with|Error submitting packet|Error while decoding|corrupt decoded frame' -Quiet){throw "Decodificación fallida en $tag"}
         }
         $gain=100*($v.fps/$c.fps-1)
+        $steady=100*($v.steady_fps/$c.steady_fps-1)
         $size=100*($v.video_bytes/$c.video_bytes-1)
         $loss=$a.VMAF-$b.VMAF
         $rows+=[pscustomobject]@{
             Ronda=$r;Cola=[bool]$Cola;Reuso=$v.sync15.warm;Nivel=$Nivel;Frames=$v.frames;Modelo=$model
             CpuFPS=$c.fps;BalanceFPS=$v.fps;MejoraPct=$gain
+            CpuSinInicioFPS=$c.steady_fps;BalanceSinInicioFPS=$v.steady_fps;MejoraSinInicioPct=$steady
+            DirectosDMVR=$v.balance17.dmvr_direct_pixels;Promedios=$v.balance17.average_pixels;BytesMapa=$v.balance17.map_read_bytes
+            CumpleSinInicio=($steady -ge 30 -and $loss -lt 1 -and [Math]::Abs($size) -le 5)
             CpuHash=$c.sha256;BalanceHash=$v.sha256;Decoder=$v.decoder
             InicializacionMs=$v.setup_ms;SATD=$v.balance17.satd_trials;RD=$v.balance17.rd_options
             Mapas=$v.multi.submissions;Descartados=$v.multi.dropped;Recargas=$v.multi.reloads
@@ -83,7 +87,7 @@ try{
             CpuPSNR=$a.PSNR;BalancePSNR=$b.PSNR;CpuSSIM=$a.SSIM;BalanceSSIM=$b.SSIM
             Cumple=($gain -ge 30 -and $loss -lt 1 -and [Math]::Abs($size) -le 5)
         }
-        $rows|Export-Csv resultados.csv -NoTypeInformation
+        $rows|Export-Csv resultados.csv
     }
     $rows
     $cpuMs=($data.Keys|Where-Object {$_ -like 'cpu-*'}|ForEach-Object {$data[$_].wall_ms}|Measure-Object -Sum).Sum

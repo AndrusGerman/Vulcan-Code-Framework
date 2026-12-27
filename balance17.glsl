@@ -2,7 +2,24 @@
 // D is SSE in the pixel domain (Parseval). R is a signed-level model,
 // not VVC CABAC. Also score the complete no-residual option for each MV.
 shared uvec4 tiles17[64];
-shared uint satd17;
+shared uint satd17,even17;
+// The second dispatch sees both completed references. A packed word holds
+// signed-biased x,y (6 bits each) and a three-bit work class.
+uint hint17(uint i){
+    if(i>=a[1])return 0u;
+    uint first=maps[i].x,level=first>>16;
+    if(a[32]>a[1]&&level>=3u&&(maps[a[1]+i].x>>16)==0u){
+        level=1u;
+        atomicAdd(a[35],1u);
+    }
+    return (first&4095u)|(level<<12);
+}
+void pack17(){
+    uint i=4u*gl_GlobalInvocationID.x;
+    if(i>=a[1]||gl_WorkGroupID.z!=0u)return;
+    maps[a[34]+i/4u]=uvec2(hint17(i)|(hint17(i+1u)<<16),
+                           hint17(i+2u)|(hint17(i+3u)<<16));
+}
 ivec4 had17(ivec4 x){
     ivec2 sum=x.xy+x.zw,diff=x.xy-x.zw;
     return ivec4(sum.x+sum.y,sum.x-sum.y,diff.x+diff.y,diff.x-diff.y);
@@ -18,6 +35,7 @@ void refine17(uint lane,ivec2 org,uint b,uint index){
     ivec2 q=org+mv;
     bool valid=all(greaterThanEqual(q,ivec2(0)))&&all(lessThanEqual(q+16,ivec2(p.w,p.h)));
     uvec4 z=uvec4(0);
+    uint evenRows=0u;
     if(valid){
         ivec4 rows[4];
         ivec2 offset=4*ivec2(tile%4u,tile/4u);
@@ -26,6 +44,10 @@ void refine17(uint lane,ivec2 org,uint b,uint index){
             for(int x=0;x<4;x++){
                 ivec2 d=offset+ivec2(x,y);
                 v[x]=int(pel(64u,pos(org+d)))-int(pel(b,pos(q+d)));
+            }
+            if((y&1)==0){
+                ivec4 av=abs(v);
+                evenRows+=uint(av.x+av.y+av.z+av.w);
             }
             rows[y]=had17(v);
         }
@@ -39,10 +61,14 @@ void refine17(uint lane,ivec2 org,uint b,uint index){
         }
         z.xyz=(z.xyz+uvec3(1,8,8))>>uvec3(1,4,4);
     }
+    costs[lane]=evenRows;
     tiles17[lane]=z;
     barrier();
     for(uint stride=8u;stride!=0u;stride>>=1u){
-        if(tile<stride)tiles17[lane]+=tiles17[lane+stride];
+        if(tile<stride){
+            tiles17[lane]+=tiles17[lane+stride];
+            costs[lane]+=costs[lane+stride];
+        }
         barrier();
     }
     if(lane==0u){
@@ -53,10 +79,10 @@ void refine17(uint lane,ivec2 org,uint b,uint index){
             if(any(lessThan(v,ivec2(0)))||any(greaterThan(v+16,ivec2(p.w,p.h)))){++rejected;continue;}
             uvec4 h=tiles17[k*16u];
             uint cost=min(h.y,h.z+lambda*h.w)+lambda*uint(3+2*(abs(d.x)+abs(d.y)));
-            if(cost<bestCost){vector=d;bestCost=cost;satd17=h.x;}
+            if(cost<bestCost){vector=d;bestCost=cost;satd17=h.x;even17=costs[k*16u];}
         }
         if(rejected!=0u)atomicAdd(a[33],rejected);
-        maps[a[32]+index]=uvec2(satd17,bestCost);
+        if(a[34]!=a[32])maps[a[32]+index]=uvec2(satd17,bestCost);
     }
     barrier();
 }
