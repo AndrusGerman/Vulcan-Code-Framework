@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(VKCF VERSION 1.1.0 LANGUAGES C CXX)
+project(VKCF VERSION 2.0.0 LANGUAGES C CXX)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "The VVC backend requires MSVC x64")
 endif()

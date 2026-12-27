@@ -3,6 +3,7 @@
 #include "media.hpp"
 #include <windows.h>
 #include <vkcf/vkcf.h>
+#include <nlohmann/json.hpp>
 namespace {
 struct Pipe {
     HANDLE input=nullptr,output=nullptr,process=nullptr;
@@ -46,16 +47,18 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
     if(!fs::is_regular_file(exe))return VKCF_UNSUPPORTED;
     Options o;
     o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);o.threads=4;
-    unsigned crf=100,speed=5,lp=3;bool constant=false;
+    unsigned crf=100,speed=5,lp=3;bool constant=false,profile=false;
+    unsigned mode=0;
     for(int i=3;i<argc;++i){
         wstring k=argv[i];
+        if(k==L"--perfil"){profile=true;continue;}
         if(k==L"--vk-direct"){o.vkdecode=o.directVk=true;continue;}
         if(++i==argc)return VKCF_INVALID;
         wstring value=argv[i];
@@ -64,10 +67,18 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         else if(k==L"--preset")speed=number(value,5);
         else if(k==L"--lp")lp=number(value,6);
         else if(k==L"--crf"||k==L"--qp"){constant=k==L"--qp";crf=number(value,255);}
-        else if(k==L"--modo"&&value==L"cpu")continue;
+        else if(k==L"--modo"){
+            if(value==L"cpu")mode=0;
+            else if(value==L"auto")mode=1;
+            else if(value==L"vulkan")mode=2;
+            else if(value==L"auditar")mode=3;
+            else return VKCF_INVALID;
+        }
         else return VKCF_UNSUPPORTED;
     }
     require(o.dst.extension()==L".ivf"&&!fs::exists(o.dst),"AV2 needs a new .ivf output");
+    auto result=fs::path(o.dst).replace_extension(L".json");
+    require(!profile||!fs::exists(result),"AV2 report exists");
     Decoder d(o);d.fastInput=true;
     int w=d.in.v->codecpar->width,h=d.in.v->codecpar->height;
     require(w>=64&&h>=64&&w<=8192&&h<=8192&&!((w|h)&1),"AV2 dimensions");
@@ -76,16 +87,18 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     fs::create_directories(o.dst.parent_path());
     struct Temp {
         fs::path dir;
-        ~Temp(){error_code ec;fs::remove(dir/L"video.ivf",ec);fs::remove(dir,ec);}
+        ~Temp(){error_code ec;fs::remove(dir/L"video.ivf",ec);fs::remove(dir/L"me.json",ec);fs::remove(dir,ec);}
     };
     auto dir=o.dst.parent_path()/(L"vkcf-av2-"+to_wstring(Clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir),"AV2 temporary directory");
     Temp cleanup{dir};
     auto tmp=dir/L"video.ivf";
+    auto stats=dir/L"me.json";
     wstring cmd=L"\""+exe.wstring()+L"\" -nostdin -v error -f rawvideo -video_size "+to_wstring(w)+L"x"+to_wstring(h)+
         L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
         L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
-        (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+L" -f ivf \""+tmp.wstring()+L"\"";
+        (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
+        L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+stats.wstring()+L"\" -f ivf \""+tmp.wstring()+L"\"";
     Pipe pipe;
     pipe.launch(exe,cmd);
     vector<int16_t> pixels(size_t(w)*h*3/2);
@@ -97,13 +110,28 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         p.ptr=pixels.data()+pos;pos+=size_t(p.width)*p.height;
     }
     const auto goal=llround(av_q2d(d.in.fps)*o.seconds);
-    while((!goal||d.n<goal)&&d.next(&frame))pipe.write(pixels.data(),pixels.size()*2);
+    auto cancel=_wgetenv(L"VULKANVVC_CANCEL");
+    auto check=[&]{require(!cancel||!*cancel||!fs::exists(cancel),"Cancelado");};
+    while((!goal||d.n<goal)&&d.next(&frame)){
+        check();
+        pipe.write(pixels.data(),pixels.size()*2);
+    }
     pipe.finish();
     DWORD rc=1;
     require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n&&(!goal||goal==d.n),"SVT-AV2 incomplete");
     ifstream file(tmp,ios::binary);char header[32]{};
     require(file.read(header,32)&&!memcmp(header,"DKIF",4)&&!memcmp(header+8,"AV02",4)&&fs::file_size(tmp)>44,"Invalid AV2 IVF");
-    file.close();fs::rename(tmp,o.dst);
-    cout<<"SVT-AV2 CPU | "<<d.n<<" frames | direct_vk_frames="<<d.directFrames<<" | IVF video only\n";
+    file.close();
+    check();
+    nlohmann::json j;
+    {ifstream report(stats);report>>j;}
+    require(j.at("schema")==2 && j.at("mode")==mode,"AV2 profile");
+    cout<<"HME | "<<j.at("gpu")<<" | gpu_regions="<<j.at("gpu_regions")
+        <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
+        <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
+    require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
+    if(profile)fs::rename(stats,result);
+    fs::rename(tmp,o.dst);
+    cout<<"SVT-AV2 | "<<d.n<<" frames | direct_vk_frames="<<d.directFrames<<" | IVF video only\n";
     return VKCF_OK;
 }catch(const exception& e){cerr<<e.what()<<endl;return VKCF_FAILED;}

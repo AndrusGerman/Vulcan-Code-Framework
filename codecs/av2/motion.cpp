@@ -1,0 +1,125 @@
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include "hooks.h"
+#include "../../compute/motion/search.hpp"
+#include "../../core/scheduler/batch.hpp"
+#include <windows.h>
+#include <nlohmann/json.hpp>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <memory>
+
+using namespace vkcf;
+using Counter=std::atomic<uint64_t>;
+using Json=nlohmann::json;
+uint64_t vkcf_me_clock(){
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+namespace {
+struct Profile {
+    Counter count{0},ns{0};
+    void add(uint64_t t){ns+=vkcf_me_clock()-t;++count;}
+    Json dump()const{return {{"calls",count.load()},{"ms",ns.load()/1e6}};}
+};
+struct Bucket {
+    Counter samples{0},cpu{0},gpu{0},errors{0};
+};
+struct Session {
+    int mode;
+    std::string report;
+    Profile stage[2],simd,wait,device;
+    Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
+    Bucket buckets[5];
+    Counter diffCost{0},diffVector{0};
+    std::array<Counter,65> widths{};
+    uint64_t setup=0;
+    std::unique_ptr<compute::Search> gpu;
+    scheduler::Batch<compute::Region,compute::Search::capacity> batch;
+    Session(int m,const char* path):mode(m),report(path?path:""){}
+    bool submit(compute::Region& job){
+        auto start=vkcf_me_clock();
+        batch.run(job,[this](compute::Region** list,size_t n) noexcept {
+            if(failures)return;
+            try {
+                if(!gpu){
+                    auto t=vkcf_me_clock();
+                    gpu=std::make_unique<compute::Search>();
+                    setup=vkcf_me_clock()-t;
+                }
+                auto t=vkcf_me_clock();
+                gpu->run(list,n);
+                device.add(t);
+            } catch(...){++failures;}
+        });
+        wait.add(start);
+        if(failures||job.cost==UINT32_MAX)return false;
+        ++runs;gpuCandidates+=job.nx*job.ny;
+        return true;
+    }
+    bool save(){
+        if(report.empty())return true;
+        Json j={{"schema",2},{"mode",mode},{"gpu",gpu?gpu->name:""},{"setup_ms",setup/1e6},
+            {"hme",stage[0].dump()},{"integer_search",stage[1].dump()},{"simd",simd.dump()},
+            {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
+            {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
+            {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
+        j["diff_cost"]=diffCost.load();j["diff_vector"]=diffVector.load();
+        for(auto& b:buckets)j["buckets"].push_back({{"samples",b.samples.load()},{"cpu_us",b.cpu.load()/1e3},
+            {"gpu_us",b.gpu.load()/1e3},{"mismatches",b.errors.load()}});
+        auto data=j.dump(2,' ',false,Json::error_handler_t::replace);
+        auto path=std::filesystem::u8path(report);
+        auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return false;
+        DWORD written=0;
+        bool ok=WriteFile(file,data.data(),DWORD(data.size()),&written,nullptr)&&written==data.size();
+        CloseHandle(file);
+        return ok;
+    }
+};
+}
+void* vkcf_me_open(int mode,const char* report)try{return new Session(mode,report);}catch(...){return nullptr;}
+int vkcf_me_close(void* opaque)try{
+    std::unique_ptr<Session> s(static_cast<Session*>(opaque));
+    return s && (!s->save()||s->errors||s->failures);
+}catch(...){return 1;}
+void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
+    if(opaque&&stage<2)static_cast<Session*>(opaque)->stage[stage].add(tick);
+}
+void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_t* ref,uint32_t rs,
+                    uint32_t h,uint32_t w,uint64_t* sad,int16_t* x,int16_t* y,
+                    uint32_t pitch,uint8_t skip,int16_t nx,int16_t ny){
+    auto s=static_cast<Session*>(opaque);
+    auto cpu=[&](){fn(src,ss,ref,rs,h,w,sad,x,y,pitch,skip,nx,ny);};
+    if(!s||(!s->mode&&s->report.empty()))return cpu();
+    auto timed=[&](){auto t=vkcf_me_clock();cpu();s->simd.add(t);return vkcf_me_clock()-t;};
+    compute::Region r{src,ref,ss,pitch,w,h,pitch?rs/pitch:0,unsigned(nx),unsigned(ny),
+                      unsigned(skip&&w==16&&h<=16)};
+    // Keep the tiny pre-HME/HME0 windows and clipped SIMD tails in SVT.
+    // In particular, AVX512's 16-wide search differs from the scalar grid.
+    if((w!=32&&w!=64)||h%4||nx%8||!r.valid()||rs!=r.step*pitch){timed();return;}
+    ++s->eligible;
+    uint64_t work=uint64_t(w)*h*nx*ny;
+    auto& b=s->buckets[work<65536?0:work<262144?1:work<1048576?2:work<4194304?3:4];
+    bool automatic=s->mode==1;
+    auto count=b.samples.load();
+    bool sample=automatic&&count<13;
+    if(!s->mode||s->failures||(automatic&&(work<262144||b.errors||
+       (!sample&&b.gpu.load()*10>=b.cpu.load()*9)))){timed();return;}
+    auto t=vkcf_me_clock();
+    try{if(!s->submit(r)){timed();return;}}catch(...){++s->failures;timed();return;}
+    auto elapsed=vkcf_me_clock()-t;
+    auto dx=int16_t(r.index%r.nx),dy=int16_t(r.index/r.nx);
+    if(s->mode==3||sample){
+        auto reference=timed();
+        ++s->checks;
+        if(*sad!=r.cost||*x!=dx||*y!=dy){++s->errors;++b.errors;++s->widths[w];if(*sad!=r.cost)++s->diffCost;else ++s->diffVector;}
+        if(count){b.cpu+=reference;b.gpu+=elapsed;}
+        ++b.samples;
+        return;
+    }
+    *sad=r.cost;*x=dx;*y=dy;
+    ++s->used;
+}

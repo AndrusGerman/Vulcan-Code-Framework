@@ -1,0 +1,51 @@
+param([string]$AV2,[switch]$FFmpeg)
+$ErrorActionPreference='Stop'
+function Update-Source($path,$find,$replacement,[int]$count=1){
+    $file=(Resolve-Path -LiteralPath $path).Path
+    $src=[IO.File]::ReadAllText($file).Replace("`r","")
+    if(([regex]::Matches($src,[regex]::Escape($find))).Count -ne $count){throw "SVT source mismatch $path $find"}
+    [IO.File]::WriteAllText($file,$src.Replace($find,$replacement))
+}
+if($FFmpeg){
+    $f='libavcodec/libsvtav2.c'
+    Update-Source $f 'typedef struct SvtContext {' "#include `"vkcf_hooks.h`"`ntypedef struct SvtContext {"
+    Update-Source $f '// User options.' @'
+int vkcf_mode;
+    char *vkcf_report;
+    void *vkcf_session;
+    // User options.
+'@
+    Update-Source $f 'svt_ret = svt_av2_enc_set_parameter(' @'
+svt_enc->vkcf_session = vkcf_me_open(svt_enc->vkcf_mode, svt_enc->vkcf_report);
+    if (!svt_enc->vkcf_session)
+        return AVERROR(ENOMEM);
+    svt_enc->enc_params.vkcf_session = svt_enc->vkcf_session;
+    svt_ret = svt_av2_enc_set_parameter(
+'@
+    Update-Source $f 'av_frame_free(&svt_enc->frame);' @'
+if (vkcf_me_close(svt_enc->vkcf_session))
+        av_log(avctx, AV_LOG_ERROR, "VKCF audit or report failed\n");
+    svt_enc->vkcf_session = NULL;
+    av_frame_free(&svt_enc->frame);
+'@
+    Update-Source $f 'static const AVOption options[] = {' @'
+static const AVOption options[] = {
+    { "vkcf_me", "HME 0 SIMD, 1 auto, 2 Vulkan, 3 audit", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 3, VE },
+    { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
+'@
+    return
+}
+Copy-Item "$PSScriptRoot/hooks.h" "$AV2/Source/API/vkcf_hooks.h"
+Update-Source "$AV2/Source/API/svt_av2_enc.h" '} SvtAv2EncConfiguration;' "    void *vkcf_session;`n} SvtAv2EncConfiguration;"
+Update-Source "$AV2/Source/Lib/Globals/enc_settings.c" 'config_ptr->enc_mode                     = ENC_M5;' "config_ptr->vkcf_session = NULL;`n    config_ptr->enc_mode                     = ENC_M5;"
+Update-Source "$AV2/Source/Lib/Globals/enc_handle.c" 'scs->static_config.enc_mode           = config_struct->enc_mode;' "scs->static_config.vkcf_session = config_struct->vkcf_session;`n    scs->static_config.enc_mode           = config_struct->enc_mode;"
+$f="$AV2/Source/Lib/Codec"
+Update-Source "$f/me_context.h" "typedef struct MeContext {`n    Dctor dctor;" "typedef struct MeContext {`n    Dctor dctor;`n    void *vkcf_session;"
+$m="$f/motion_estimation.c"
+Update-Source $m 'static void hme_level_0(' "#include `"vkcf_hooks.h`"`nstatic void hme_level_0("
+Update-Source $m 'svt_sad_loop_kernel(' 'vkcf_me_search(me_ctx->vkcf_session,svt_sad_loop_kernel,' 4
+Update-Source $m 'init_me_hme_data(me_ctx);' "init_me_hme_data(me_ctx);`n    me_ctx->vkcf_session = pcs->scs->static_config.vkcf_session;"
+foreach($index in 0,1){
+    $call=@('hme_b64(pcs, b64_origin_x, b64_origin_y, me_ctx, input_ptr);','integer_search_b64(pcs, me_ctx, b64_origin_x, b64_origin_y, input_ptr);')[$index]
+    Update-Source $m $call "{ uint64_t tick = vkcf_me_clock(); $call vkcf_me_time(me_ctx->vkcf_session,$index,tick); }"
+}

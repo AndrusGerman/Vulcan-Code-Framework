@@ -26,6 +26,7 @@ $archive=Join-Path $root 'third_party/ffmpeg/ffmpeg-9.0.tar.xz'
 if((Get-FileHash $archive).Hash -ne '7F607A00DD0D28A729D5A4811205812EEF01CF6EF6155025FEBB6F36A9062D52'){throw 'FFmpeg archive mismatch'}
 tar.exe -xf $archive -C $stage
 if($LASTEXITCODE){throw 'FFmpeg extract'}
+& "$root/codecs/av2/patch.ps1" -AV2 $AV2
 cmake -G Ninja -S $AV2 -B "$stage/svt-build" -DBUILD_SHARED_LIBS=OFF -DBUILD_APPS=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
 if($LASTEXITCODE){throw 'SVT-AV2 configure'}
 cmake --build "$stage/svt-build" --target svtav2 -j 10
@@ -33,6 +34,7 @@ if($LASTEXITCODE -or !(Test-Path "$AV2/Bin/Release/svtav2.lib")){throw 'SVT-AV2 
 Push-Location "$stage/ffmpeg-9.0"
 try{
     & "$root/integrations/ffmpeg/patch.ps1" -AV2 $AV2
+    & "$root/codecs/av2/patch.ps1" -FFmpeg
     Copy-Item -LiteralPath "$root/integrations/ffmpeg/libvkcf_vvc.c" -Destination libavcodec/libvkcf_vvc.c
     & "$GitUsr/bash.exe" --noprofile --norc ../../../integrations/ffmpeg/build.sh
     if($LASTEXITCODE){throw 'FFmpeg build'}
