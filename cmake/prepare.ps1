@@ -11,6 +11,8 @@ Copy-Item "$root/compute/filters/cov17.hpp","$root/shaders/*","$root/codecs/vvc/
 if(!(Test-Path src)){New-Item -ItemType Directory src | Out-Null}
 tar -xf $tar -C src
 if($LASTEXITCODE){throw 'tar'}
+glslc --target-env=vulkan1.1 -O -mfmt=c blocks.comp -o blocks.inc
+if($LASTEXITCODE){throw 'GLSL blocks'}
 glslc --target-env=vulkan1.1 -O -mfmt=c search.comp -o search.inc
 if($LASTEXITCODE){throw 'GLSL search'}
 glslc --target-env=vulkan1.1 -O -mfmt=c unpack.comp -o unpack.inc

@@ -1,0 +1,51 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Input { int src[]; };
+layout(std430,binding=1) writeonly buffer Output { int dst[]; };
+layout(push_constant) uniform Parameters {
+    uint rnd[2], quant[2], dequant[2], boost;
+} p;
+shared int a[64], b[64];
+shared uvec2 costs[64];
+const uint order[8]=uint[8](0,7,3,4,2,6,1,5);
+int butterfly(int x,int y,uint mask,uint i){
+    return (i&mask)==0 ? x+y : y-x;
+}
+void main(){
+    uint i=gl_LocalInvocationID.x, tile=gl_WorkGroupID.x;
+    uint base=194*tile;
+    int residual=src[64*tile+i];
+    a[i]=residual;
+    // Alternating scratch arrays ensure no lane overwrites data while
+    // another subgroup still reads it.
+    for(uint mask=1;mask<64;mask<<=2){
+        barrier();
+        b[i]=butterfly(a[i],a[i^mask],mask,i);
+        barrier();
+        a[i]=butterfly(b[i],b[i^(2*mask)],2*mask,i);
+    }
+    barrier();
+    int c=a[i];
+    uint j=order[i>>3]*8+order[i&7], id=uint(j!=0);
+    uint v=uint(abs(c)), q=0, dq=0, d=p.dequant[id];
+    if(v*16*(p.boost!=0?9u:1u)>=d*(p.boost!=0?10u:1u)){
+        uint hi,lo;
+        umulExtended(v+p.rnd[id],p.quant[id],hi,lo);
+        q=(hi<<12)|(lo>>20);
+        umulExtended(q,d,hi,lo);
+        if(lo>0xfffffffbu)hi++;
+        dq=(hi<<29)|((lo+4u)>>3);
+    }
+    dst[base+j]=c;
+    dst[base+64+j]=c<0?-int(q):int(q);
+    dst[base+128+j]=c<0?-int(dq):int(dq);
+    costs[i]=uvec2(abs(residual),v);
+    for(uint k=32;k>0;k>>=1){
+        barrier();
+        if(i<k)costs[i]+=costs[i+k];
+    }
+    if(i==0){
+        dst[base+192]=int(costs[0].x);
+        dst[base+193]=int(costs[0].y);
+    }
+}

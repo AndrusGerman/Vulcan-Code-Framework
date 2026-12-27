@@ -25,6 +25,7 @@ struct Profile {
 };
 struct Bucket {
     Counter samples{0},cpu{0},gpu{0},errors{0};
+    std::atomic_flag probing=ATOMIC_FLAG_INIT;
 };
 struct Session {
     int mode;
@@ -103,11 +104,19 @@ void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_
     ++s->eligible;
     uint64_t work=uint64_t(w)*h*nx*ny;
     auto& b=s->buckets[work<65536?0:work<262144?1:work<1048576?2:work<4194304?3:4];
+    // The 5070 Laptop trials showed no break-even point below 1M
+    // pixel comparisons, even after excluding device initialization.
     bool automatic=s->mode==1;
     auto count=b.samples.load();
     bool sample=automatic&&count<13;
-    if(!s->mode||s->failures||(automatic&&(work<262144||b.errors||
+    if(!s->mode||s->failures||(automatic&&(work<1048576||b.errors||
        (!sample&&b.gpu.load()*10>=b.cpu.load()*9)))){timed();return;}
+    // Do not stall other SVT workers behind pipeline initialization.
+    if(sample && b.probing.test_and_set()){timed();return;}
+    struct Release {
+        Bucket* b;
+        ~Release(){if(b)b->probing.clear();}
+    } release{sample?&b:nullptr};
     auto t=vkcf_me_clock();
     try{if(!s->submit(r)){timed();return;}}catch(...){++s->failures;timed();return;}
     auto elapsed=vkcf_me_clock()-t;

@@ -33,7 +33,7 @@ struct Search {
     vk::UniqueFence fence;
     std::string name;
     uint32_t vendor=0;
-    Search(){
+    explicit Search(bool blocks=false){
         vk::ApplicationInfo app("VKCF search",1,"VKCF",2,VK_API_VERSION_1_1);
         instance=vk::createInstanceUnique({{},&app});
         vk::PhysicalDevice phys;
@@ -55,7 +55,7 @@ struct Search {
         device=phys.createDeviceUnique({{},1,&qi});
         auto dev=*device;
         queue=dev.getQueue(family,0);
-        constexpr auto ins=bytes*capacity,outs=unsigned(sizeof(Minimum))*groups*capacity;
+        const unsigned ins=blocks?256*1024:bytes*capacity,outs=blocks?1024*1024:unsigned(sizeof(Minimum))*groups*capacity;
         memory::Budget budget;
         budget.probe(phys,VK_API_VERSION_1_1);
         if(budget.available(phys)<ins+outs+(32u<<20))throw std::runtime_error("VRAM pressure");
@@ -76,7 +76,7 @@ struct Search {
         static const uint32_t words[]=
 #include "search.inc"
         ;
-        pipeline=kernel(dev,*layout,words,sizeof(words));
+        if(!blocks)pipeline=kernel(dev,*layout,words,sizeof(words));
         commands=dev.createCommandPoolUnique({{},family});
         cb=dev.allocateCommandBuffers({*commands,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev.createFenceUnique({});
@@ -103,6 +103,10 @@ struct Search {
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
             cb.dispatch((r.nx*r.ny+63)/64,1,1);
         }
+        finish();
+        collect(regions,count);
+    }
+    void finish(){
         vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&read,0,nullptr,0,nullptr);
         cb.end();
@@ -111,6 +115,8 @@ struct Search {
         queue.submit(submit,*fence);
         if(device->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
             throw std::runtime_error("search fence");
+    }
+    void collect(Region** regions,size_t count){
         for(unsigned i=0;i<count;i++){
             auto& r=*regions[i];
             auto results=static_cast<const Minimum*>(output.ptr)+i*groups;
