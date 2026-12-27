@@ -118,7 +118,7 @@ struct Probe {
     Clock::time_point start;
     double cpu=0,gpu=0;
     bool take(Meter& m){
-        if(!m.limit)return false;
+        if(!m.limit || m.issued.load(std::memory_order_relaxed)>=m.limit)return false;
         // Preserve the original schedule as a paired benchmark control.
         auto i=classic?m.eligible.fetch_add(1,std::memory_order_relaxed):localCount(unsigned(&m-meters));
         bool sample=false;

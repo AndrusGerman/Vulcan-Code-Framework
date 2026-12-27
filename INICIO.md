@@ -1,4 +1,6 @@
-# VulkanVVC Studio 17.1.0-rc1 · Windows x64
+# VulkanVVC Studio 17.2.0-rc1 · Windows x64
+
+**Rendimiento 17.2** añade refinamiento fraccionario DMVR, ventanas compartidas en MCTF y reutilización de matrices en Vulkan. Balance mantiene una cuota pequeña para estas operaciones y trabaja también en CPU. Consulta RENDIMIENTO-172.md y Rendimiento172.html. Usa validar172.ps1 para contrastar el flujo al aumentar la cuota de GPU.
 
 **Rendimiento 17.1** separa el tiempo de arranque del rendimiento de la conversión, reduce los recorridos de la cola de CTU y compacta los mapas en Vulkan. Consulta RENDIMIENTO-171.md y Rendimiento171.html. Para comparar dos compilaciones con el mismo vídeo usa comparar171.ps1.
 

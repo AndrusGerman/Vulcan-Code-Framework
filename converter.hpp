@@ -1,5 +1,6 @@
 #pragma once
 #include "pool16.hpp"
+#include "subpel172.hpp"
 #include "pipeline.hpp"
 #include "filters.hpp"
 #include "candidates.hpp"
@@ -119,6 +120,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::balance=gpu?opt.balance17:0;
     multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
+    subpel172::begin(multi13::balance!=0,multi13::audit17);
     multi13::quant17=unsigned(std::clamp(std::lround(16.0*std::exp2((opt.qp-4)/6.0)),4L,2048L));
     raster::reset();raster::active=gpu&&(opt.tz||opt.autonomous)&&coop::stage(1);
     raster::audit=opt.audit||(multi13::autonomous&&opt.verify12);
@@ -140,17 +142,18 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     filters::resident=gpu&&opt.resident;
     filters::uploaded=filters::reused=0;
     filters::audit=opt.filterAudit||multi13::audit17;
-    filters::meters[filters::Subpel].reset(gpu?opt.subpel:0);
+    const unsigned trials172=multi13::balance?(multi13::audit17?96u:8u):0;
+    filters::meters[filters::Subpel].reset(gpu&&opt.subpel?opt.subpel:trials172);
     filters::meters[filters::Fraction].reset(gpu?opt.frac:0);
     filters::dmvrWinners=0;filters::dmvrVerified=0;
     filters::meters[filters::SaoAll].reset(gpu&&opt.direct&&coop::stage(4)?opt.dmvr:0);
-    filters::meters[filters::Dmvr].reset(gpu&&coop::stage(2)?opt.dmvr:0);
-    filters::meters[filters::Transform].reset(gpu?opt.transform:0);
+    filters::meters[filters::Dmvr].reset(gpu&&coop::stage(2)&&opt.dmvr?opt.dmvr:trials172);
+    filters::meters[filters::Transform].reset(gpu&&opt.transform?opt.transform:trials172);
     unsigned samples17=multi13::balance?(multi13::audit17?64u:8u):0;
     filters::meters[filters::Sao].reset(gpu&&opt.sao?opt.sao:samples17);
     filters::meters[filters::Cov17].reset(samples17);
-    filters::meters[filters::Tr16].reset(gpu?opt.transform16:0);
-    filters::meters[filters::Tr32].reset(gpu?opt.transform32:0);
+    filters::meters[filters::Tr16].reset(gpu&&opt.transform16?opt.transform16:trials172);
+    filters::meters[filters::Tr32].reset(gpu&&opt.transform32?opt.transform32:trials172);
     filters::meters[filters::Alf].reset(gpu?opt.alf:0);
     filters::meters[filters::Offset].reset(gpu?opt.offset:0);
     if(multi13::autonomous){
@@ -336,6 +339,8 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
             if(pool16::capacity){
                 require(pool16::parked==pool16::continued.load()&&!pool16::live.load()&&pool16::leases==pool16::returned.load(),"CTU sin completar");
                 if(multi13::balance){
+                    auto c172=subpel172::totals();
+                    e.report["subpel172"]={{"dmvr_grids",c172.dmvr},{"dmvr_interior",c172.interior},{"mctf_zero",c172.zero},{"mctf_columns",c172.grid},{"inverse_dc",c172.dc},{"forward_vk",c172.transforms},{"mctf_saved_bytes",c172.savedMctf},{"transform_saved_bytes",c172.savedTr}};
                     e.report["balance17"]={{"level",multi13::balance},{"average_pixels",multi13::averagePixels.load()},{"dmvr_direct_pixels",multi13::directPixels.load()},{"map_read_bytes",z.mapBytes},{"satd_trials",z.trials},{"rd_options",z.trials*2},{"audit",multi13::audit17},{"checked",z.checked},{"preserved",multi13::protectedBlocks.load()},
                         {"searches",multi13::protectedSearch.load()},{"rd",multi13::protectedRD.load()}};
                 }
@@ -439,7 +444,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
         if(!m.limit)continue;
         cout<<labels[i]<<" valores "<<m.values<<" comprobados "<<m.checked<<" errores "<<m.errors<<endl;
         if((opt.dynamicMode||opt.direct)&&!m.values&&!m.errors&&!opt.filterAudit)continue;
-        if(multi13::balance && (i==filters::Cov17||i==filters::Sao) && !m.values&&!m.errors&&!m.issued)continue;
+        if(multi13::balance && (i==filters::Cov17||i==filters::Sao||i==filters::Subpel||i==filters::Dmvr||i==filters::Transform||i==filters::Tr16||i==filters::Tr32) && !m.values&&!m.errors&&!m.issued)continue;
         require(m.values&&m.errors==0&&(!filters::audit||m.checked),string("Filtro sin actividad o con errores: ")+labels[i]);
         e.report["filters"][labels[i]]={{"batches",filters::dispatches[i]},{"jobs",min(m.limit,m.issued.load())},{"values",m.values.load()},
             {"eligible",opt.classic?uint64_t(m.eligible.load()):filters::totalCount(i)},{"cooldown",opt.classic?1u:m.cooldown.load()},{"samples",m.samples.load()},

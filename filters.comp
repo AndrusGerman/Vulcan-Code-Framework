@@ -6,6 +6,10 @@ layout(push_constant) uniform Params { int w,h,kind,reserved; } pc;
 int origin=0;
 int pel(int i){i+=origin;return bitfieldExtract(int(src[i>>1]),(i&1)*16,16);}
 shared int tmp[32*37];
+int axis(int a,int c,int b){
+    int d=a+b-2*c;
+    return d==0 ? 0 : (8*(a-b))/d;
+}
 void main(){
     int lane=int(gl_LocalInvocationIndex),g=int(gl_WorkGroupID.x);
     int w=pc.w,h=pc.h;
@@ -45,10 +49,17 @@ void main(){
     }
     if(pc.kind==9){
         // One displacement per workgroup. Search clips both passes at 10 bits.
-        int taps=pel(0),stride=w+taps-1;
+        int taps=abs(pel(0)),stride=w+taps-1;
+        bool compact=pel(0)<0;
         int p=2+w*h+g*(2*taps+stride*(h+taps-1));
+        int ref=p+2*taps;
+        if(compact){
+            stride=pel(2+w*h);
+            p=3+w*h+g*(2*taps+1);
+            ref=3+w*h+pel(1)*(2*taps+1)+pel(p+2*taps);
+        }
         for(int i=lane;i<w*(h+taps-1);i+=128){
-            int sum=32,off=p+2*taps+(i/w)*stride+i%w;
+            int sum=32,off=ref+(i/w)*stride+i%w;
             for(int k=0;k<taps;k++)sum+=pel(p+k)*pel(off+k);
             tmp[i]=clamp(sum>>6,0,1023);
         }
@@ -69,6 +80,7 @@ void main(){
         if(lane==0)dst[outBase+g]=tmp[0];
     }
     if(pc.kind==2){
+        bool audit=pel(2*(h+4)*(w+4)+2)!=0;
         if(lane<25){
         int dx=lane%5-2,dy=lane/5-2,stride=w+4,delta=dy*stride+dx;
         int sum=0;
@@ -79,33 +91,41 @@ void main(){
         int tail=2*(h+4)*stride;
         // Centre cost is discounted by VVenC and wins ties, then raster order.
         if(lane==12)sum=(pel(tail)&65535)|(pel(tail+1)<<16);
-        dst[outBase+lane]=sum;
+        if(audit)dst[outBase+lane]=sum;
         tmp[lane]=sum;
         }
         barrier();
         if(lane==0){
             int best=12;
             for(int i=0;i<25;i++)if(tmp[i]<tmp[best])best=i;
-            dst[outBase+25]=best;
+            if(!audit)dst[outBase]=tmp[best];
+            int result=outBase+(audit?25:1);
+            dst[result]=best;
+            bool inside=best%5!=0 && best%5!=4 && best>=5 && best<20;
+            dst[result+1]=inside?axis(tmp[best-1],tmp[best],tmp[best+1]):0;
+            dst[result+2]=inside?axis(tmp[best-5],tmp[best],tmp[best+5]):0;
         }
     }
     if(pc.kind==3||pc.kind==5||pc.kind==6){
         int n=pc.kind==3?8:(pc.kind==5?16:32),size=n*n;
+        // One copy of the matrix when both axes use the same basis.
+        int vertical=pel(size)==1?size+1:2*size+1;
+        int quantBase=vertical+size;
         for(int q=lane;q<size;q+=128){
             int sum=1<<(w-1);
-            for(int k=0;k<n;k++)sum+=pel((q/n)*n+k)*pel(size+(q%n)*n+k);
+            for(int k=0;k<n;k++)sum+=pel((q/n)*n+k)*pel(size+1+(q%n)*n+k);
             tmp[q]=sum>>w;
         }
         barrier();
         for(int q=lane;q<size;q+=128){
             int sum=1<<(h-1);
-            for(int k=0;k<n;k++)sum+=tmp[k*n+q%n]*pel(2*size+(q/n)*n+k);
+            for(int k=0;k<n;k++)sum+=tmp[k*n+q%n]*pel(vertical+(q/n)*n+k);
             int coeff=sum>>h;
             dst[outBase+q]=coeff;
-            int shift=pel(3*size+1);
+            int shift=pel(quantBase+1);
             if(shift>0){
-                uint mag=uint(abs(coeff))*uint(pel(3*size));
-                uint bias=uint(pel(3*size+2))<<(shift-9);
+                uint mag=uint(abs(coeff))*uint(pel(quantBase));
+                uint bias=uint(pel(quantBase+2))<<(shift-9);
                 dst[outBase+size+q]=int((mag+bias)>>shift);
             }
         }
