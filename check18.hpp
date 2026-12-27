@@ -66,13 +66,14 @@ unsigned winner(const Result* p){
     return unsigned(std::min_element(c,c+4)-c);
 }
 bool check26(const Job& j,unsigned id,unsigned xy,unsigned sad,const Result* scores){
+    constexpr int quarter[8]={-1,4,-10,58,17,-5,1,0};
     constexpr int taps[8]={-1,4,-11,40,40,-11,4,-1};
     const int w=j.org->w,h=j.org->h;
     const int ox=int(id%(w/16))*16+int(xy&63)-32,oy=int(id/(w/16))*16+int((xy>>6)&63)-32;
     if(ox<0||oy<0||ox+16>w||oy+16>h)return false;
     auto b=prepare(j,id,xy);
     const unsigned lambda=std::max(1u,quant17*quant17/512u);
-    const unsigned n=sad>=128&&sad<=8192?5u:1u;
+    const unsigned n=sad>=128&&sad<=8192?(policy26>=5?9u:5u):1u;
     unsigned best=UINT32_MAX,dir=0;
     std::array<unsigned,4> win{};
     for(unsigned d=0;d<n;d++){
@@ -80,9 +81,9 @@ bool check26(const Job& j,unsigned id,unsigned xy,unsigned sad,const Result* sco
             int val=32;
             for(int k=0;k<8;k++){
                 int offset=k-(d%2?4:3);
-                int px=std::clamp(ox+x+(d<3?offset:0),0,w-1);
-                int py=std::clamp(oy+y+(d>=3?offset:0),0,h-1);
-                val+=taps[k]*j.refs[0]->data[py*w+px];
+                int px=std::clamp(ox+x+((d-1)%4<2?offset:0),0,w-1);
+                int py=std::clamp(oy+y+((d-1)%4>=2?offset:0),0,h-1);
+                val+=(d<5?taps[k]:quarter[d%2?7-k:k])*j.refs[0]->data[py*w+px];
             }
             b.prediction[y/4*4+x/4][y%4*4+x%4]=std::clamp(val>>6,0,1023);
         }

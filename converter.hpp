@@ -64,9 +64,10 @@ struct Encoder{
         // presets and the conservative strength at the chosen VVenC defaults.
         if(o.rd22 && o.strength20>=2 && modes.at(o.preset)==VVENC_FASTER && !c.m_Geo)
             c.m_maxNumMergeCand=3;
-        if(o.policy26==4){
+        if(o.policy26>=4){
             c.m_MinQT[0]=4;
-            c.m_MinQT[1]=16;
+            c.m_MinQT[1]=(o.policy26==5&&v->width>=3000)?8:16;
+            if(o.policy26==5 && v->width>=3000)c.m_maxNumMergeCand=4;
         }
         c.m_verbosity=VVENC_ERROR;
         for(int i=0;i<2;i++)c.m_inputBitDepth[i]=c.m_internalBitDepth[i]=10;
@@ -140,7 +141,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::audit17=gpu&&opt.audit17;
     multi13::policy26=gpu?opt.policy26:0;
     multi13::integer26=multi13::skip26=multi13::merge26=multi13::leaf26=multi13::search26=0;
-    multi13::alternatives26=multi13::confident26=0;
+    multi13::complex27=multi13::queued27=multi13::alternatives26=multi13::confident26=0;
     for(auto& d:multi13::directions26)d=0;
     rd18::start(gpu&&opt.rd18,opt.qp);
     multi13::bank20=recon19::v20=gpu&&opt.rd20;
@@ -460,10 +461,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                         if(multi13::policy26){
                             const auto n=multi13::alternatives26;
                             const auto& dirs=multi13::directions26;
-                            require(r.grids&&dirs[0]+dirs[1]+dirs[2]+dirs[3]+dirs[4]==r.grids,"RD26 incompleto");
+                            const auto quarter=dirs[5]+dirs[6]+dirs[7]+dirs[8];
+                            const auto trials=r.grids*4+(multi13::policy26>=5?32:16)*n;
+                            require(r.grids&&dirs[0]+dirs[1]+dirs[2]+dirs[3]+dirs[4]+quarter==r.grids,"RD26 incompleto");
                             e.report["rd26"]={{"policy",multi13::policy26},{"expanded",n},{"blocks",r.grids},
-                                {"options",r.grids*4+16*n},{"fractional",r.grids-dirs[0]},{"directions",dirs},
-                                {"checked_options",multi13::audit17?r.grids*4+16*n:0},{"confident",multi13::confident26},
+                                {"options",trials},{"fractional",r.grids-dirs[0]},{"directions",dirs},
+                                {"checked_options",multi13::audit17?trials:0},{"confident",multi13::confident26},
+                                {"quarter",quarter},{"protected_complex",multi13::complex27},{"peak_queue",multi13::queued27},
                                 {"integer_confirmed",multi13::integer26.load()},{"merge_short",multi13::merge26.load()},{"skip_residual",multi13::skip26.load()},
                                 {"search_short",multi13::search26.load()},{"extra_leaf",multi13::leaf26.load()}};
                         }

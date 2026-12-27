@@ -242,7 +242,8 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
             if(count!=n||head[44]>n)throw std::runtime_error("RD18 histogram");
             if(policy26){
                 unsigned sum=0;
-                for(int k=0;k<5;k++){directions26[k]+=head[46+k];sum+=head[46+k];}
+                for(int k=0;k<9;k++){unsigned v=head[(k<5?46:48)+k];directions26[k]+=v;sum+=v;}
+                complex27+=head[57];
                 if(sum!=n||head[45]>n||head[51]>n)throw std::runtime_error("RD26 histogram");
                 alternatives26+=head[45];confident26+=head[51];
             }
@@ -265,7 +266,9 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
                     if(mode && level>=3)level=2;
                     if(!mode && level==2 && results[i].score<=2304 &&
                        (m->n==1 || (results[n+i].xy>>16)>=2))level=3;
-                    if(policy26&&!mode&&level>=3&&p[0].xy<=16384)level=p[0].xy<=4096?(policy26==4&&!(w&0xf000u)?7:6):5;
+                    if(policy26>=5 && (results[i].score>3072 || (mode && results[i].score>768) ||
+                       ((w&0xf000u)&&results[i].score>1536)))level=0;
+                    if(policy26&&!mode&&level>=3&&p[0].xy<=16384)level=p[0].xy<=4096?(policy26>=4&&!(w&0xf000u)?7:6):5;
                     changes+=(level!=before);
                     if(level!=before)level|=8u;
                     // Full scalar reconstruction for every block during audit.
@@ -441,6 +444,7 @@ void ahead(int poc,Plane org){
             submitted18=poc;
         }else if(queue.size()>=(balance?24u:12u)){++drops;return;}
         queue.push_back(std::move(j));
+        queued27=std::max<uint64_t>(queued27,queue.size());
     }
     ready.notify_one();
 }

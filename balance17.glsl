@@ -24,9 +24,15 @@ uint hint17(uint i){
 #ifdef RD26
     // Reserve 5 and 6 for reconstructed zero-residual winners, with
     // independent confidence gates on the integer reference field.
+    // Restore full search for strong residuals, fast fractional motion or an
+    // unstable temporal match. The same flag also vetoes merge-only pruning.
+    if(a[52]>=5u && (maps[i].y>3072u || (mode!=0u && maps[i].y>768u) ||
+       ((first&0xf000u)!=0u && maps[i].y>1536u))){
+        level=0u;atomicAdd(a[57],1u);
+    }
     if(mode==0u&&level>=3u){
         uint err=maps[a[36]+2u*i].x;
-        if(err<=16384u){level=err<=4096u?(a[52]==4u&&(first&0xf000u)==0u?7u:6u):5u;atomicAdd(a[51],1u);}
+        if(err<=16384u){level=err<=4096u?(a[52]>=4u&&(first&0xf000u)==0u?7u:6u):5u;atomicAdd(a[51],1u);}
     }
 #endif
     if(before!=level){atomicAdd(a[44],1u);level|=8u;}

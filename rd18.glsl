@@ -37,7 +37,7 @@ void score18(uint id){
 #ifdef RD26
     // Integer plus four half-sample alternatives for ambiguous motion.
     // Compare full reconstructed costs with a two-bit fractional penalty.
-    uint variants=maps[id].y>=128u&&maps[id].y<=8192u?5u:1u;
+    uint variants=maps[id].y>=128u&&maps[id].y<=8192u?(a[52]>=5u?9u:5u):1u;
     load26(lane,b,origin+mv);
     uint bestCost=0xffffffffu,bestDir=0u;
     uvec4 bestSet=uvec4(0);
@@ -104,8 +104,8 @@ void score18(uint id){
         maps[k]=bestSet.xy;
         maps[k+1u]=bestSet.zw;
         maps[id].x=xy|(bestDir<<12u);
-        if(variants==5u)atomicAdd(a[45],1u);
-        atomicAdd(a[46u+bestDir],1u);
+        if(variants>1u)atomicAdd(a[45],1u);
+        atomicAdd(a[(bestDir<5u?46u:48u)+bestDir],1u);
     }
 #else
     if(lane==0u){
