@@ -6,7 +6,14 @@ $code=Set-HotHook $code '  bool cached19=false,skip19=false;' @'
   bool cached19=false,skip19=false;
   const uint32_t* pixels27=nullptr;
   auto restore27=[&](){
-    if(!cached19||!pixels27||!luma||!chroma||numValidComponents!=3)return false;
+    if(!cached19||!luma||!chroma||numValidComponents!=3)return false;
+    if(::recon19::compact29){
+      // The caller reached a zero-residual branch and already has the exact
+      // predictor. Let VVenC copy it once, without a second PCIe payload.
+      ++::recon19::local29;
+      return false;
+    }
+    if(!pixels27)return false;
     auto* src=reinterpret_cast<const unsigned char*>(pixels27);
     for(int c=0;c<3;c++){
       const auto dst=cs.getRecoBuf(ComponentID(c));

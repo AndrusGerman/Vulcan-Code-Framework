@@ -141,6 +141,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     multi13::balance=gpu?opt.balance17:0;
     multi13::directPixels=multi13::averagePixels=0;
     multi13::audit17=gpu&&opt.audit17;
+    diag28::compact29=recon19::compact29=gpu&&opt.rd29;
     multi13::policy26=gpu?opt.policy26:0;
     multi13::integer26=multi13::skip26=multi13::merge26=multi13::leaf26=multi13::search26=0;
     multi13::complex27=multi13::queued27=multi13::alternatives26=multi13::confident26=0;
@@ -209,7 +210,7 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     });
     std::future<void> filterInit;
     if(gpu&&((opt.direct&&coop::stage(6))||opt.subpel||opt.fuse||opt.lotes173))filterInit=std::async(std::launch::async,filters::prepareFilters);
-    recon19::compact25=recon19::v22&&opt.policy26<5&&opt.compact25&&d.in.v->codecpar->width%48==0;
+    recon19::compact25=recon19::v22&&(recon19::compact29||(opt.policy26<5&&opt.compact25))&&d.in.v->codecpar->width%48==0;
     const bool uhdGuard27=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
     recon19::uhd27=uhdGuard27;
     recon19::shared28=gpu&&opt.rd28;
@@ -440,6 +441,13 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     if(recon19::v20){
                         if(recon19::v22){
                             const auto& z=recon19::s22;
+                            if(opt.rd29){
+                                require(recon19::bytes28<=recon19::baseline29 && !recon19::material27 && !recon19::hits27,"RD29 map layout");
+                                e.report["rd29"]={{"equivalent28",recon19::baseline29},{"read",recon19::bytes28},
+                                    {"predictions",recon19::eligible29.load()},{"local_copies",recon19::local29.load()},
+                                    {"timeline",recon19::timeline29},{"peak",slot28::peak29.load()},{"tunes",slot28::tunes29.load()},
+                                    {"tree_skips",recon19::avoidedTrees29},{"host_waits",recon19::waits29}};
+                            }
                             if(opt.rd28){
                                 require(!mctf23::stats.submits||mctf23::stats.sharedQueue,"MCTF28 queue mismatch");
                                 require(diag28::owners==1 && !diag28::faults && !diag28::errors && !z.restarts25,

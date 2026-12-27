@@ -19,7 +19,7 @@ std::shared_ptr<Ticket> offer(std::function<void()> work){
     auto t=std::make_shared<Ticket>();t->work=std::move(work);
     std::lock_guard<std::mutex> guard(lock);
     while(!pending.empty()&&pending.front().expired())pending.pop_front();
-    if(draining||pending.size()>=4){++bypassed;return {};}
+    if(draining||pending.size()>=limit29.load()){++bypassed;return {};}
     pending.emplace_back(t);++offered;return t;
 }
 void afterSource(){

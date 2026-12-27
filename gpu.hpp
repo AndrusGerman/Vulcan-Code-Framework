@@ -90,13 +90,23 @@ struct Engine {
     vk::UniqueFence fence;
     vk::UniqueSemaphore timeline;
     uint64_t sequence=0;
+    std::vector<vk::CommandBuffer> batch29;
+    bool omitTree29=false,timelineCapable29=false;
+    void enableBands29(Engine& parent){
+        if(!parent.timelineCapable29)return;
+        vk::SemaphoreTypeCreateInfo type(vk::SemaphoreType::eTimeline,0);
+        vk::SemaphoreCreateInfo info;
+        info.pNext=&type;
+        timeline=dev->createSemaphoreUnique(info);
+        batch29=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,4});
+    }
     bool wave=false;
     double setupMs=0;
     double startup[8]{};
     uint32_t validBits=0;
     double period=0;
     std::string name;
-    vk::CommandBuffer cb;
+    vk::CommandBuffer defaultCmd;
     static constexpr size_t IN=32u<<20,OUT=8u<<20;
     size_t calls=0,blocks=0;
     uint64_t heapBytes=0,budgetBytes=0,usageBytes=0,storageBytes=0;
@@ -150,7 +160,7 @@ struct Engine {
             enabled.shaderInt16=true;info.pEnabledFeatures=&enabled;
         }
         vk::PhysicalDeviceTimelineSemaphoreFeatures feature;
-        if(raster && app.apiVersion>=VK_API_VERSION_1_2 && phys.getProperties().apiVersion>=VK_API_VERSION_1_2 && !std::getenv("VV_TZ_FENCE")){
+        if((raster||(diag28::compact29&&slotBytes)) && app.apiVersion>=VK_API_VERSION_1_2 && phys.getProperties().apiVersion>=VK_API_VERSION_1_2 && !std::getenv("VV_TZ_FENCE")){
             vk::PhysicalDeviceFeatures2 supported;
             supported.pNext=&feature;
             phys.getFeatures2(&supported);
@@ -172,7 +182,8 @@ struct Engine {
         }
         stamp(2);
         owner=phys.createDeviceUnique(info);handle=*owner;++diag28::owners;
-        if(feature.timelineSemaphore){
+        timelineCapable29=feature.timelineSemaphore;
+        if(feature.timelineSemaphore&&raster){
             vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
             vk::SemaphoreCreateInfo sem;
             sem.pNext=&typeInfo;
@@ -297,7 +308,7 @@ struct Engine {
         }
         stamp(6);
         cmdPool=dev->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
-        cb=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
+        defaultCmd=dev->allocateCommandBuffers({*cmdPool,vk::CommandBufferLevel::ePrimary,1})[0];
         fence=dev->createFenceUnique({});
         if(shared15&&!parent&&queues>=3&&slotBytes){
             copyQueue=dev->getQueue(family,2);
@@ -331,6 +342,7 @@ struct Engine {
         vk::MemoryBarrier before(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
         vk::MemoryBarrier after(vk::AccessFlagBits::eTransferWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
         vk::BufferCopy region(256+stride,256+stride,std::min(slots,cacheSlots)*stride);
+        auto cb=defaultCmd;
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         cb.pipelineBarrier(compute,transfer,{},1,&before,0,nullptr,0,nullptr);
         cb.copyBuffer(*input.buf,*next.buf,1,&region);
@@ -357,6 +369,9 @@ struct Engine {
         diag28::Scope scope("Copy submit");
         copyCB.reset();copyCB.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         vk::BufferCopy region(0,256,(bytes+3)&~size_t(3));
+        // Slot zero is reused across copy submissions on this queue.
+        vk::MemoryBarrier overwrite(vk::AccessFlagBits::eTransferWrite,vk::AccessFlagBits::eTransferWrite);
+        copyCB.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,vk::PipelineStageFlagBits::eTransfer,{},1,&overwrite,0,nullptr,0,nullptr);
         copyCB.copyBuffer(*stageInput.buf,*input.buf,1,&region);
         copyCB.end();
         vk::SubmitInfo job(0,nullptr,nullptr,1,&copyCB,1,&*copyReady);
@@ -402,7 +417,12 @@ struct Engine {
         ++calls;blocks+=count;
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
-    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0,size_t readback=0){
+    void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0,size_t readback=0,unsigned index29=0,bool defer29=false){
+        // Each band owns its command buffer up to the final timeline value.
+        // The caller finalizes every group before reusing any buffer or input.
+        if((index29||defer29) && (!timeline||copyPending||index29>=batch29.size()||(defer29&&readback)))
+            throw std::runtime_error("RD29 timeline group");
+        auto cb=batch29.empty()?defaultCmd:batch29.at(index29);
         diag28::Scope scope(lane20==1?"Source submit + wait":lane20==2?(p.block==65527?"TU submit + wait":"Map band submit + wait"):lane20==3?"TZ submit + wait":lane20==4?"Filter submit + wait":"Subpel submit + wait");
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
@@ -410,7 +430,7 @@ struct Engine {
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
         cb.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*layout,0,1,&ds,0,nullptr);
         cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
-        if(timestamps){
+        if(timestamps&&!index29){
             cb.resetQueryPool(*timestamps,0,2);
             cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
         }
@@ -479,9 +499,11 @@ struct Engine {
                 cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(sp),&sp);
                 cb.dispatch((nx+1)/2,std::min(4u,(ny+1)/2-row),1);
             }
+            if(!omitTree29){
             cb.bindPipeline(vk::PipelineBindPoint::eCompute,*tree21);
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
             if(ny>=2)cb.dispatch(nx/2,ny/2,1);
+            }
         }else if(tree21){
             // One queue submission, disjoint output ranges. Limit each dense
             // dispatch to two modes. The tree has its own workgroup layout.
@@ -525,7 +547,7 @@ struct Engine {
             cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
             cb.dispatch(1,ny,1);
         }
-        if(timestamps)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
+        if(timestamps&&!defer29)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
         const auto compute=vk::PipelineStageFlagBits::eComputeShader;
         const auto transfer=vk::PipelineStageFlagBits::eTransfer;
         if(readback){
@@ -536,7 +558,7 @@ struct Engine {
             cb.copyBuffer(target20,*stageOutput.buf,1,&region);
         }
         vk::MemoryBarrier barrier(readback?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
-        cb.pipelineBarrier(readback?transfer:compute,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
+        if(!defer29)cb.pipelineBarrier(readback?transfer:compute,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
         labels->finish(cb);cb.end();
         ++diag28::submits;
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
@@ -549,6 +571,7 @@ struct Engine {
             vk::TimelineSemaphoreSubmitInfo value(0,nullptr,1,&sequence);
             sub.pNext=&value;sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&*timeline;
             {std::lock_guard<std::mutex> lock(*queueLock);queue.submit(sub,vk::Fence{});}
+            if(defer29){v.submitWait+=trace::elapsed(submit);return;}
             vk::SemaphoreWaitInfo wait({},1,&*timeline,&sequence);
             if(dev->waitSemaphores(wait,UINT64_MAX)!=vk::Result::eSuccess)
                 throw std::runtime_error("Vulkan timeline");

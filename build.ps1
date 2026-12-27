@@ -10,6 +10,8 @@ foreach($stage in 'MIP','SEARCH','FRACTION','WAVE','METRIC','BLEND'){
     glslc --target-env=vulkan1.1 -O "-D$stage" -mfmt=c mctf23.comp -o "mctf23_$stage.inc"
     if($LASTEXITCODE){throw "GLSL MCTF $stage"}
 }
+glslc -O -DRD22 -DRD27 -DTREE -DPACK25 -mfmt=c recon21.comp -o tree29.inc
+if($LASTEXITCODE){throw 'tree29'}
 glslc -O -DRD22 -DRD27 -mfmt=c recon21.comp -o winner27.inc
 if($LASTEXITCODE){throw 'winner27'}
 glslc -O -DRD22 -DRD27 -DTREE -mfmt=c recon21.comp -o tree27.inc

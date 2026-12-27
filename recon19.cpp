@@ -43,6 +43,9 @@ static const uint32_t winner27[]=
 static const uint32_t treeProgram27[]=
 #include "tree27.inc"
 ;
+static const uint32_t treeProgram29[]=
+#include "tree29.inc"
+;
 Counts21 s21;
 Counts20 s20;
 struct Map {
@@ -117,6 +120,18 @@ static std::unique_ptr<MapQueue25> mapQueue;
 static bool guard27=false;
 bool uhd27=false;
 static void initMapDevice(){
+    if(compact29){
+        // Packed reference planes, exact SSE winners, no rotating pixel quadrant.
+        gpu=std::make_unique<motionvk::Engine>(false,compact25?winner25:winner22,
+            compact25?sizeof(winner25):sizeof(winner22),false,false,nullptr,0,parent.get(),0,0,true,true,true,2u);
+        gpu->omitTree29=uhd27&&!audit;
+        if(!gpu->omitTree29)gpu->addTree21(compact25?treeProgram29:treeProgram27,
+                                           compact25?sizeof(treeProgram29):sizeof(treeProgram27));
+        gpu->addResidual22(residualProgram22,sizeof(residualProgram22));
+        if(uhd27)gpu->enableBands29(*parent);
+        timeline29=bool(gpu->timeline);
+        return;
+    }
     if(rd27){
         gpu=std::make_unique<motionvk::Engine>(false,winner27,sizeof(winner27),false,false,nullptr,0,
             isolated25?nullptr:parent.get(),0,0,true,true,true,isolated25?0u:2u);
@@ -159,7 +174,9 @@ Session::Session(bool use,bool quick,bool check){
     stats.submissions=stats.tiles=stats.upload=stats.download=0;
     stats.prepMs=stats.copyMs=stats.waitMs=stats.deviceMs=0;stats.saved=0;
     timing={};storedW=storedH=0;
-    bytes28=0;
+    bytes28=baseline29=waits29=avoidedTrees29=0;
+    local29=eligible29=0;timeline29=false;
+    slot28::window29=slot28::peak29=1;slot28::limit29=4;slot28::tunes29=0;
     guard27=false;
     if(!use)return;
     // Keep VVenC zero-cost reuse, GPU source analysis and MCTF active.
@@ -231,7 +248,8 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     const unsigned count=m->cols*m->rows*modes;
     const unsigned coeffQP=unsigned(std::clamp(qp+12,0,75));
     m->scores.resize(v21?3*(v22?count/modes+(w/32)*(h/32):count)+2*(w/32)*(h/32):(v20?4:3)*count);
-    if(rd27){
+    if(compact29&&gpu->omitTree29)m->scores.resize(3*(count/modes+(w/32)*(h/32)));
+    if(rd27&&!compact29){
         const size_t words=m->scores.size()+size_t(w/32)*(h/32)*192;
         if(words>motionvk::Engine::OUT/4)throw std::runtime_error("RD27 payload capacity");
         m->scores.resize(words);
@@ -319,25 +337,34 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         const unsigned readback=unsigned(map->scores.size()*4);
         if(readback>gpu->OUT)throw std::runtime_error("RD28 output range");
         if(shared28)bytes28+=readback;
+        if(compact29)baseline29+=4ull*(3*(count/modes)+197ull*(w/32)*(h/32));
         if(v21){
             // Bound UHD submissions. The upper byte is the first 32-pixel row.
             // Only the final transfer reads the complete set of disjoint outputs.
             // Limit each UHD queue submission to 128 scanlines, including
             // the last partial band, during the drain of the encoder as well.
             const int band=v22 && (w*h>=6000000)?8:map->rows;
+            const unsigned window=timeline29?slot28::window29.load():1;
+            unsigned index=0;
             for(int y=0;y<map->rows;y+=band){
                 const int rows=std::min(band,map->rows-y);
                 unsigned config=a+(b<<8)+(coeffQP<<16)+(unsigned(y/2)<<24);
+                const bool last=y+rows==map->rows;
+                const bool defer=!last && index+1<window;
                 gpu->dispatch(map->cols,rows,modes,{unsigned(w),unsigned(h),table,config},timing,0,
-                              y+rows==map->rows?readback:0);
+                              last?readback:0,index,defer);
+                if(defer)++index;
+                else {if(compact29){++waits29;slot28::peak29=std::max(slot28::peak29.load(),index+1);}index=0;}
             }
             if(v22)s22.winners+=count/modes+(w/32)*(h/32);
-            s21.trees+=(w/32)*(h/32);
+            if(gpu->omitTree29)avoidedTrees29+=(w/32)*(h/32);
+            else s21.trees+=(w/32)*(h/32);
         }else if(v20)gpu->dispatch((map->cols+7)/8,(map->rows+3)/4,modes,{unsigned(w),unsigned(h),map->mask,a+(b<<8)+(coeffQP<<16)},timing,0,readback);
         else gpu->dispatch((map->cols+7)/8,(map->rows+7)/8,1,{unsigned(w),unsigned(h),map->mask,a+(b<<8)},timing,0,readback);
         std::memcpy(map->scores.data(),gpu->stageOutput.ptr,readback);
         stats.submissions++;stats.tiles+=count;stats.download+=readback;
         double duration=trace::elapsed(start);
+        if(timeline29&&!slot28::draining)slot28::adapt29(duration);
         stats.prepMs+=duration;stats.waitMs=timing.submitWait;stats.deviceMs=timing.device;
         if(v20){
             const double prev=s20.avgMs.load();
@@ -351,7 +378,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
                 if(v22)for(int j=0;j<6;j++){
                     int idx=j==0?0:j==1?n-1:(j*7919+int(stats.submissions%4093)*79)%n;
                     if(!checkWinner22(*map,org,idx,false)||!checkWinner22(*map,org,idx%((w/32)*(h/32)),true))++stats.errors;
-                    if(rd27){
+                    if(rd27&&!compact29){
                         const int area=(map->cols/2)*(map->rows/2),idx27=idx%area;
                         int x=idx27%(map->cols/2),y=idx27/(map->cols/2),q=(x+y)&3;
                         const auto* entry=map->scores.data()+3*((2*y+q/2)*map->cols+2*x+q%2);
@@ -469,7 +496,8 @@ bool lookup(const Map& m,unsigned dir,int x,int y,const Planes& pred,uint64_t* s
             ++s20.frac;
         }else if(direct&&dir<3&&!audit)++s20.bypass;
         else if(!matches(m,dir,x,y,pred)){++stats.miss;return false;}
-        if(rd27&&pixels&&w==16&&h==16&&x/32<m.cols/2&&y/32<m.rows/2&&
+        if(compact29&&pixels)++eligible29;
+        if(rd27&&!compact29&&pixels&&w==16&&h==16&&x/32<m.cols/2&&y/32<m.rows/2&&
            (x/16%2+2*(y/16%2))==((x/32+y/32)&3)){
             const auto count=(m.cols/2)*(m.rows/2);
             const auto i=(y/32)*(m.cols/2)+x/32;
