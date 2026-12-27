@@ -156,11 +156,12 @@ Session::Session(bool use,bool quick,bool check){
     stats.submissions=stats.tiles=stats.upload=stats.download=0;
     stats.prepMs=stats.copyMs=stats.waitMs=stats.deviceMs=0;stats.saved=0;
     timing={};storedW=storedH=0;
+    bytes28=0;
     guard27=false;
     if(!use)return;
     // Keep VVenC zero-cost reuse, GPU source analysis and MCTF active.
     // Avoid creating the isolated map device on UHD, even during audit.
-    if(v22 && !isolated25 && uhd27){
+    if(v22 && !isolated25 && uhd27 && !shared28){
         guard27=true;
         std::fprintf(stderr,"[rd27] UHD guard: reconstructed reference maps disabled, source RD and MCTF active\n");
         return;
@@ -168,10 +169,13 @@ Session::Session(bool use,bool quick,bool check){
     parent=multi13::acquire();
     if(!parent)throw std::runtime_error("RD19: missing shared Vulkan device");
     try{
-        if(isolated25){
+        if(isolated25||shared28){
             mapQueue=std::make_unique<MapQueue25>();
             mapQueue->submit(std::packaged_task<void()>(initMapDevice)).get();
         }else initMapDevice();
+        if(shared28&&(!gpu->borrowed||gpu->handle!=parent->handle||gpu->queue!=parent->queue||
+           gpu->queueLock!=parent->queueLock||gpu->lane20!=2||gpu->offset20!=motionvk::Engine::OUT))
+           throw std::runtime_error("RD28 device/queue mismatch");
     }catch(...){mapQueue.reset();gpu.reset();parent.reset();throw;}
 }
 Session::~Session(){
@@ -231,6 +235,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
     // The picture owns the future and joins it before VVenC releases its references.
     // No encoder context is accessed on this worker.
     auto calculate=[map=m.get(),org,w,h,count,coeffQP,modes]{
+      diag28::Scope scope28("Reconstructed map");
       std::lock_guard<std::mutex> guard(dispatchLock);
       try{
        if(exhausted25)return;
@@ -241,6 +246,8 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         const auto start=trace::Clock::now();
         const size_t bytes=size_t(w)*h*3;
         const unsigned limit=std::min(16u,unsigned((gpu->storageBytes-(v21?1344*4:0))/bytes)-1);
+        if(v21 && (limit<2||limit>16||bytes*(limit+1)+1344*4>gpu->storageBytes))
+            throw std::runtime_error("RD28 reference range");
         const unsigned table=unsigned(bytes*(limit+1)/4);
         if(storedW!=w||storedH!=h){
             for(auto& s:slots)s={};
@@ -306,6 +313,8 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         _mm_sfence();
         stats.copyMs+=trace::elapsed(start);
         const unsigned readback=unsigned(map->scores.size()*4);
+        if(readback>gpu->OUT)throw std::runtime_error("RD28 output range");
+        if(shared28)bytes28+=readback;
         if(v21){
             // Bound UHD submissions. The upper byte is the first 32-pixel row.
             // Only the final transfer reads the complete set of disjoint outputs.
@@ -367,6 +376,7 @@ std::shared_ptr<Map> prepare(const Planes& frame,const Planes* past,const Planes
         map->done.store(true,std::memory_order_release);
         break;
        }catch(const vk::DeviceLostError&){
+           if(shared28){exhausted25=true;++diag28::faults;throw;}
            if(!isolated25)throw;
            if(s22.restarts25){exhausted25=true;throw;}
            ++s22.restarts25;

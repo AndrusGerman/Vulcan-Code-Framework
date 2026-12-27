@@ -1,5 +1,6 @@
 #pragma once
 #include "profile.hpp"
+#include "diagnostic28.hpp"
 #include <vulkan/vulkan.hpp>
 #include <mutex>
 #include <cstdio>
@@ -42,6 +43,9 @@ struct Buffer {
 };
 struct Engine {
     vk::UniqueInstance instance;
+    diag28::Debug debug;
+    diag28::Debug* labels=&debug;
+    std::mutex secondarySubmit;
     vk::PhysicalDevice phys;
     vk::UniqueDevice owner;
     vk::Device handle;
@@ -109,14 +113,15 @@ struct Engine {
         vk::ApplicationInfo app;
         if(raster||bw||slotBytes)app.apiVersion=std::min(uint32_t(VK_API_VERSION_1_2),vk::enumerateInstanceVersion());
         if(parent){
+            labels=parent->labels;++diag28::children;
             borrowed=true;phys=parent->phys;family=parent->family;
             handle=parent->handle;queueLock=parent->queueLock;
-            if(shared15){linked=true;queues=parent->queues;if(queues>1)queueLock=&submitLock;}
+            if(shared15){linked=true;queues=parent->queues;if(queues>1)queueLock=&parent->secondarySubmit;}
         }
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR execFeature;
         if(!parent){
         stamp(0);
-        instance=vk::createInstanceUnique(vk::InstanceCreateInfo({},&app));
+        instance=debug.create(app);
         stamp(1);
         int rank=-1;
         for(auto p:instance->enumeratePhysicalDevices()){
@@ -166,7 +171,7 @@ struct Engine {
             }
         }
         stamp(2);
-        owner=phys.createDeviceUnique(info);handle=*owner;
+        owner=phys.createDeviceUnique(info);handle=*owner;++diag28::owners;
         if(feature.timelineSemaphore){
             vk::SemaphoreTypeCreateInfo typeInfo(vk::SemaphoreType::eTimeline,0);
             vk::SemaphoreCreateInfo sem;
@@ -349,22 +354,23 @@ struct Engine {
     // The compute fence from the previous frame guarantees that both this
     // command buffer and its binary semaphore are available for reuse.
     void stageOriginal(size_t bytes){
+        diag28::Scope scope("Copy submit");
         copyCB.reset();copyCB.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         vk::BufferCopy region(0,256,(bytes+3)&~size_t(3));
         copyCB.copyBuffer(*stageInput.buf,*input.buf,1,&region);
         copyCB.end();
         vk::SubmitInfo job(0,nullptr,nullptr,1,&copyCB,1,&*copyReady);
-        copyQueue.submit(job,vk::Fence{});copyPending=true;
+        copyQueue.submit(job,vk::Fence{});copyPending=true;++diag28::copies;
     }
     ~Engine(){
         // A failed submit/wait can leave a command buffer in flight.
         // A borrowed device may still have other users. Serialize only this queue.
         if(owner){
             const auto rc=vkDeviceWaitIdle(VkDevice(handle));
-            if(rc!=VK_SUCCESS)std::fprintf(stderr,"[vk-close] idle=%d\n",int(rc));
+            diag28::closeStatus(rc);
         }else if(queue){
             std::lock_guard<std::mutex> lock(*queueLock);
-            (void)vkQueueWaitIdle(VkQueue(queue));
+            diag28::closeStatus(vkQueueWaitIdle(VkQueue(queue)));
         }
         if(stageInput.ptr)dev->unmapMemory(*stageInput.mem);
         if(stageOutput.ptr)dev->unmapMemory(*stageOutput.mem);
@@ -397,8 +403,10 @@ struct Engine {
         ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     }
     void dispatch(uint32_t nx,uint32_t ny,uint32_t nz,Params p={},trace::Vulkan& v=trace::vkdata,uint32_t flat=0,size_t readback=0){
+        diag28::Scope scope(lane20==1?"Source submit + wait":lane20==2?(p.block==65527?"TU submit + wait":"Map band submit + wait"):lane20==3?"TZ submit + wait":lane20==4?"Filter submit + wait":"Subpel submit + wait");
         auto submit=trace::Clock::now();
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        labels->start(cb,lane20==1?"RD source":lane20==2?(p.block==65527?"Residual TU":"RD reconstructed"):lane20==3?"TZ":lane20==4?"Filters":lane20==5?"Subpel":"Compute");
         cb.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
         cb.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*layout,0,1,&ds,0,nullptr);
         cb.pushConstants(*layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(p),&p);
@@ -464,6 +472,7 @@ struct Engine {
             cb.bindPipeline(vk::PipelineBindPoint::eCompute,*residual22);
             cb.dispatch(1,1,1);
         }else if(residual22){
+            ++diag28::bands;
             // Disjoint bands; no host waits between bands and the tree.
             for(uint32_t row=0;row<(ny+1)/2;row+=4){
                 auto sp=p;sp.block=row+(p.step>>24);
@@ -528,7 +537,8 @@ struct Engine {
         }
         vk::MemoryBarrier barrier(readback?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(readback?transfer:compute,vk::PipelineStageFlagBits::eHost,{},1,&barrier,0,nullptr,0,nullptr);
-        cb.end();
+        labels->finish(cb);cb.end();
+        ++diag28::submits;
         vk::SubmitInfo sub(0,nullptr,nullptr,1,&cb);
         vk::PipelineStageFlags waitStage=vk::PipelineStageFlagBits::eComputeShader;
         if(copyPending){

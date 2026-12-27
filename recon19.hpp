@@ -15,6 +15,8 @@ struct Totals {
 extern Totals stats;
 inline std::atomic<bool> exhausted25{false};
 extern bool uhd27;
+inline bool shared28=false;
+inline uint64_t bytes28=0;
 inline bool rd27=false;
 inline std::atomic<uint64_t> material27{0},tested27{0},exact27{0},protected27{0},hits27{0};
 inline bool v21=false,v22=false,compact25=false,isolated25=false;

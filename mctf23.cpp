@@ -210,6 +210,7 @@ struct Engine {
         hasBlend=false;mvOffset=0;target=p;bound=-1;job={};job.original=slot(p);job.pitch=pitch;job.capacity=capacity;
         job.planeSize=W*H;
         cb.reset();cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        if(parent)parent->labels->start(cb,"MCTF");
         queries=0;
         if(timer)cb.resetQueryPool(*timer,0,32);
         cb.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*pipelineLayout,0,1,&set,0,nullptr);
@@ -230,6 +231,8 @@ struct Engine {
         if(timer)cb.writeTimestamp(vk::PipelineStageFlagBits::eComputeShader,*timer,queries++);
     }
     void launch(State next){
+        diag28::Scope scope28("MCTF submit");
+        if(parent)parent->labels->finish(cb);
         cb.end();device->resetFences(*fence);
         vk::SubmitInfo info;info.setCommandBuffers(cb);
         // Submit under the same lock as RD. No CPU work or waits under this lock.
@@ -239,6 +242,7 @@ struct Engine {
     }
     bool ready() const{return device->getFenceStatus(*fence)==vk::Result::eSuccess;}
     void join(const Poll& poll){
+        diag28::Scope scope28("MCTF join + CPU poll");
         check(state!=Idle,"MCTF24: no work to join");
         bool complete=overlap&&ready();
         for(;;){

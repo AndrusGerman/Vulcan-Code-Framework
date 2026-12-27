@@ -59,6 +59,7 @@ struct Options{
     unsigned pictureQuota=0,stagesMask=15;
     unsigned cache13=0;
     bool multi=false,autonomous=false,sync15=false,pool16=false,stress16=false,rapid16=false,sprint16=false;
+    bool rd28=false;
     unsigned lotes173=0,policy26=0;
     int balance17=0;bool audit17=false,rd18=false,rd19=false,quick19=false,check19=false,compact25=false,deep25=false,overlap24=false,mctf23=false,audit23=false,rd22=false,rd21=false,rd20=false,fixed20=false;int strength20=2;
     bool persistent12=false,verify12=false;

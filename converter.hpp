@@ -1,4 +1,5 @@
 #pragma once
+#include "diagnostic28.hpp"
 #include "pool16.hpp"
 #include "subpel172.hpp"
 #include "lotes173.hpp"
@@ -208,9 +209,12 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
     recon19::compact25=recon19::v22&&opt.policy26<5&&opt.compact25&&d.in.v->codecpar->width%48==0;
     const bool uhdGuard27=recon19::v22&&int64_t(d.in.v->codecpar->width)*d.in.v->codecpar->height>=6000000;
     recon19::uhd27=uhdGuard27;
+    recon19::shared28=gpu&&opt.rd28;
+    const auto baseBands28=diag28::bands.load();
+    const auto baseCopies28=diag28::copies.load();
     recon19::isolated25=false;
 #ifdef VVC_TEST_ISOLATED_MAPS
-    recon19::isolated25=uhdGuard27;
+    recon19::isolated25=uhdGuard27&&!recon19::shared28;
 #endif
     recon19::Session reconstructed(gpu&&opt.rd19,opt.quick19,opt.check19);
     pool16::Session tasks(gpu&&opt.pool16,gpu&&opt.stress16,opt.threads);
@@ -432,7 +436,16 @@ inline Encoded convert(const Options& opt,bool gpu,const fs::path& raw){
                     if(recon19::v20){
                         if(recon19::v22){
                             const auto& z=recon19::s22;
-                            e.report["rd22"]={{"uhd_guard",uhdGuard27&&!recon19::isolated25},{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
+                            if(opt.rd28){
+                                require(!mctf23::stats.submits||mctf23::stats.sharedQueue,"MCTF28 queue mismatch");
+                                require(diag28::owners==1 && !diag28::faults && !diag28::errors && !z.restarts25,
+                                    "RD28 device or validation failure");
+                                e.report["rd28"]={{"validation",diag28::mode},{"errors",diag28::errors.load()},
+                                    {"loader_manifest_issues",diag28::manifestIssues.load()},{"warnings",diag28::warnings.load()},{"devices",diag28::owners.load()},
+                                    {"children",diag28::children.load()},{"queue0_shared",true},{"nvtx_compiled",diag28::nvtxAvailable()},{"reads",recon19::bytes28},
+                                    {"bands",diag28::bands.load()-baseBands28},{"copies",diag28::copies.load()-baseCopies28}};
+                            }
+                            e.report["rd22"]={{"uhd_guard",uhdGuard27&&!recon19::isolated25&&!recon19::shared28},{"isolated25",recon19::isolated25},{"restarts25",z.restarts25},{"packed25",recon19::compact25},{"upload_saved25",z.saved25},{"reference_hits",z.hits},{"winners",z.winners},{"checked_winners",z.checked},
                                 {"fallback",z.missed.load()},{"identity",z.direct.load()},{"identity_checked",z.idChecks.load()},
                                 {"cpu_while_pending",z.pending.load()},{"overlap_maps",z.overlap.load()},
                                 {"deferred",z.copies.load()},{"materialized",z.restored.load()},
