@@ -6,6 +6,8 @@ tar -xf vvenc.tar -C src
 if($LASTEXITCODE){throw 'tar'}
 glslc --target-env=vulkan1.1 -O -DBW -mfmt=c field.comp -o field_bw.inc
 if($LASTEXITCODE){throw 'GLSL field BW'}
+glslc -O -DRD18 -mfmt=c multi.comp -o multi18.inc
+if($LASTEXITCODE){throw 'GLSL RD18'}
 glslc -O -mfmt=c multi.comp -o multi.inc
 if($LASTEXITCODE){throw 'GLSL multi'}
 glslc -O -mfmt=c resident.comp -o resident.inc

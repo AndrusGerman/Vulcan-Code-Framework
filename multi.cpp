@@ -1,4 +1,5 @@
 #include "multi.hpp"
+#include "rd18.hpp"
 #include "regional.hpp"
 #include "gpu.hpp"
 #include <thread>
@@ -77,7 +78,13 @@ struct Cache {
         head[0]=uint32_t(pixels*3/4);
         head[1]=m.offsets[5];head[3]=balance?3u:sprint?2u:rapid?1u:0u;
         head[31]=quant17;head[32]=m.offsets[5]*m.n;
-        head[34]=head[32]*(audit17?2:1);
+        head[36]=head[32]*(audit17?2:1);
+        head[34]=head[36]+(rd18::enabled?2u*m.offsets[5]:0u);
+        if(rd18::enabled){
+            constexpr unsigned scale[]={26214,23302,20560,18396,16384,14564};
+            constexpr unsigned inv[]={40,45,51,57,64,72};
+            head[37]=rd18::qp/6;head[38]=scale[rd18::qp%6];head[39]=inv[rd18::qp%6];
+        }
         for(int i=0;i<6;i++)head[24+i]=m.offsets[i];
         auto* original=e.stageInput.ptr?static_cast<uint32_t*>(e.stageInput.ptr):dest+64;
         size_t written=planeBytes;
@@ -139,6 +146,7 @@ struct Cache {
     }
 };
 #include "check17.hpp"
+#include "check18.hpp"
 bool verify(const Job& j,const Map& m,int r,unsigned id,Result out){
     int shape=0;
     while(shape<4&&id>=m.offsets[shape+1])++shape;
@@ -182,7 +190,8 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     for(int i=0;i<5;i++)m->offsets[i+1]=m->offsets[i]+(m->w/widths[i])*(m->h/heights[i]);
     if(balance)for(int i=2;i<=5;i++)m->offsets[i]=m->offsets[1];
     const unsigned n=m->offsets[5],total=n*m->n;
-    const unsigned packedOffset=total*(audit17?2:1);
+    const unsigned rdOffset=total*(audit17?2:1);
+    const unsigned packedOffset=rdOffset+(rd18::enabled?2*n:0);
     if((balance?packedOffset+(n+3)/4:total)*sizeof(Result)>engine.OUT)throw std::runtime_error("map capacity");
     if(balance)m->hints.resize(n);
     else m->data.resize(total);
@@ -191,7 +200,7 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
     cache.adapt(engine);
     cache.prepare(engine,j,*m);
     v.upload+=trace::elapsed(start);
-    engine.dispatch(balance?(n+255)/256:256,balance?1:(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),autonomous?65530u:65531u,0},v);
+    engine.dispatch(balance?(n+255)/256:256,balance?1:(n+255)/256,m->n,{unsigned(m->w),unsigned(m->h),rd18::enabled?65529u:autonomous?65530u:65531u,0},v);
     auto read=trace::Clock::now();
     if(sprint&&m->offsets[1]){
         const auto votes=static_cast<const uint32_t*>(engine.input.ptr)[30];
@@ -204,16 +213,44 @@ std::shared_ptr<Map> run(motionvk::Engine& engine,Cache& cache,Job& j){
         const auto results=static_cast<const Result*>(engine.output.ptr);
         const auto veto=static_cast<const uint32_t*>(engine.input.ptr)[35];
         protectedBlocks+=veto;
+        if(rd18::enabled){
+            auto& rd=rd18::totals;
+            const auto* head=static_cast<const uint32_t*>(engine.input.ptr);
+            unsigned count=0;
+            for(int k=0;k<4;++k){rd.choices[k]+=head[40+k];count+=head[40+k];}
+            if(count!=n||head[44]>n)throw std::runtime_error("RD18 histogram");
+            rd.changed+=head[44];rd.grids+=n;++rd.frames;
+            rd.peak=std::max<uint64_t>(rd.peak,n);
+        }
         std::memcpy(m->hints.data(),results+packedOffset,n*sizeof(uint16_t));
         stats.mapBytes+=n*sizeof(uint16_t);
         if(audit17){
-            unsigned count=0;
+            unsigned count=0,changes=0;
+            unsigned counts18[4]{};
             for(unsigned i=0;i<n;i++){
                 unsigned w=results[i].xy,level=w>>16;
                 if(m->n>1&&level>=3&&(results[n+i].xy>>16)==0){level=1;++count;}
+                if(rd18::enabled){
+                    auto& rd=rd18::totals;
+                    const auto* p=results+rdOffset+2*i;
+                    unsigned mode=oracle18::winner(p),before=level;
+                    ++counts18[mode];
+                    if(mode && level>=3)level=2;
+                    if(!mode && level==2 && results[i].score<=2304 &&
+                       (m->n==1 || (results[n+i].xy>>16)>=2))level=3;
+                    changes+=(level!=before);
+                    // Full scalar reconstruction for every block during audit.
+                    rd.checks+=4;
+                    if(!oracle18::check(j,i,w,p)){++rd.errors;++stats.errors;}
+                }
                 if(m->hints[i]!=((w&4095u)|(level<<12)))++stats.errors;
             }
             if(count!=veto)++stats.errors;
+            if(rd18::enabled){
+                const auto* head=static_cast<const uint32_t*>(engine.input.ptr);
+                for(int k=0;k<4;k++)if(counts18[k]!=head[40+k])++stats.errors;
+                if(changes!=head[44])++stats.errors;
+            }
             for(int r=0;r<m->n;r++)for(unsigned i=0;i<n;i+=127){
                 ++stats.checked;
                 if(!check17(j,r,i,results[r*n+i],results[total+r*n+i]))++stats.errors;
@@ -242,14 +279,18 @@ void loop(){
         static const uint32_t code[]=
 #include "multi.inc"
         ;
-        static bool previousShare=false;
+        static const uint32_t code18[]=
+#include "multi18.inc"
+        ;
+        static bool previousShare=false,lastRD=false;
         static size_t previous=0;
         static unsigned lastProfile=0;
         static bool lastAuto=false;
-        bool cold=previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
+        bool cold=lastRD!=rd18::enabled||previousShare!=shared15||!owner||previous!=pixels||lastProfile!=profile||lastAuto!=autonomous;
         if(cold){
             owner.reset();
-            owner=std::make_shared<motionvk::Engine>(false,code,sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15);
+            owner=std::make_shared<motionvk::Engine>(false,rd18::enabled?code18:code,rd18::enabled?sizeof(code18):sizeof(code),false,false,nullptr,0,nullptr,pixels*3,profile,shared15);
+            lastRD=rd18::enabled;
             previousShare=shared15;
             previous=pixels;lastProfile=profile;lastAuto=autonomous;
         }

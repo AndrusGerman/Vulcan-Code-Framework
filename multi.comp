@@ -14,6 +14,9 @@ uint pos(ivec2 v){return uint(v.y)*p.w+uint(v.x);}
 shared uint costs[64];
 shared ivec2 vector;
 shared uint best;
+#ifdef RD18
+#include "rd18.glsl"
+#endif
 #include "balance17.glsl"
 // One group per block. Search downsampled luma, refine to two and one pixel.
 void main(){
@@ -32,13 +35,16 @@ void main(){
         uint left=(t.x&65535u)+(t.y&65535u),right=(t.x>>16u)+(t.y>>16u);
         // Two unnormalized Haar coefficients: LL and horizontal detail.
         uint coeff=left+right;
-        if(p.tag==65530u)coeff|=(2048u+left-right)<<12;
+        if(p.tag==65530u||p.tag==65529u)coeff|=(2048u+left-right)<<12;
         a[b+p.w*p.h/2u+y*(p.w/2u)+x]=coeff;
         return;
     }
+    #ifdef RD18
+    if(p.phase==3u){score18(gl_WorkGroupID.x+256u*gl_WorkGroupID.y);return;}
+#endif
     if(a[3]==3u && p.phase==2u){pack17();return;}
     uint id=gl_WorkGroupID.x+256u*gl_WorkGroupID.y;
-    if(p.tag==65530u){
+    if(p.tag==65530u||p.tag==65529u){
         if(p.phase==1u&&id>=a[25])return;
         if(p.phase==2u)id+=a[25];
     }

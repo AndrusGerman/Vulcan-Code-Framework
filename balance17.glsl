@@ -12,6 +12,17 @@ uint hint17(uint i){
         level=1u;
         atomicAdd(a[35],1u);
     }
+    #ifdef RD18
+    uint mode=winner18(i);
+    atomicAdd(a[40+mode],1u);
+    // Strong evidence of coded detail vetoes aggressive shortcuts. Favor
+    // the fast search only on low-error, consistent zero-residual blocks.
+    uint before=level;
+    if(mode!=0u && level>=3u)level=2u;
+    if(mode==0u && level==2u && maps[i].y<=2304u &&
+       (a[32]==a[1] || (maps[a[1]+i].x>>16)>=2u))level=3u;
+    if(before!=level)atomicAdd(a[44],1u);
+#endif
     return (first&4095u)|(level<<12);
 }
 void pack17(){
@@ -82,7 +93,7 @@ void refine17(uint lane,ivec2 org,uint b,uint index){
             if(cost<bestCost){vector=d;bestCost=cost;satd17=h.x;even17=costs[k*16u];}
         }
         if(rejected!=0u)atomicAdd(a[33],rejected);
-        if(a[34]!=a[32])maps[a[32]+index]=uvec2(satd17,bestCost);
+        if(a[36]!=a[32])maps[a[32]+index]=uvec2(satd17,bestCost);
     }
     barrier();
 }

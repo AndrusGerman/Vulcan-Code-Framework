@@ -1,6 +1,7 @@
 set(LAB "${CMAKE_SOURCE_DIR}/..")
 target_compile_options(vvenc PRIVATE /GT)
 target_sources(vvenc PRIVATE "${LAB}/pool16.cpp" "${LAB}/multi.cpp" "${LAB}/resident.cpp" "${LAB}/bounds.cpp" "${LAB}/filters.cpp" "${LAB}/tz.cpp" "${LAB}/field.cpp")
+set_property(SOURCE "${LAB}/multi.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/multi.inc;${LAB}/multi18.inc;${LAB}/check18.hpp;${LAB}/rd18.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/field.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/field.inc;${LAB}/field_bw.inc;${LAB}/field.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/tz.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/tz.inc;${LAB}/wave.inc;${LAB}/tz.hpp;${LAB}/gpu.hpp")
 set_property(SOURCE "${LAB}/filters.cpp" TARGET_DIRECTORY vvenc APPEND PROPERTY OBJECT_DEPENDS "${LAB}/filters.inc;${LAB}/lattice.inc;${LAB}/lattice16.inc;${LAB}/gpu.hpp")
