@@ -1,20 +1,30 @@
 #version 450
-// CDEF luma trial strengths for AV2's ten-candidate fast search.
+// CDEF trial strengths for AV2's ten-candidate fast search.
 // Reuse a two-pixel halo and direction for every strength on a tile.
+#ifdef VKCF_CHROMA
+// 4:2:0 has two 4x4 chroma blocks per 8x8 luma block. A single
+// workgroup scores U and V with the direction selected on luma.
+layout(local_size_x=4,local_size_y=4,local_size_z=2) in;
+const int side=4, pitch=8, planes=2;
+#else
 layout(local_size_x=8,local_size_y=8) in;
+const int side=8, pitch=12, planes=1;
+#endif
+const int planeArea=side*side, tileArea=pitch*pitch;
+const int rowStride=planes*planeArea+1;
 layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
 layout(set=0,binding=1,std430) buffer Dst { uint result[]; };
 layout(push_constant) uniform PC { uint base,width,total,shift,height,mask,damping; } p;
-shared int tile[144];
+shared int tile[planes*tileArea];
 
 // An odd pitch avoids collisions across shared-memory banks in the reduction.
-shared uint partial[10*65];
+shared uint partial[10*rowStride];
 const int primary[5]=int[5](0,2,4,8,14);
-const int tap1[8]=int[8](-11,1,1,1,13,12,12,12);
-const int tap2[8]=int[8](-22,-10,2,14,26,25,24,23);
+const int tap1[8]=int[8](1-pitch,1,1,1,pitch+1,pitch,pitch,pitch);
+const int tap2[8]=int[8](2-2*pitch,2-pitch,2,2+pitch,2+2*pitch,2*pitch+1,2*pitch,2*pitch-1);
 
 int readPixel(uint i){
-    return int((pairs[p.base+i/2]>>(16*(i&1)))&65535u);
+    return int((pairs[p.base+gl_LocalInvocationID.z*p.width*p.height+i/2]>>(16*(i&1)))&65535u);
 }
 int diff(int offset,int pos,int strength,int damp,inout int lo,inout int hi){
     int v=tile[pos+offset];
@@ -39,14 +49,15 @@ int secondary(int d,int pos,int strength,int damp,inout int lo,inout int hi){
 int rounded(int v,int sum){return v+((8+sum-int(sum<0))>>4);}
 void record(uint k,uint lane,int delta){
     uint sse=uint(delta*delta);
-    partial[k*65+lane]=sse;
+    partial[k*rowStride+lane]=sse;
 }
 void main(){
     uint lane=gl_LocalInvocationIndex;
-    ivec2 xy=ivec2(gl_WorkGroupID.xy)*8;
-    for(uint i=lane;i<144;i+=64){
-        ivec2 q=xy+ivec2(i%12,i/12)-2;
-        tile[i]=q.x>=0 && q.y>=0 && q.x<int(p.width) && q.y<int(p.height)?
+    uint channel=gl_LocalInvocationID.z, local=lane%planeArea;
+    ivec2 xy=ivec2(gl_WorkGroupID.xy)*side;
+    for(uint i=local;i<tileArea;i+=planeArea){
+        ivec2 q=xy+ivec2(i%pitch,i/pitch)-2;
+        tile[channel*tileArea+i]=q.x>=0 && q.y>=0 && q.x<int(p.width) && q.y<int(p.height)?
             readPixel(uint(q.y)*p.width+uint(q.x)):-1;
     }
     uint id=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
@@ -55,7 +66,7 @@ void main(){
     int factor=4+clamp(findMSB(variance>>6),0,12);
     ivec2 pix=xy+ivec2(gl_LocalInvocationID.xy);
     int orig=readPixel(p.width*(p.height+uint(pix.y))+uint(pix.x));
-    int pos=26+int(lane/8)*12+int(lane%8);
+    int pos=int(channel)*tileArea+(2+int(local/side))*pitch+2+int(local%side);
     int damping=int(p.damping+p.shift);
     barrier();
     int v=tile[pos];
@@ -75,7 +86,11 @@ void main(){
     for(uint i=1;i<5;i++){
         uint k=i*2,m=(p.mask>>k)&3;
         if(m==0)continue;
+#ifdef VKCF_CHROMA
+        int pri=primary[i]<<p.shift;
+#else
         int pri=variance!=0?((primary[i]<<p.shift)*factor+8)>>4:0;
+#endif
         int low=lowSec,high=highSec,accum=0;
         if(pri!=0){
             int damp=max(0,damping-findMSB(pri));
@@ -91,13 +106,17 @@ void main(){
         }
     }
     barrier();
-    if(lane<10){
+    if(local<10){
         uint error=0;
-        if((p.mask&(1u<<lane))!=0){
-            for(uint i=0;i<64;i++)error+=partial[65*lane+i];
+        if((p.mask&(1u<<local))!=0){
+            for(uint i=0;i<planeArea;i++)error+=partial[rowStride*local+channel*planeArea+i];
         }
         // Write the entire row to mapped host memory, including disabled
         // trials. Sparse PCIe writes can dominate the cost of this pass.
-        result[p.total+10*id+lane]=error;
+#ifdef VKCF_CHROMA
+        result[11*p.total+20*id+10*channel+local]=error;
+#else
+        result[p.total+10*id+local]=error;
+#endif
     }
 }

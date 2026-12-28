@@ -4,7 +4,7 @@ $pick="$f/avm_compat/av2/encoder/pickcdef"
 Update-Source "$pick.h" '    uint16_t cand_mask[2];' @'
     uint16_t cand_mask[2];
     void *vkcf_session;
-    const uint32_t *vkcf_dirs, *vkcf_costs;
+    const uint32_t *vkcf_dirs, *vkcf_costs, *vkcf_uv;
     unsigned vkcf_stride, vkcf_audit;
 '@
 # Store the map behind the immutable luma shadow. It is published before
@@ -23,23 +23,41 @@ void svt_aom_cdef_build_shadows(SequenceControlSet* scs, PictureControlSet* pcs)
 '@
 Update-Source "$f/enc_cdef.c" '        SVT_MALLOC_NO_CHECK(pcs->cdef_shadow_recon[pli], sz);' @'
         const unsigned map_width=pli==0?vkcf_cdef_width(pcs):0;
-        const int trials=map_width && vkcf_cdef_enabled(scs->static_config.vkcf_session)==2 &&
+        const int trials=map_width && vkcf_cdef_enabled(scs->static_config.vkcf_session)>=2 &&
             ppcs->cdef_search_ctrls.cdef_pick_method==CDEF_FAST_SEARCH_LVL3;
-        size_t extra=map_width?sizeof(uint32_t)*(1+(size_t)(map_width/8)*(height/8)*(trials?11:1)):0;
+        const int chroma=trials && num_planes==3 && av2cm->seq_params.subsampling_x==1 &&
+            av2cm->seq_params.subsampling_y==1 && vkcf_cdef_enabled(scs->static_config.vkcf_session)==3;
+        size_t extra=map_width?sizeof(uint32_t)*(1+(size_t)(map_width/8)*(height/8)*(chroma?31:trials?11:1)):0;
         SVT_MALLOC_NO_CHECK(pcs->cdef_shadow_recon[pli], sz+extra);
 '@
-Update-Source "$f/enc_cdef.c" '        cdef_load_plane(pcs->cdef_shadow_src[pli], stride, height, input_pic, pli, is_16bit);' @'
+Update-Source "$f/enc_cdef.c" '        cdef_load_plane(pcs->cdef_shadow_src[pli], stride, height, input_pic, pli, is_16bit);
+    }
+}' @'
         cdef_load_plane(pcs->cdef_shadow_src[pli], stride, height, input_pic, pli, is_16bit);
-        if(map_width){
-            uint32_t* tail=(uint32_t*)(pcs->cdef_shadow_recon[pli]+(size_t)stride*height);
-            tail[0]=vkcf_cdef_dispatch(scs->static_config.vkcf_session,pcs->cdef_shadow_recon[pli],
-                                       stride,map_width,height,tail+1,trials?pcs->cdef_shadow_src[pli]:NULL,
-                                       ppcs->cdef_search_ctrls.cand_mask[0],
-                                       3+(clamp(av2cm->quant_params.base_qindex-2*MAXQ_OFFSET,0,255)>>6));
+    }
+    // All three immutable planes must be ready before dispatch.
+    unsigned map_width=vkcf_cdef_width(pcs);
+    if(map_width){
+        int stride,height;
+        cdef_plane_dims(av2cm,0,mi_cols,mi_rows,&stride,&height);
+        const int level=vkcf_cdef_enabled(scs->static_config.vkcf_session);
+        const int trials=level>=2 && ppcs->cdef_search_ctrls.cdef_pick_method==CDEF_FAST_SEARCH_LVL3;
+        VkcfCdefUv uv={0};
+        if(trials && level==3 && num_planes==3 && av2cm->seq_params.subsampling_x==1 && av2cm->seq_params.subsampling_y==1){
+            uv.u=pcs->cdef_shadow_recon[1];uv.u_src=pcs->cdef_shadow_src[1];
+            uv.v=pcs->cdef_shadow_recon[2];uv.v_src=pcs->cdef_shadow_src[2];
+            uv.mask=ppcs->cdef_search_ctrls.cand_mask[1];
         }
+        uint32_t* tail=(uint32_t*)(pcs->cdef_shadow_recon[0]+(size_t)stride*height);
+        tail[0]=vkcf_cdef_dispatch(scs->static_config.vkcf_session,pcs->cdef_shadow_recon[0],
+                                   stride,map_width,height,tail+1,trials?pcs->cdef_shadow_src[0]:NULL,
+                                   ppcs->cdef_search_ctrls.cand_mask[0],
+                                   3+(clamp(av2cm->quant_params.base_qindex-2*MAXQ_OFFSET,0,255)>>6),uv.u?&uv:NULL);
+    }
+}
 '@
 Update-Source "$f/enc_cdef.c" '    ctx.cand_mask[0] = ppcs->cdef_search_ctrls.cand_mask[0];' @'
-    ctx.vkcf_dirs=ctx.vkcf_costs=NULL;
+    ctx.vkcf_dirs=ctx.vkcf_costs=ctx.vkcf_uv=NULL;
     unsigned map_width=vkcf_cdef_width(pcs);
     if(map_width){
         const uint32_t* tail=(const uint32_t*)(pcs->cdef_shadow_recon[0]+(size_t)frame.strides[0]*frame.heights[0]);
@@ -48,7 +66,9 @@ Update-Source "$f/enc_cdef.c" '    ctx.cand_mask[0] = ppcs->cdef_search_ctrls.ca
             ctx.vkcf_stride=map_width/8;
             ctx.vkcf_dirs=tail+1;
             ctx.vkcf_audit=(tail[0]&2)!=0;
-            if(tail[0]&4)ctx.vkcf_costs=tail+1+(size_t)ctx.vkcf_stride*(frame.heights[0]/8);
+            const size_t blocks=(size_t)ctx.vkcf_stride*(frame.heights[0]/8);
+            if(tail[0]&4)ctx.vkcf_costs=tail+1+blocks;
+            if(tail[0]&8)ctx.vkcf_uv=tail+1+11*blocks;
         }
     }
     ctx.cand_mask[0] = ppcs->cdef_search_ctrls.cand_mask[0];
@@ -74,25 +94,28 @@ Update-Source "$pick.c" '                if (pli == 0 && ctx->cand_mask[0] && !(
 Update-Source "$pick.c" '                    int pri_strength, sec_strength;
                     get_cdef_filter_strengths(pick_method, &pri_strength, &sec_strength, gi);' @'
                     uint64_t vkcf_sse=0;
-                    if(pli==0 && ctx->vkcf_costs && gi<10){
+                    const bool vkcf_trial=(pli==0?ctx->vkcf_costs:ctx->vkcf_uv)!=NULL && gi<10;
+                    if(vkcf_trial){
                         // Accumulate only the active 8x8s before the single
                         // normalization, including large 128 and 256 blocks.
                         for(int n=0;n<cdef_count;n++){
                             unsigned block=(fbr*8+dlist[n].by)*ctx->vkcf_stride+fbc*8+dlist[n].bx;
-                            vkcf_sse+=ctx->vkcf_costs[block*10+gi];
+                            if(pli==0)vkcf_sse+=ctx->vkcf_costs[block*10+gi];
+                            else vkcf_sse+=ctx->vkcf_uv[20*block+10*(pli-1)+(dlist[n].chroma_lossless?0:gi)];
                         }
                         vkcf_sse>>=2*coeff_shift;
                         if(!ctx->vkcf_audit){
-                            mse[0][fb][gi]=vkcf_sse;
-                            vkcf_cdef_cost(ctx->vkcf_session,cdef_count,0);
+                            if(pli<2)mse[pli][fb][gi]=vkcf_sse;
+                            else mse[1][fb][gi]+=vkcf_sse;
+                            vkcf_cdef_cost(ctx->vkcf_session,pli,0);
                             continue;
                         }
                     }
                     int pri_strength, sec_strength;
                     get_cdef_filter_strengths(pick_method, &pri_strength, &sec_strength, gi);
 '@
-Update-Source "$pick.c" '                        mse[pli][fb][gi] = curr_mse;' @'
-                        if(pli==0 && ctx->vkcf_costs && gi<10 && ctx->vkcf_audit)
-                            vkcf_cdef_cost(ctx->vkcf_session,cdef_count,vkcf_sse!=curr_mse);
-                        mse[pli][fb][gi] = curr_mse;
+Update-Source "$pick.c" '                    // Store per-strength MSE by absolute fb index; the unfiltered (gi==0)' @'
+                    if(vkcf_trial && ctx->vkcf_audit)
+                        vkcf_cdef_cost(ctx->vkcf_session,pli,vkcf_sse!=curr_mse);
+                    // Store per-strength MSE by absolute fb index; the unfiltered (gi==0)
 '@

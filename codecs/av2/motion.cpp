@@ -72,14 +72,26 @@ struct Session {
     std::unique_ptr<av2::Gdf> gdf;
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
     Profile gdfExec,tfExec,cdefExec;
-    vk::UniquePipeline cdefPipe,lumaPipe;
+    vk::UniquePipeline cdefPipe,lumaPipe,chromaPipe;
+    Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),route((m==44||m==45||m==47||m==48)?0:(m==46||m==49)?26:m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=43)?26:m),report(path?path:""){}
-    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30);}
+    static int fieldRoute(int m){
+        switch(m){
+        case 44:case 45:case 47:case 48:case 50:case 51:return 0;
+        case 46:case 49:case 52:case 53:case 29:return 26;
+        case 28:return 22;
+        case 30:case 33:case 36:case 41:return 27;
+        default:return m>=31&&m<=43?26:m;
+        }
+    }
+    Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){}
+    bool combinedCdef()const{return mode>=44&&route==26;}
+    bool auditCdef()const{return mode==45||mode==48||mode==51;}
+    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53;}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
@@ -117,7 +129,8 @@ struct Session {
         const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
-            {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",mode==45||mode==48},
+            {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
+            {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
             {"luma_trials",lumaTrials.load()},{"luma_scores",lumaUsed.load()},{"luma_errors",lumaErrors.load()}};
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
@@ -198,11 +211,11 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>49)return 0;
-    return s->mode>=47?2:1;
+    if(!s||s->mode<44||s->mode>53)return 0;
+    return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
-                            const uint16_t* original,unsigned candidates,int damping){
+                            const uint16_t* original,unsigned candidates,int damping,const VkcfCdefUv* uv){
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_cdef_enabled(s)||!map||!src||!w||!h||((w|h)&7)||stride<w||w>8192||h>8192)return 0;
     try{
@@ -212,12 +225,16 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         const bool trialMode=s->mode>=47;
         const bool trial=trialMode&&original;
         const unsigned mask=candidates?(candidates&1023u):1023u;
-        if(s->mode==46||s->mode==49){
-            if(!s->field||w>s->field->w||h>s->field->h||(trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
+        const bool uvMode=s->mode>=50;
+        const bool chroma=uvMode&&trial&&uv&&uv->u&&uv->v&&uv->u_src&&uv->v_src;
+        // Always include the unfiltered cost for chroma-lossless blocks.
+        const unsigned uvMask=chroma&&uv->mask?(uv->mask&1023u)|1u:1023u;
+        if(s->combinedCdef()){
+            if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->cdefPipe.reset();s->lumaPipe.reset();
-            s->field=std::make_unique<av2::Field>(w,h,(trialMode?4:2)*w*h,(trialMode?44:4)*blocks,false);
+            s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
+            s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
                 s->field->engine.enableTiming();
@@ -243,6 +260,21 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(w==stride)std::memcpy(dst+w*h,original,2*w*h);
             else for(unsigned y=0;y<h;y++)std::memcpy(dst+w*h+y*w,original+y*stride,2*w);
         }
+        if(chroma){
+            if(!s->chromaPipe){
+                static const uint32_t code[]=
+#include "av2_cdef_uv.inc"
+                ;
+                s->chromaPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+            }
+            const uint16_t* planes[]={uv->u,uv->u_src,uv->v,uv->v_src};
+            auto pos=dst+2*w*h;
+            for(auto plane:planes){
+                if(w==stride)std::memcpy(pos,plane,w*h/2);
+                else for(unsigned y=0;y<h/2;y++)std::memcpy(pos+y*w/2,plane+y*stride/2,w);
+                pos+=w*h/4;
+            }
+        }
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
         auto cmd=g.cb;
@@ -261,27 +293,37 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
             cmd.bindPipeline(cp,*s->lumaPipe);
             cmd.dispatch(w/8,h/8,1);
+            if(chroma){
+                // Same direction barrier, disjoint Y / UV cost regions.
+                const uint32_t uvArgs[]={offset/4+w*h,w/2,blocks,2,h/2,uvMask,uint32_t(damping-1)};
+                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(uvArgs),uvArgs);
+                cmd.bindPipeline(cp,*s->chromaPipe);
+                cmd.dispatch(w/8,h/8,1);
+            }
         }
         g.finish();
-        std::memcpy(map,g.output.ptr,(trial?44:4)*blocks);
+        std::memcpy(map,g.output.ptr,(chroma?124:trial?44:4)*blocks);
+        if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
         s->cdefExec.add(t);
         s->cdefBlocks+=blocks;
-        return ((s->mode==45||s->mode==48)?2:1)|(trial?4:0);
+        return (s->auditCdef()?2:1)|(trial?4:0)|(chroma?8:0);
     }catch(...){++s->failures;return 0;}
 }
-void vkcf_cdef_cost(void* opaque,unsigned n,unsigned errors){
+void vkcf_cdef_cost(void* opaque,unsigned plane,unsigned errors){
     auto s=static_cast<Session*>(opaque);
     if(!s)return;
-    ++s->lumaUsed;
-    if(s->mode==48){++s->checks;s->errors+=errors;s->lumaErrors+=errors;}
-    (void)n;
+    if(plane)++s->chromaUsed;else ++s->lumaUsed;
+    if(s->auditCdef()){
+        ++s->checks;s->errors+=errors;
+        if(plane)s->chromaErrors+=errors;else s->lumaErrors+=errors;
+    }
 }
 void vkcf_cdef_used(void* opaque,unsigned n,unsigned errors){
     auto s=static_cast<Session*>(opaque);
     if(!s)return;
     s->cdefUsed+=n;
-    if(s->mode==45||s->mode==48){s->checks+=n;s->errors+=errors;s->cdefErrors+=errors;}
+    if(s->auditCdef()){s->checks+=n;s->errors+=errors;s->cdefErrors+=errors;}
 }
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
@@ -315,7 +357,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         if(s->route>=23){
             s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->route==27?0:(s->mode==46||s->mode==49)?39:s->mode>=31?s->mode:s->route;
+            *level=s->route==27?0:s->combinedCdef()?39:s->mode>=31?s->mode:s->route;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
@@ -420,12 +462,12 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->cdefPipe.reset();s->lumaPipe.reset();
+            s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
             unsigned extra=fused?s->scratchBytes(w,h):0,minOut=fused?av2::Gdf::outBytes:0;
-            if(s->mode==49)minOut=std::max(minOut,44*(w/8)*(h/8));
+            if(s->combinedCdef())minOut=std::max(minOut,(s->mode>=52?124u:44u)*(w/8)*(h/8));
             if(s->filter()){
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
             }
@@ -504,7 +546,7 @@ void vkcf_av2_tree(void* opaque,unsigned md){
 void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,
                      const int8_t* lut,const int (*coords)[2]){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<9||s->mode==44||s->mode==45||s->mode==47||s->mode==48||s->failures)return nullptr;
+    if(!s||s->mode<9||(s->mode>=44&&!s->combinedCdef())||s->failures)return nullptr;
     try{
         std::unique_lock<std::mutex> guard(s->fieldLock);
         if(s->failures)return nullptr;

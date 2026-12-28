@@ -13,7 +13,11 @@ typedef void (*vkcf_sad_cpu)(uint8_t*,uint32_t,uint8_t*,uint32_t,uint32_t,uint32
 VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
 VKCF_ME int vkcf_cdef_enabled(void*);
-VKCF_ME unsigned vkcf_cdef_dispatch(void*,const uint16_t*,unsigned,unsigned,unsigned,uint32_t*,const uint16_t*,unsigned,int);
+typedef struct VkcfCdefUv {
+    const uint16_t *u,*u_src,*v,*v_src;
+    unsigned mask;
+} VkcfCdefUv;
+VKCF_ME unsigned vkcf_cdef_dispatch(void*,const uint16_t*,unsigned,unsigned,unsigned,uint32_t*,const uint16_t*,unsigned,int,const VkcfCdefUv*);
 VKCF_ME void vkcf_cdef_cost(void*,unsigned,unsigned);
 VKCF_ME void vkcf_cdef_used(void*,unsigned,unsigned);
 VKCF_ME uint64_t vkcf_me_clock(void);

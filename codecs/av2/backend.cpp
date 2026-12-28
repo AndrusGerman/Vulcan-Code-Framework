@@ -82,7 +82,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -153,6 +153,10 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"cdef-luma")mode=47;
             else if(value==L"auditar-luma")mode=48;
             else if(value==L"precision-luma")mode=49;
+            else if(value==L"cdef-yuv")mode=50;
+            else if(value==L"auditar-yuv")mode=51;
+            else if(value==L"precision-yuv")mode=52;
+            else if(value==L"flujo-yuv")mode=53;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -232,10 +236,11 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
-    const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48;
+    const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48||mode==50||mode==51;
     if(mode>=44){
         require(j.contains("cdef_gpu")&&j.at("cdef_gpu").at("used")>0&&j.at("cdef_gpu").at("errors")==0,"Missing or invalid CDEF results");
         if(mode>=47)require(j.at("cdef_gpu").at("luma_scores")>0&&j.at("cdef_gpu").at("luma_errors")==0,"No reliable CDEF luma scores");
+        if(mode>=50)require(j.at("cdef_gpu").at("chroma_scores")>0&&j.at("cdef_gpu").at("chroma_errors")==0,"Missing CDEF chroma scores");
         cout<<"AV2 CDEF | "<<j.at("cdef_gpu").dump()<<endl;
     }
     if(mode>=20&&!isolatedCdef){
@@ -257,7 +262,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         else require(me.at("accepted")>0,"No Vulkan ME consumed");
         cout<<"AV2 open ME | "<<me.dump()<<endl;
     }
-    if(mode==14||mode==15||(mode>=28&&mode<=30)){
+    if(mode==14||mode==15||(mode>=28&&mode<=30)||mode==53){
         require(j.contains("tf_gpu")&&j.at("tf_gpu").at("calls")>0,"No GPU temporal results");
         if(mode==15||mode==30)require(j.at("tf_gpu").at("checked")>0&&j.at("tf_gpu").at("differences")==0,"Incomplete temporal audit");
         cout<<"AV2 temporal | "<<j.at("tf_gpu").dump()<<endl;
