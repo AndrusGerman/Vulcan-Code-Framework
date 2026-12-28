@@ -43,6 +43,7 @@ $f="$AV2/Source/Lib/Codec"
 & "$PSScriptRoot/field-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/gdf-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/temporal-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/decision-patch.ps1" -AV2 $AV2
 Update-Source "$f/me_context.h" "typedef struct MeContext {`n    Dctor dctor;" "typedef struct MeContext {`n    Dctor dctor;`n    void *vkcf_session;"
 $m="$f/motion_estimation.c"
 Update-Source $m 'static void hme_level_0(' "#include `"vkcf_hooks.h`"`nstatic void hme_level_0("

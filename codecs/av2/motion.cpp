@@ -31,7 +31,17 @@ struct Bucket {
     Counter samples{0},cpu{0},gpu{0},errors{0};
     std::atomic_flag probing=ATOMIC_FLAG_INIT;
 };
+struct alignas(64) Decisions {
+    Counter calls{0},first{0},last{0},ns[5]{};
+    Json dump()const{
+        return {{"blocks",calls.load()},{"generated",first.load()},{"finalists",last.load()},
+            {"setup_mv_ms",ns[0].load()/1e6},{"shortlist_ms",ns[1].load()/1e6},
+            {"refine_ms",ns[2].load()/1e6},{"final_rd_ms",ns[3].load()/1e6},{"winner_ms",ns[4].load()/1e6}};
+    }
+};
 struct Session {
+    const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
+    Decisions decisions[2][2][5];
     int mode;
     std::string report;
     Profile stage[13],simd,wait,device;
@@ -85,6 +95,11 @@ struct Session {
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
             {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
+        if(detailed){
+            const char* areas[]={"le_8x8","le_16x16","le_32x32","le_64x64","larger"};
+            for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned a=0;a<5;a++)
+                j["decisions"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][areas[a]]=decisions[p][i][a].dump();
+        }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
             j["tf_gpu"]["references"]=tfRefs.load();
@@ -120,6 +135,15 @@ int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
+int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
+void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,unsigned first,unsigned last,
+                        const uint64_t* ticks){
+    auto& d=static_cast<Session*>(opaque)->decisions[!!pass][!!intra][area<=64?0:area<=256?1:area<=1024?2:area<=4096?3:4];
+    d.calls.fetch_add(1,std::memory_order_relaxed);
+    d.first.fetch_add(first,std::memory_order_relaxed);
+    d.last.fetch_add(last,std::memory_order_relaxed);
+    for(unsigned i=0;i<5;i++)d.ns[i].fetch_add(ticks[i+1]-ticks[i],std::memory_order_relaxed);
+}
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
     if(opaque&&stage<13)static_cast<Session*>(opaque)->stage[stage].add(tick);
 }

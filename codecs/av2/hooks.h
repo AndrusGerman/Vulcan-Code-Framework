@@ -14,6 +14,8 @@ VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
 VKCF_ME uint64_t vkcf_me_clock(void);
 VKCF_ME void vkcf_me_time(void*,unsigned,uint64_t);
+VKCF_ME int vkcf_av2_md_enabled(void*);
+VKCF_ME void vkcf_av2_md_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,const uint64_t*);
 typedef struct VkcfTfPic {
     const uint8_t *hi[3], *lo[3];
     uint16_t *dst[3];

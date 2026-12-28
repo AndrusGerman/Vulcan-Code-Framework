@@ -38,3 +38,7 @@ Usa un clip de duración conocida y una carpeta de resultados nueva por ejecuci�
 Con `-PQ` el PSNR se mide a resolución nativa. Para VMAF el banco convierte ambos vídeos a SDR 1080p con la misma curva. Este resultado es una aproximación a la calidad perceptual y no valida la reproducción HDR. El registro de NVIDIA corresponde al dispositivo 0 completo, incluidas otras aplicaciones. La velocidad se calcula con el total de fotogramas entre el total de segundos. Una mejora del 100 % requiere un cociente de al menos 2.
 
 La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La versión fijada de SVT carece de escritura de metadatos de masterización HDR. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
+
+## Perfil de decisiones
+
+Con la variable de entorno `VKCF_AV2_DETAIL=1` y `--perfil` se registran las dos pasadas de decisión de bloques de luma y de árbol compartido. Los grupos por área son mutuamente excluyentes. Por ejemplo, `le_64x64` agrupa bloques de más de 1.024 y hasta 4.096 píxeles, incluidos los rectangulares. Los contadores distinguen candidatos generados y finalistas. Los tiempos de preparación de movimiento, lista inicial, refinamiento, coste RD final y guardado del ganador se acumulan entre hilos y quedan incluidos en los totales de PD0 y PD1. Se desactiva la variable en las medidas de velocidad para evitar que el coste del muestreo afecte a la comparación.
