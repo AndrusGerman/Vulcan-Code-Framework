@@ -37,6 +37,7 @@ struct Session {
     std::mutex fieldLock;
     std::unique_ptr<av2::Field> field;
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
+    Counter adaptive{0},highMotion{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
@@ -86,7 +87,7 @@ struct Session {
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
                 {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},
                 {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
-                {"shortlists",fastModes.load()}};
+                {"shortlists",fastModes.load()},{"adaptive",adaptive.load()},{"complex",highMotion.load()}};
         }
         for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
         j["diff_cost"]=diffCost.load();j["diff_vector"]=diffVector.load();
@@ -124,7 +125,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             throw std::invalid_argument("field dimensions");
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
-            const bool fused=s->mode==11;
+            const bool fused=s->mode>=11;
             s->gdf.reset();
             s->field=std::make_unique<av2::Field>(w,h,fused?av2::Gdf::inBytes:0,fused?av2::Gdf::outBytes:0);
             s->setup+=vkcf_me_clock()-t;
@@ -135,6 +136,13 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
+        if(pair&&s->mode>=12){
+            unsigned hard=0;
+            for(unsigned i=0;i<cells;i++)
+                hard+=((out[i]>>6)&16383u)>640u || (out[i]>>20)>2048u;
+            if(hard*100>cells*(s->mode==12?20u:55u)){++s->highMotion;return 4;}
+            ++s->adaptive;
+        }
         return pair?(s->mode==11?6:s->mode):0;
     }catch(...){++s->failures;return 0;}
 }
@@ -155,7 +163,7 @@ void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* 
         if(s->failures)return nullptr;
         if(!s->gdf){
             auto t=vkcf_me_clock();
-            if(s->mode==11){
+            if(s->mode>=11){
                 if(!s->field)return nullptr;
                 s->gdf=std::make_unique<av2::Gdf>(s->field->engine,2*s->field->plane);
             }else{

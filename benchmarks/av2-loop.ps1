@@ -8,7 +8,8 @@ param(
     [ValidateRange(0,255)][int]$Crf=130,
     [ValidateRange(0,6)][int]$Lp=0,
     [ValidateRange(1,10)][int]$Rounds=3,
-    [string[]]$Modes=@('sprint','arbol','arbol-rapido'),
+    [string[]]$Modes=@('gdf','fusion','ritmo','turbo'),
+    [switch]$Nvidia,
     [switch]$PQ
 )
 $ErrorActionPreference='Stop'
@@ -22,15 +23,44 @@ if(($test|Sort-Object -Unique).Count -ne $test.Count){throw 'Repeated mode'}
 $rows=@()
 $metrics=@{}
 $cpuDigest=$null
+if($Nvidia){$smi=(Get-Command nvidia-smi.exe -ErrorAction Stop).Source}
+Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),(Join-Path (Split-Path $Encoder) 'vkcf-ffmpeg.exe'),$Source |
+    Select-Object Hash,Path|ConvertTo-Json|Set-Content "$dir/inputs.json"
 for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($mode in $test){
         if($mode -notmatch '^[a-z0-9-]+$'){throw 'Invalid mode'}
         $prefix=Join-Path $dir "$round-$mode"
-        $watch=[Diagnostics.Stopwatch]::StartNew()
-        & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $mode --lp $Lp --crf $Crf --preset 5 --perfil *> "$prefix.log"
-        $watch.Stop()
-        if($LASTEXITCODE){throw "Encode $prefix"}
+        $sensor=$null
+        $avg=$null
+        $peak=$null
+        $mem=$null
+        try {
+            if($Nvidia){
+                $sensor=Start-Process -WindowStyle Hidden -FilePath $smi -ArgumentList @(
+                    '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
+                    '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
+            }
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $mode --lp $Lp --crf $Crf --preset 5 --perfil *> "$prefix.log"
+            $watch.Stop()
+            if($LASTEXITCODE){throw "Encode $prefix"}
+        }finally{
+            if($sensor){
+                if(!$sensor.HasExited){$sensor.Kill()}
+                $sensor.WaitForExit()
+                $sensor.Dispose()
+            }
+        }
+        if($Nvidia){
+            $samples=@(Import-Csv "$prefix.gpu.csv" -Header 'gpu','memory','temp','watts'|Where-Object {$_.gpu -match '^\s*\d+$' -and $_.memory -match '^\s*\d+$'})
+            if($samples.Count){
+                $g=$samples|Measure-Object gpu -Average -Maximum
+                $avg=$g.Average
+                $peak=$g.Maximum
+                $mem=($samples|Measure-Object memory -Maximum).Maximum
+            }
+        }
         $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
@@ -38,7 +68,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
-        if($mode -in 'gdf','auditar-gdf','fusion' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -52,7 +82,7 @@ for($round=0;$round -lt $Rounds;$round++){
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
-            sha256=$hash;video="$prefix.ivf"}
+            deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}
         $rows|Export-Csv "$dir/times.csv"
     }
 }

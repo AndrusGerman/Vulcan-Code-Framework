@@ -47,7 +47,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -80,6 +80,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"gdf")mode=9;
             else if(value==L"auditar-gdf")mode=10;
             else if(value==L"fusion")mode=11;
+            else if(value==L"ritmo")mode=12;
+            else if(value==L"turbo")mode=13;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -151,7 +153,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");
         cout<<"GDF | "<<j.at("gdf").dump()<<endl;
     }
-    if((mode>=4&&mode<=8)||mode==11){
+    if((mode>=4&&mode<=8)||mode>=11){
         require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
         if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
         cout<<"AV2 field | "<<j.at("field").dump()<<endl;

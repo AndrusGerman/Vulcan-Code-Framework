@@ -41,7 +41,8 @@ Update-Source "$f/product_coding_loop.c" 'static void md_encode_block(PictureCon
 static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,
 '@
 Update-Source "$f/product_coding_loop.c" '    // 1st Full-Loop' @'
-    if (pcs->ppcs->vkcf_level == 8 && pcs->slice_type != I_SLICE && ctx->perform_mds1 &&
+    if ((pcs->ppcs->vkcf_level == 8 || (pcs->ppcs->vkcf_level == 13 && pcs->ppcs->is_highest_layer)) &&
+        pcs->slice_type != I_SLICE && ctx->perform_mds1 &&
         ctx->pd_pass == PD_PASS_1 && ctx->md_stage_1_total_count > 1 &&
         ctx->md_stage_1_count[ctx->mds0_best_class_it] &&
         ctx->cand_buff_indices[ctx->mds0_best_class_it][0] == ctx->mds0_best_idx &&
@@ -98,10 +99,18 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
         y+sb_size > (unsigned)p->av2_cm->height || x+sb_size > 16*pitch || y+sb_size > 16*p->vkcf_h)
         return false;
     const uint32_t *sizes=p->vkcf_map+pitch*p->vkcf_h;
+    if(p->vkcf_level>=12 && !p->is_highest_layer &&
+        (p->vkcf_level==12 || p->temporal_layer_index<2)) return false;
     for (unsigned row=0;row<sb_size;row+=16) {
         for (unsigned col=0;col<sb_size;col+=16) {
             unsigned side=sizes[((y+row)/16)*pitch+(x+col)/16];
             if (side!=16 && side!=32 && side!=64) return false;
+            if (p->vkcf_level>=12) {
+                // Start one depth coarser for smooth UHD regions. Preserve
+                // the normal SVT pass for detailed reference superblocks.
+                if (side==16 && (!p->is_highest_layer || p->vkcf_level==12)) return false;
+                side=side==16 ? 32 : 64;
+            }
             Pd0Info choice = {.bsize=side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
                 .refine_up=0, .refine_down=(p->vkcf_level==7 && side<=32)};
             for (unsigned r=0;r<4;r++) for (unsigned c=0;c<4;c++)
@@ -156,3 +165,21 @@ Add-StageClock cdef_process cdef 9
 Add-StageClock rest_process rest 10
 Add-StageClock ec_process entropy_coding 11
 Add-StageClock src_ops_process source_based_operations 12
+Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CDEF is off on the highest temporal layer' @'
+    const bool vkcf_light = (pcs->vkcf_level >= 12 && !is_islice && !is_base &&
+        (pcs->is_highest_layer || (pcs->vkcf_level == 13 && pcs->temporal_layer_index >= 2)));
+    if (vkcf_light && scs->static_config.cdef_level == DEFAULT)
+        cdef_search_level = pcs->is_highest_layer ? 0 : (cdef_search_level ? 7 : 0);
+    // TUNE_VMAF: CDEF is off on the highest temporal layer
+'@
+Update-Source "$f/enc_mode_config.c" '        wn = svt_aom_get_wn_filter_level_default(enc_mode, scs->static_config.fast_decode, init_input_resolution);' @'
+        wn = svt_aom_get_wn_filter_level_default(enc_mode, scs->static_config.fast_decode, init_input_resolution);
+        if (vkcf_light && scs->static_config.enable_restoration_filtering == DEFAULT) wn=0;
+'@
+Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CCSO and GDF are off on the highest temporal layer' @'
+    if (vkcf_light) {
+        ccso_lvl=0;
+        if (pcs->is_highest_layer && scs->static_config.enable_gdf == DEFAULT) gdf_level=0;
+    }
+    // TUNE_VMAF: CCSO and GDF are off on the highest temporal layer
+'@
