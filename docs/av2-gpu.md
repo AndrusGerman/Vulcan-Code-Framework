@@ -134,3 +134,7 @@ El shader vuelve a usar el vector entero de cada región de 64 × 64 y cada refe
 - `auditar-precision` mantiene las decisiones de CPU y compara las dos máscaras con un cálculo escalar independiente. Comprueba todas las regiones en entradas de hasta 262.144 píxeles. En imágenes mayores incluye el perímetro y una muestra del interior.
 
 En la búsqueda inmediata se limita el refinamiento a píxel entero. En la diferida se reutiliza el coste entero ya calculado cuando está disponible. Ambas rutas requieren un bloque de al menos 32 × 32 en PD1 y el acuerdo de todas las regiones solapadas para esa referencia. La interpolación final y la reconstrucción siguen a cargo de SVT. Las muestras del preanálisis pertenecen a las entradas originales. La clasificación puede diferir de una búsqueda sobre las referencias reconstruidas, por lo que la auditoría del cálculo no garantiza equivalencia del vídeo en los modos de producción. Compara `open_me.probe_costs`, `probe_checked`, `probe_errors` y `refinements_saved` en el JSON.
+
+## 2.23 · Cierre temprano de particiones
+
+`hojas` y `hojas-rapido` parten de precision-rapida. Solo cierran ramas opcionales si SVT ya evaluó un ganador inter sin coeficientes, la partición es válida y todas las regiones cubiertas lo permiten. La variante conservadora comprueba también la confianza y el sondeo de precisión. Los contadores son `field.leaves` y `field.leaf_pixels`. En una escena 4K de 48 fotogramas solo se cerraron una y tres ramas respectivamente. Son experimentos de cobertura reducida.

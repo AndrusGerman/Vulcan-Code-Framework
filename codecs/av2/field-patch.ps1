@@ -48,7 +48,7 @@ Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx-
 '@
 Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     unsigned vkcf_vector_class=0, vkcf_keep_refs=0;
-    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32 || pcs->ppcs->vkcf_level==34 || pcs->ppcs->vkcf_level==35 || pcs->ppcs->vkcf_level==37 || pcs->ppcs->vkcf_level==38 || pcs->ppcs->vkcf_level==39 || pcs->ppcs->vkcf_level==40)?26:pcs->ppcs->vkcf_level;
+    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32 || pcs->ppcs->vkcf_level==34 || pcs->ppcs->vkcf_level==35 || pcs->ppcs->vkcf_level==37 || pcs->ppcs->vkcf_level==38 || (pcs->ppcs->vkcf_level>=39 && pcs->ppcs->vkcf_level<=43))?26:pcs->ppcs->vkcf_level;
     const bool vkcf_guided=vkcf_profile==25 || vkcf_profile==26;
     const bool vkcf_fast_layer=pcs->ppcs->is_highest_layer || (vkcf_profile==26 && pcs->ppcs->temporal_layer_index>=2);
     if((vkcf_profile==18 || vkcf_profile==19 || vkcf_guided) && ctx->pd_pass==PD_PASS_1 && !skip_me &&
@@ -152,6 +152,24 @@ Update-Source "$f/product_coding_loop.c" '    // 1st Full-Loop' @'
 '@
 Update-Source "$f/product_coding_loop.c" 'bool svt_av2_pick_partition(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* pc_tree,' @'
 #include "vkcf_hooks.h"
+// Both modes require an already coded inter winner. An uncovered or
+// unreliable cell vetoes the early exit for the whole partition.
+static bool vkcf_gpu_leaf(const PictureParentControlSet *p, unsigned x, unsigned y,
+                          unsigned size, const PC_TREE *node) {
+    if (!node->blk_data || size<16 || size>128 || x+size>p->vkcf_pitch*16 ||
+        y+size>p->vkcf_h*16 || !is_inter_block(&node->blk_data->mbmi,node->tree_type) ||
+        node->blk_data->block_has_coeff || (!p->is_highest_layer && p->temporal_layer_index<2))
+        return false;
+    const bool cautious=p->vkcf_level==42;
+    const unsigned pitch=p->vkcf_pitch, stride=(pitch+3)/4;
+    const uint32_t *sizes=p->vkcf_map+pitch*p->vkcf_h;
+    for(unsigned j=y/64;j<=(y+size-1)/64;j++)for(unsigned i=x/64;i<=(x+size-1)/64;i++){
+        unsigned choice=sizes[4*j*pitch+4*i];
+        if(!(choice>>16) || (choice&255u)<size)return false;
+        if(cautious && (!(choice&256u) || !(p->vkcf_map[j*stride+i]&127u)))return false;
+    }
+    return true;
+}
 static bool vkcf_stop_at_leaf(const PictureParentControlSet *p, unsigned x, unsigned y, unsigned side) {
     if (side < 8 || side > 64 || x+side > p->vkcf_pitch*16 || y+side > p->vkcf_h*16)
         return false;
@@ -170,6 +188,17 @@ static bool vkcf_stop_at_leaf(const PictureParentControlSet *p, unsigned x, unsi
 bool svt_av2_pick_partition(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* pc_tree,
 '@
 Update-Source "$f/product_coding_loop.c" '        pc_tree->partition     = partition;' @'
+        // Stop only after all normative checks for the next optional split.
+        if ((pcs->ppcs->vkcf_level==42 || pcs->ppcs->vkcf_level==43) &&
+            ctx->pd_pass==PD_PASS_1 && !forced_partition && best_partition==PARTITION_NONE &&
+            pc_tree->rdc.valid && pc_tree->no_split_rdc.valid && !chroma_tree &&
+            !in_intra_region && !frame_is_intra_only(cm) && !pc_tree->is_region_root &&
+            is_square_block(pc_tree->bsize) && mi_col*MI_SIZE+blk_size<=cm->width &&
+            mi_row*MI_SIZE+blk_size<=cm->height &&
+            vkcf_gpu_leaf(pcs->ppcs,mi_col*MI_SIZE,mi_row*MI_SIZE,blk_size,pc_tree)) {
+            vkcf_av2_leaf(pcs->scs->static_config.vkcf_session,blk_size);
+            break;
+        }
         // Prune only optional subtrees with a legal, costed no-split winner.
         if (pcs->ppcs->vkcf_level && pcs->ppcs->vkcf_level <= 6 && best_partition == PARTITION_NONE && !forced_partition &&
             !chroma_tree && !in_intra_region && !frame_is_intra_only(cm) && !pc_tree->is_region_root &&
@@ -195,7 +224,7 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
     // Check every overlapping 64x64 region before mutating the SVT tree.
     // The GPU leaves the reference mask empty when prediction is unreliable.
     // Preserve full partition search on difficult reference pictures.
-    if((p->vkcf_level>=37 && p->vkcf_level<=40) && !p->is_highest_layer) {
+    if((p->vkcf_level>=37 && p->vkcf_level<=43) && !p->is_highest_layer) {
         for(unsigned row=y/64;row<=(y+sb_size-1)/64;row++)
             for(unsigned col=x/64;col<=(x+sb_size-1)/64;col++){
                 const uint32_t vote=sizes[4*row*pitch+4*col];

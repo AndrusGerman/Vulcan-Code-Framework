@@ -82,7 +82,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -145,6 +145,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"precision")mode=39;
             else if(value==L"precision-rapida")mode=40;
             else if(value==L"auditar-precision")mode=41;
+            else if(value==L"hojas")mode=42;
+            else if(value==L"hojas-rapido")mode=43;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;

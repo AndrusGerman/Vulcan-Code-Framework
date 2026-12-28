@@ -72,7 +72,7 @@ struct Session {
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=40)?26:m),report(path?path:""){}
+    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=43)?26:m),report(path?path:""){}
     bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30);}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
