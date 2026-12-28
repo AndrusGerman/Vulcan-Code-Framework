@@ -32,10 +32,10 @@ struct Bucket {
 struct Session {
     int mode;
     std::string report;
-    Profile stage[4],simd,wait,device;
+    Profile stage[13],simd,wait,device;
     std::mutex fieldLock;
     std::unique_ptr<av2::Field> field;
-    Counter cells{0},pairs{0},leaves{0},leafPixels{0};
+    Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
@@ -72,11 +72,14 @@ struct Session {
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
+        const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
+        for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
         if(field){
             j["gpu"]=field->engine.name;
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
                 {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},
-                {"device_local",field->engine.input.local}};
+                {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
+                {"shortlists",fastModes.load()}};
         }
         for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
         j["diff_cost"]=diffCost.load();j["diff_vector"]=diffVector.load();
@@ -99,7 +102,7 @@ int vkcf_me_close(void* opaque)try{
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
-    if(opaque&&stage<4)static_cast<Session*>(opaque)->stage[stage].add(tick);
+    if(opaque&&stage<13)static_cast<Session*>(opaque)->stage[stage].add(tick);
 }
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
                    uint64_t frame,uint32_t* out,uint32_t capacity){
@@ -110,7 +113,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures)return 0;
         uint32_t cells=((w+15)/16)*((h+15)/16);
-        if(!w||!h||w>8192||h>8192||stride<w||!data||!out||cells>capacity)
+        if(!w||!h||w>8192||h>8192||stride<w||!data||!out||2*cells>capacity)
             throw std::invalid_argument("field dimensions");
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
@@ -129,6 +132,10 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
 void vkcf_av2_leaf(void* opaque,unsigned side){
     auto s=static_cast<Session*>(opaque);
     if(s){++s->leaves;s->leafPixels+=side*side;}
+}
+void vkcf_av2_tree(void* opaque,unsigned md){
+    auto s=static_cast<Session*>(opaque);
+    if(s){if(md)++s->fastModes;else ++s->trees;}
 }
 void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_t* ref,uint32_t rs,
                     uint32_t h,uint32_t w,uint64_t* sad,int16_t* x,int16_t* y,

@@ -2,8 +2,8 @@
 // One lane per motion vector, one workgroup per 16x16 cell.
 layout(local_size_x=64) in;
 layout(set=0,binding=0,std430) readonly buffer Pixels { uint pix[]; };
-layout(set=0,binding=1,std430) writeonly buffer Result { uint results[]; };
-layout(push_constant) uniform Params { uint w,h,pitch,src,ref,temporal; } p;
+layout(set=0,binding=1,std430) buffer Result { uint results[]; };
+layout(push_constant) uniform Params { uint w,h,pitch,src,ref,temporal,tree; } p;
 shared uint tile[64], costs[64];
 uint sampleAt(uint base,ivec2 pos) {
     uvec2 at=uvec2(clamp(pos,ivec2(0),ivec2(p.w,p.h)-1));
@@ -11,7 +11,40 @@ uint sampleAt(uint base,ivec2 pos) {
     return (word>>((at.x&3u)*8u))&255u;
 }
 uint delta(uint a,uint b){return uint(abs(int(a)-int(b)));}
+// One invocation per aligned 64x64 region. Each 32x32 quadrant is
+// refined independently if the four motion vectors disagree.
+void partitionTree(){
+    uint nx=(p.w+15)/16,ny=(p.h+15)/16;
+    uvec2 base=uvec2(gl_GlobalInvocationID.x*4,gl_WorkGroupID.y*4);
+    if(base.x>=nx||base.y>=ny)return;
+    uint sizes[4],maxScore=0;
+    for(uint q=0;q<4;q++){
+        uvec2 pos=base+2*uvec2(q%2,q/2);
+        if(pos.x>=nx||pos.y>=ny){sizes[q]=32u;continue;}
+        uint score=0;
+        for(uint j=0;j<4;j++){
+            uvec2 cell=min(pos+uvec2(j%2,j/2),uvec2(nx-1,ny-1));
+            uint v=results[cell.y*nx+cell.x];
+            uint sad=(v>>6)&16383u;
+            uint gradient=v>>20;
+            uint mv=(v&63u)^36u;
+            uint first=(results[min(pos.y,ny-1)*nx+min(pos.x,nx-1)]&63u)^36u;
+            uint diff=delta(mv/8,first/8)+delta(mv%8,first%8);
+            score=max(score,sad*2+min(gradient,2048u)/3+min(diff*60,sad));
+        }
+        maxScore=max(maxScore,score);
+        sizes[q]=score>1280?16u:32u;
+    }
+    for(uint j=0;j<16;j++){
+        uvec2 cell=base+uvec2(j%4,j/4);
+        if(cell.x<nx&&cell.y<ny){
+            uint size=maxScore<580?64u:sizes[(j/8)*2+(j%4)/2];
+            results[nx*ny+cell.y*nx+cell.x]=size;
+        }
+    }
+}
 void main(){
+    if(p.tree!=0){partitionTree();return;}
     uint i=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
     ivec2 q=ivec2(i%8,i/8)*2;

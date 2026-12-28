@@ -10,7 +10,7 @@ Update-Source "$f/pcs.c" 'object_ptr->dctor = picture_parent_control_set_dctor;'
 object_ptr->dctor = picture_parent_control_set_dctor;
     object_ptr->vkcf_map = NULL;
     object_ptr->vkcf_level = 0;
-    object_ptr->vkcf_capacity = ((init_data_ptr->picture_width+15)/16)*((init_data_ptr->picture_height+15)/16);
+    object_ptr->vkcf_capacity = 2*((init_data_ptr->picture_width+15)/16)*((init_data_ptr->picture_height+15)/16);
     if (object_ptr->vkcf_capacity) {
         SVT_MALLOC(object_ptr->vkcf_map, object_ptr->vkcf_capacity * sizeof(uint32_t));
     }
@@ -36,6 +36,28 @@ svt_aom_picture_pre_processing_operations(pcs, scs);
                     input_pic->y_stride, input_pic->width, input_pic->height, pcs->picture_number,
                     pcs->vkcf_map, pcs->vkcf_capacity);
 '@
+Update-Source "$f/product_coding_loop.c" 'static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,' @'
+#include "vkcf_hooks.h"
+static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,
+'@
+Update-Source "$f/product_coding_loop.c" '    // 1st Full-Loop' @'
+    if (pcs->ppcs->vkcf_level == 8 && pcs->slice_type != I_SLICE && ctx->perform_mds1 &&
+        ctx->pd_pass == PD_PASS_1 && ctx->md_stage_1_total_count > 1 &&
+        ctx->md_stage_1_count[ctx->mds0_best_class_it] &&
+        ctx->cand_buff_indices[ctx->mds0_best_class_it][0] == ctx->mds0_best_idx &&
+        ctx->blk_org_x / 16 < pcs->ppcs->vkcf_pitch && ctx->blk_org_y / 16 < pcs->ppcs->vkcf_h) {
+        unsigned cell = (ctx->blk_org_y / 16) * pcs->ppcs->vkcf_pitch + ctx->blk_org_x / 16;
+        unsigned side = pcs->ppcs->vkcf_map[pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h + cell];
+        if (side >= 32 && pc_tree->tree_type != CHROMA_PART) {
+            for (unsigned c = 0; c < CAND_CLASS_TOTAL; ++c)
+                ctx->md_stage_1_count[c] = c == ctx->mds0_best_class_it;
+            ctx->md_stage_1_total_count = 1;
+            ctx->perform_mds1 = 0;
+            vkcf_av2_tree(pcs->scs->static_config.vkcf_session,1);
+        }
+    }
+    // 1st Full-Loop
+'@
 Update-Source "$f/product_coding_loop.c" 'bool svt_av2_pick_partition(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* pc_tree,' @'
 #include "vkcf_hooks.h"
 static bool vkcf_stop_at_leaf(const PictureParentControlSet *p, unsigned x, unsigned y, unsigned side) {
@@ -57,7 +79,7 @@ bool svt_av2_pick_partition(PictureControlSet* pcs, ModeDecisionContext* ctx, PC
 '@
 Update-Source "$f/product_coding_loop.c" '        pc_tree->partition     = partition;' @'
         // Prune only optional subtrees with a legal, costed no-split winner.
-        if (pcs->ppcs->vkcf_level && best_partition == PARTITION_NONE && !forced_partition &&
+        if (pcs->ppcs->vkcf_level && pcs->ppcs->vkcf_level <= 6 && best_partition == PARTITION_NONE && !forced_partition &&
             !chroma_tree && !in_intra_region && !frame_is_intra_only(cm) && !pc_tree->is_region_root &&
             is_square_block(pc_tree->bsize) && mi_col*MI_SIZE+blk_size <= cm->width &&
             mi_row*MI_SIZE+blk_size <= cm->height &&
@@ -69,14 +91,36 @@ Update-Source "$f/product_coding_loop.c" '        pc_tree->partition     = parti
 '@
 Update-Source "$f/enc_dec_process.c" 'SvtErrorType svt_aom_mode_decision_kernel_iter(void* context) {' @'
 #include "vkcf_hooks.h"
+static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsigned sb_size) {
+    const unsigned x=ctx->sb_origin_x, y=ctx->sb_origin_y, pitch=p->vkcf_pitch;
+    if (p->vkcf_level < 7 || frame_is_intra_only(p->av2_cm) ||
+        sb_size < 64 || sb_size > MAX_MIB_SIZE*MI_SIZE || x+sb_size > (unsigned)p->av2_cm->width ||
+        y+sb_size > (unsigned)p->av2_cm->height || x+sb_size > 16*pitch || y+sb_size > 16*p->vkcf_h)
+        return false;
+    const uint32_t *sizes=p->vkcf_map+pitch*p->vkcf_h;
+    for (unsigned row=0;row<sb_size;row+=16) {
+        for (unsigned col=0;col<sb_size;col+=16) {
+            unsigned side=sizes[((y+row)/16)*pitch+(x+col)/16];
+            if (side!=16 && side!=32 && side!=64) return false;
+            Pd0Info choice = {.bsize=side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
+                .refine_up=0, .refine_down=(p->vkcf_level==7 && side<=32)};
+            for (unsigned r=0;r<4;r++) for (unsigned c=0;c<4;c++)
+                ctx->pd0_info[(row/4+r)*MAX_MIB_SIZE+col/4+c]=choice;
+        }
+    }
+    vkcf_av2_tree(p->scs->static_config.vkcf_session,0);
+    return true;
+}
 SvtErrorType svt_aom_mode_decision_kernel_iter(void* context) {
 '@
 Update-Source "$f/enc_dec_process.c" '                        if (ppcs->multi_pass_pd_level == MULTI_PASS_PD_ON) {' @'
                         uint64_t vkcf_start = vkcf_me_clock();
-                        if (ppcs->multi_pass_pd_level == MULTI_PASS_PD_ON) {
+                        const bool vkcf_use_cpu_pd0 = ppcs->multi_pass_pd_level == MULTI_PASS_PD_ON &&
+                            !vkcf_pd0(ppcs,md_ctx,sb_size);
+                        if (vkcf_use_cpu_pd0) {
 '@
 Update-Source "$f/enc_dec_process.c" '                        // PD1 MD Tool(s): default MD Tool(s)' @'
-                        if (ppcs->multi_pass_pd_level == MULTI_PASS_PD_ON)
+                        if (vkcf_use_cpu_pd0)
                             vkcf_me_time(scs->static_config.vkcf_session,2,vkcf_start);
                         vkcf_start = vkcf_me_clock();
                         // PD1 MD Tool(s): default MD Tool(s)
@@ -85,3 +129,30 @@ Update-Source "$f/enc_dec_process.c" '                        // Check that the 
                         vkcf_me_time(scs->static_config.vkcf_session,3,vkcf_start);
                         // Check that the first partition isn
 '@
+
+# Start after the FIFO read. Count successful work items only, excluding the
+# idle wait. The nested timers (HME, full pel, PD0 and PD1) overlap these.
+function Add-StageClock([string]$file,[string]$kernel,[string]$stage) {
+    $path="$f/$file.c"
+    $src=[IO.File]::ReadAllText($path).Replace("`r","")
+    $marker="SvtErrorType svt_aom_${kernel}_kernel_iter(void* context) {"
+    $i=$src.IndexOf($marker)
+    if($i -lt 0){throw "Kernel $kernel"}
+    $j=$src.IndexOf("`n}",$i)
+    if($j -lt 0){throw "End kernel $kernel"}
+    $body=$src.Substring($i,$j-$i)
+    $anchor=[regex]::Match($body,'(?m)^\s*(?:SequenceControlSet\*\s+)?scs\s*=\s*(?:\(SequenceControlSet\*\))?pcs->scs;')
+    $stop=[regex]::Match($body,'(?m)^\s*return (?:SVT_ErrorNone|output_status);\s*$')
+    if(!$anchor.Success -or !$stop.Success -or $stop.Index -lt $anchor.Index){throw "Clock $file"}
+    $next=$body.Insert($stop.Index,"`n        vkcf_me_time(vkcf_owner,vkcf_phase,vkcf_begin);")
+    $next=$next.Insert($anchor.Index+$anchor.Length,"`n        void *vkcf_owner=scs->static_config.vkcf_session;`n        const unsigned vkcf_phase=$stage;`n        uint64_t vkcf_begin=vkcf_me_clock();")
+    Update-Source $path $body ("#include `"vkcf_hooks.h`"`n"+$next)
+}
+Add-StageClock me_process motion_estimation '(in_results_ptr->task_type == TASK_TFME ? 5 : 4)'
+Add-StageClock src_ops_process tpl_disp 6
+Add-StageClock enc_dec_process mode_decision 7
+Add-StageClock dlf_process dlf 8
+Add-StageClock cdef_process cdef 9
+Add-StageClock rest_process rest 10
+Add-StageClock ec_process entropy_coding 11
+Add-StageClock src_ops_process source_based_operations 12

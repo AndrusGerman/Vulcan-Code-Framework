@@ -1,0 +1,74 @@
+#requires -Version 7.0
+param(
+    [Parameter(Mandatory)][string]$Source,
+    [Parameter(Mandatory)][string]$OutputDir,
+    [Parameter(Mandatory)][string]$Decoder,
+    [string]$FFmpeg="$PSScriptRoot/../ffmpeg/bin/ffmpeg.exe",
+    [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe",
+    [ValidateRange(0,255)][int]$Crf=130,
+    [ValidateRange(0,6)][int]$Lp=0,
+    [ValidateRange(1,10)][int]$Rounds=3,
+    [string[]]$Modes=@('sprint','arbol','arbol-rapido'),
+    [switch]$PQ
+)
+$ErrorActionPreference='Stop'
+$Source=(Resolve-Path -LiteralPath $Source).Path
+$Decoder=(Resolve-Path -LiteralPath $Decoder).Path
+$FFmpeg=(Resolve-Path -LiteralPath $FFmpeg).Path
+$Encoder=(Resolve-Path -LiteralPath $Encoder).Path
+$dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
+$test=@('cpu')+$Modes
+if(($test|Sort-Object -Unique).Count -ne $test.Count){throw 'Repeated mode'}
+$rows=@()
+$metrics=@{}
+$cpuDigest=$null
+for($round=0;$round -lt $Rounds;$round++){
+    if($round){[array]::Reverse($test)}
+    foreach($mode in $test){
+        if($mode -notmatch '^[a-z0-9-]+$'){throw 'Invalid mode'}
+        $prefix=Join-Path $dir "$round-$mode"
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $mode --lp $Lp --crf $Crf --preset 5 --perfil *> "$prefix.log"
+        $watch.Stop()
+        if($LASTEXITCODE){throw "Encode $prefix"}
+        $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
+        $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
+        if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
+        $frames=[int]$line.Matches[0].Groups[1].Value
+        if($mode -ne 'cpu' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
+            throw "Missing Vulkan work $prefix"
+        }
+        if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
+        $hash=(Get-FileHash "$prefix.ivf").Hash
+        if($mode -eq 'cpu'){
+            if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
+            $cpuDigest=$hash
+        }
+        $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
+            fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
+            submits=$p.submit.calls;cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            sha256=$hash;video="$prefix.ivf"}
+        $rows|Export-Csv "$dir/times.csv" -NoTypeInformation
+    }
+}
+if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame count mismatch'}
+foreach($row in $rows){
+    if(!$metrics.ContainsKey($row.sha256)){
+        & "$PSScriptRoot/av2-quality.ps1" -Decoder $Decoder -FFmpeg $FFmpeg -Source $Source -Video $row.video -Frames $row.frames -PQ:$PQ|Out-Null
+        $metrics[$row.sha256]=Get-Content ([IO.Path]::ChangeExtension($row.video,'quality.json')) -Raw|ConvertFrom-Json
+    }
+}
+$baseline=$metrics[$cpuDigest]
+$cpuTime=($rows|Where-Object mode -eq cpu|Measure-Object seconds -Sum).Sum
+$summary=foreach($mode in $test){
+    $samples=@($rows|Where-Object mode -eq $mode)
+    $seconds=($samples|Measure-Object seconds -Sum).Sum
+    $quality=@($samples|ForEach-Object {$metrics[$_.sha256]})
+    $worstVmaf=($quality|Measure-Object vmaf -Minimum).Minimum
+    $largest=($samples|Measure-Object bytes -Maximum).Maximum
+    [pscustomobject]@{mode=$mode;rounds=$Rounds;fps=($samples|Measure-Object frames -Sum).Sum/$seconds;
+        speedup=$cpuTime/$seconds;maxSizeRatio=$largest/$baseline.bytes;minVmafDelta=$worstVmaf-$baseline.vmaf;
+        stableBitstream=(@($samples.sha256|Sort-Object -Unique).Count -eq 1)}
+}
+$summary|Export-Csv "$dir/summary.csv" -NoTypeInformation
+$summary

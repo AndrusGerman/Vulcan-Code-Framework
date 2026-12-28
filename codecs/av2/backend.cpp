@@ -75,6 +75,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"campo")mode=4;
             else if(value==L"auditar-campo")mode=5;
             else if(value==L"sprint")mode=6;
+            else if(value==L"arbol")mode=7;
+            else if(value==L"arbol-rapido")mode=8;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;

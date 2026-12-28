@@ -13,7 +13,7 @@ struct Field {
     uint64_t previous=0;
     std::vector<uint8_t> auditReference;
     Field(unsigned width,unsigned height):w(width),h(height),pitch((w+3u)&~3u),plane(pitch*h),
-        engine(true,2*plane,4*((w+15)/16)*((h+15)/16)){
+        engine(true,2*plane,8*((w+15)/16)*((h+15)/16)){
         static const uint32_t shader[] =
 #include "av2_field.inc"
         ;
@@ -46,7 +46,7 @@ struct Field {
         auto dst=static_cast<uint8_t*>(g.input.ptr)+slot*plane;
         for(unsigned y=0;y<h;y++)std::memcpy(dst+y*pitch,data+y*stride,w);
         unsigned nx=(w+15)/16,ny=(h+15)/16;
-        struct {uint32_t w,h,pitch,src,ref,temporal;} pc{w,h,pitch/4,slot*plane/4,(slot^1u)*plane/4,temporal};
+        struct {uint32_t w,h,pitch,src,ref,temporal,tree;} pc{w,h,pitch/4,slot*plane/4,(slot^1u)*plane/4,temporal,0};
         g.device->resetCommandPool(*g.commands);
         auto cmd=g.cb;
         cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
@@ -55,12 +55,32 @@ struct Field {
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         cmd.dispatch(nx,ny,1);
+        auto stage=vk::PipelineStageFlagBits::eComputeShader;
+        vk::MemoryBarrier dependency(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+        cmd.pipelineBarrier(stage,stage,{},1,&dependency,0,nullptr,0,nullptr);
+        pc.tree=1;
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+        cmd.dispatch((nx+255)/256,(ny+3)/4,1);
         g.finish();
-        std::memcpy(out,g.output.ptr,nx*ny*4);
+        std::memcpy(out,g.output.ptr,nx*ny*8);
         uint64_t mismatches=0;
         if(audit){
             for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)
                 mismatches+=out[y*nx+x]!=scalar(data,stride,temporal?auditReference.data():nullptr,w,h,x*16,y*16);
+            for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                int score=0,quad=0;
+                for(unsigned j=y&~3u;j<std::min(ny,(y&~3u)+4);j++)
+                    for(unsigned i=x&~3u;i<std::min(nx,(x&~3u)+4);i++){
+                        unsigned v=out[j*nx+i];
+                        int sad=(v>>6)&16383,grad=v>>20;
+                        int m=(v&63)^36,first=(out[(j&~1u)*nx+(i&~1u)]&63)^36;
+                        int d=std::abs(m/8-first/8)+std::abs(m%8-first%8);
+                        int cost=sad*2+std::min(grad,2048)/3+std::min(d*60,sad);
+                        score=std::max(score,cost);
+                        if(j/2==y/2&&i/2==x/2)quad=std::max(quad,cost);
+                    }
+                mismatches+=out[nx*ny+y*nx+x]!=(score<580?64u:quad>1280?16u:32u);
+            }
             auditReference.resize(w*h);
             for(unsigned y=0;y<h;y++)std::memcpy(auditReference.data()+y*w,data+y*stride,w);
         }
