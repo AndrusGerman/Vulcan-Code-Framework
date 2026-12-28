@@ -199,12 +199,26 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     }
     barrier();
     if(lane==0){
-        uint mask=0;
+        uint mask=0,minimum=65535;
+        uint scores[7];
         for(uint a=0;a<p.refs;a++){
             uint full=phaseSad[a*9],best=full;
             for(uint k=1;k<9;k++)best=min(best,phaseSad[a*9+k]);
             if(full<=1024 && full-best<=8+full/32)mask|=1u<<a;
             if(full<=1792 && full-best<=16+full/16)mask|=1u<<(8+a);
+            scores[a]=best;
+            minimum=min(minimum,best);
+            // Predict stationary references using both the full 64x64
+            // integer SAD and the sampled fractional response.
+            uint rec=outData[start+85*a];
+            if((rec>>20)==0 && (rec&0xfffffu)<=8192 && full<=512 && full-best<=8+full/32)
+                mask|=1u<<(24+a);
+        }
+        if(minimum<=1280){
+            mask|=0x80000000u;
+            if(minimum<=512)mask|=1u<<23;
+            for(uint a=0;a<p.refs;a++)
+                if(scores[a]<=minimum+minimum/8+40)mask|=1u<<(16+a);
         }
         outData[dest]=mask;
     }

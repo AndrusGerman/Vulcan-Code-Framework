@@ -186,7 +186,7 @@ struct OpenMe {
         for(unsigned y=0;y<(h+63)/64;y++)for(unsigned x=0;x<pitch;x++){
             auto block=table.block(x,y);
             if(block && w*h>512*512 && x && y && x+1<table.nx && y+1<table.ny && (y*pitch+x)%79)continue;
-            unsigned expected=0;
+            unsigned expected=0,minimum=65535,scores[7]{};
             if(block)for(unsigned r=0;r<table.refs;r++){
                 auto mv=MotionTable::vectorBits(block[r*85]);
                 int dx=int(mv&65535u),dy=int(mv>>16);
@@ -210,6 +210,16 @@ struct OpenMe {
                 }
                 if(full<=1024 && full-best<=8+full/32)expected|=1u<<r;
                 if(full<=1792 && full-best<=16+full/16)expected|=1u<<(8+r);
+                scores[r]=best;
+                minimum=std::min(minimum,best);
+                if(!mv && (block[r*85]&0xfffffu)<=8192 && full<=512 && full-best<=8+full/32)
+                    expected|=1u<<(24+r);
+            }
+            if(minimum<=1280){
+                expected|=0x80000000u;
+                if(minimum<=512)expected|=1u<<23;
+                for(unsigned r=0;r<table.refs;r++)
+                    if(scores[r]<=minimum+minimum/8+40)expected|=1u<<(16+r);
             }
             ++probeChecks;
             probeErrors+=masks[y*pitch+x]!=expected;
