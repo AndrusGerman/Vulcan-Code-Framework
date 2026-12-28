@@ -20,21 +20,23 @@ static void picture_parent_control_set_dctor(Ptr ptr) {
     PictureParentControlSet *owner = (PictureParentControlSet*)ptr;
     if (owner->vkcf_map) { SVT_FREE(owner->vkcf_map); }
 '@
-Update-Source "$f/pic_analysis_process.c" 'SvtErrorType svt_aom_picture_analysis_kernel_iter(void* context) {' @'
+Update-Source "$f/resource_coordination_process.c" 'SvtErrorType svt_aom_resource_coordination_kernel_iter(void* context) {' @'
 #include "vkcf_hooks.h"
-SvtErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
+SvtErrorType svt_aom_resource_coordination_kernel_iter(void* context) {
 '@
-Update-Source "$f/pic_analysis_process.c" 'pcs->enhanced_unscaled_pic = pcs->enhanced_pic;' @'
-pcs->enhanced_unscaled_pic = pcs->enhanced_pic;
+Update-Source "$f/resource_coordination_process.c" '        if (scs->passes == 2 && !context_ptr->end_of_sequence_flag && scs->static_config.pass == ENC_SECOND_PASS &&' @'
+        // Single producer. Analysis workers may receive successive pictures out
+        // of order, which would otherwise change the temporal reference.
         pcs->vkcf_level = 0;
-'@
-Update-Source "$f/pic_analysis_process.c" 'svt_aom_picture_pre_processing_operations(pcs, scs);' @'
-svt_aom_picture_pre_processing_operations(pcs, scs);
-                pcs->vkcf_pitch = (input_pic->width+15)/16;
-                pcs->vkcf_h = (input_pic->height+15)/16;
-                pcs->vkcf_level = vkcf_av2_field(scs->static_config.vkcf_session, input_pic->y_buffer,
-                    input_pic->y_stride, input_pic->width, input_pic->height, pcs->picture_number,
-                    pcs->vkcf_map, pcs->vkcf_capacity);
+        if (!context_ptr->end_of_sequence_flag && !pcs->is_overlay && scs->static_config.num_views <= 1 && pcs->enhanced_pic) {
+            const PictureBufferDesc* frame = pcs->enhanced_pic;
+            pcs->vkcf_pitch = (frame->width+15)/16;
+            pcs->vkcf_h = (frame->height+15)/16;
+            pcs->vkcf_level = vkcf_av2_field(scs->static_config.vkcf_session, frame->y_buffer,
+                frame->y_stride, frame->width, frame->height, pcs->picture_number,
+                pcs->vkcf_map, pcs->vkcf_capacity);
+        }
+        if (scs->passes == 2 && !context_ptr->end_of_sequence_flag && scs->static_config.pass == ENC_SECOND_PASS &&
 '@
 Update-Source "$f/product_coding_loop.c" 'static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,' @'
 #include "vkcf_hooks.h"

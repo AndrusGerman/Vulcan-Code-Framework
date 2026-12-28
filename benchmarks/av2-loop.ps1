@@ -68,7 +68,10 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
-        if($mode -eq 'temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
+        if($p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
+            throw "Unexpected number of consecutive frame pairs in $prefix ($($p.field.pairs) for $frames frames)"
+        }
+        if($mode -in 'temporal','auditar-temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
         if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
@@ -80,7 +83,7 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;

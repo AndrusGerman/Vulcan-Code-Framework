@@ -21,6 +21,12 @@ La GPU recibe los coeficientes del modelo GDF que seleccionó SVT. Se validan la
 
 El shader de GDF procesa unidades con borde de seis píxeles y reduce errores en grupos de 16×16. Los resultados parciales caben en 32 bits sin signo para muestras de diez bits. La acumulación por región usa 64 bits en CPU. El búfer persistente admite 2.048 unidades, suficientes para un fotograma 3840×2160 con la división habitual. Una cerca protege la reutilización. El preanálisis y GDF comparten la cola y los descriptores en los modos combinados. Los costes acumulados de los hilos se solapan.
 
+### Comprobación del filtro temporal
+
+`--modo auditar-temporal` conserva el filtrado de SVT y ejecuta en paralelo lógico la versión experimental. Compara los vectores, costes y píxeles producidos por el shader con una implementación escalar del mismo algoritmo. Revisa todos los bloques en imágenes de hasta 262.144 píxeles. En imágenes mayores revisa el perímetro y un bloque de cada 61 del interior. El contador `tf_gpu.checked` incluye las comparaciones de vectores y muestras. El banco exige además que el IVF de auditoría coincida byte por byte con CPU. Esta comprobación valida la implementación del shader. La calidad del algoritmo alternativo se mide por separado con `--modo temporal`.
+
+En entradas de una sola vista el productor de imágenes genera el campo antes de distribuir el trabajo a los hilos de análisis. Esto mantiene el orden de las referencias. En las pruebas con un clip de N imágenes se exigen N−1 pares consecutivos y una única ejecución del preanálisis por fotograma.
+
 ## Repetir las pruebas
 
 Usa un clip de duración conocida y una carpeta de resultados nueva por ejecución. El banco alterna el orden, mantiene preset, CRF y paralelismo, registra el tiempo completo de cada proceso y mide la calidad después de las pruebas de velocidad.

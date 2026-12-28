@@ -90,6 +90,8 @@ struct Session {
             j["tf_gpu"]["references"]=tfRefs.load();
             j["tf_gpu"]["pixels"]=tfPixels.load();
             j["tf_gpu"]["chroma_frames"]=tfChroma.load();
+            j["tf_gpu"]["checked"]=temporal->verified;
+            j["tf_gpu"]["differences"]=temporal->differences;
         }
         if(field){
             j["gpu"]=field->engine.name;
@@ -124,7 +126,7 @@ void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
 int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w,unsigned h,
                       int chroma,unsigned* horz,unsigned* vert){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode!=14||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
+    if(!s||(s->mode!=14&&s->mode!=15)||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
     try{
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h)return 0;
@@ -135,9 +137,11 @@ int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w
         auto t=vkcf_me_clock();
         auto& g=s->field->engine;
         if(!s->temporal)s->temporal=std::make_unique<av2::Temporal>(g);
-        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert);
+        auto before=s->temporal->verified,diff=s->temporal->differences;
+        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert,s->mode==15);
+        s->checks+=s->temporal->verified-before;s->errors+=s->temporal->differences-diff;
         s->tfExec.add(t);s->tfRefs+=refs;s->tfPixels+=uint64_t(w)*h;s->tfChroma+=chroma!=0;
-        return 1;
+        return s->mode==15?0:1;
     }catch(...){++s->failures;return 0;}
 }
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
@@ -157,7 +161,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             s->gdf.reset();
             s->temporal.reset();
             unsigned extra=fused?av2::Gdf::inBytes:0,minOut=fused?av2::Gdf::outBytes:0;
-            if(s->mode==14){
+            if(s->mode==14||s->mode==15){
                 extra=std::max(extra,av2::Temporal::inputBytes(w,h));
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
             }
@@ -170,6 +174,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
+        if(s->mode==15)return 0;
         if(pair&&s->mode>=12){
             unsigned hard=0;
             for(unsigned i=0;i<cells;i++)
