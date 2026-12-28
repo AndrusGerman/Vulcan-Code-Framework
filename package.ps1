@@ -24,7 +24,9 @@ try{
         if($LASTEXITCODE){throw "No se pudieron extraer las licencias de $($item.archive)"}
     }
     Copy-Item -Path include,examples -Destination $pkg -Recurse
-    foreach($file in 'cmake/VKCFConfig.cmake','integrations/ffmpeg/README.md','codecs/av2/README.md','docs/arquitectura.md','docs/v1.1.md','docs/v2.md','docs/validacion-1.1.md'){
+    foreach($file in 'cmake/VKCFConfig.cmake','integrations/ffmpeg/README.md','codecs/av2/README.md','docs/arquitectura.md','docs/v1.1.md','docs/v2.md','docs/validacion-1.1.md',
+                     'docs/media/hero.svg','docs/media/hero-mobile.svg','docs/media/chart.svg','docs/media/chart-mobile.svg',
+                     'benchmarks/results/v1.1-4k.csv'){
         New-Item -ItemType Directory -Force -Path (Split-Path "$pkg/$file")|Out-Null
         Copy-Item -LiteralPath $file -Destination "$pkg/$file"
     }
