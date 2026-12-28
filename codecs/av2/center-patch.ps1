@@ -26,7 +26,7 @@ static void vkcf_publish_center(PictureControlSet* pcs){
         planes[1+n].data=(const uint16_t*)rec->buffer[0];
         planes[1+n].stride=rec->y_stride;
     }
-    if(n)out[0]=vkcf_center_dispatch(session,planes,n,w,h,out+1,cells);
+    if(n)out[0]=vkcf_center_dispatch(session,planes,n,w,h,out+1,p->vkcf_capacity-2*cells-1);
 }
 static void prepare_input_picture16b(SequenceControlSet* scs, PictureControlSet* pcs, PictureBufferDesc* input_pic_8bit,
 '@
@@ -36,9 +36,9 @@ Update-Source "$f/md_config_process.c" '            prepare_input_picture16b(scs
 '@
 Update-Source "$f/product_coding_loop.c" 'static int md_subpel_search(SUBPEL_STAGE       search_stage, //ME or PME' @'
 int vkcf_seed_search(MACROBLOCKD*,const AV2_COMMON*,const SUBPEL_MOTION_SEARCH_PARAMS*,MV,MV*,int*,
-                     unsigned int*,int_mv*,const uint32_t*,void*);
+                     unsigned int*,int_mv*,const VkcfCenterQuery*,void*);
 static bool vkcf_get_center(PictureControlSet* pcs,ModeDecisionContext* ctx,
-                            const SUBPEL_MOTION_SEARCH_PARAMS* params,unsigned ref,uint32_t seed[3]){
+                            const SUBPEL_MOTION_SEARCH_PARAMS* params,unsigned ref,VkcfCenterQuery* seed){
     const PictureParentControlSet* p=pcs->ppcs;
     unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     if(p->vkcf_level!=56 || ref>=2 || !p->vkcf_map || !pcs->input_frame16bit ||
@@ -56,34 +56,33 @@ static bool vkcf_get_center(PictureControlSet* pcs,ModeDecisionContext* ctx,
        ms->src->stride!=in->y_stride || ms->ref->stride!=rec->y_stride ||
        ms->src->buf!=(const uint16_t*)in->y_buffer+y*in->y_stride+x ||
        ms->ref->buf!=(const uint16_t*)rec->buffer[0]+y*rec->y_stride+x)return false;
-    int64_t sum=0;
-    uint64_t sse=0;
-    for(unsigned j=y/32;j<(y+h)/32;j++){
-        const uint32_t* row=data+1+2*((ny*ref+j)*nx+x/32);
-        for(unsigned i=0;i<w/32;i++){
-            sum+=(int32_t)row[2*i];
-            sse+=row[2*i+1];
-        }
+    const unsigned step=(data[0]&8)?34:2;
+    if(step==34 && 19*cells+1>p->vkcf_capacity)return false;
+    seed->base=data+1+step*((ny*ref+y/32)*nx+x/32);
+    seed->step=step;
+    seed->stride=nx*step;
+    seed->columns=w/32;
+    seed->rows=h/32;
+    seed->audit=(data[0]>>2)&1;
+    seed->taps=0;
+    // Keep the CPU's border extension for any filter that reaches outside
+    // the uploaded crop, even if its near-edge samples happen to match.
+    if(step==34 && x>=3 && y>=3 && x+w+3<=p->enhanced_pic->width && y+h+3<=p->enhanced_pic->height){
+        if(params->var_params.subpel_search_type==USE_4_TAPS)seed->taps=4;
+        if(params->var_params.subpel_search_type==USE_8_TAPS)seed->taps=8;
     }
-    sum=(sum+2)>>2;
-    sse=(sse+8)>>4;
-    if(sse>UINT32_MAX)return false;
-    const int64_t variance=(int64_t)sse-sum*sum/(w*h);
-    seed[0]=variance>0?(uint32_t)variance:0;
-    seed[1]=(uint32_t)sse;
-    seed[2]=data[0]>>2;
     return true;
 }
 static int md_subpel_search(SUBPEL_STAGE       search_stage, //ME or PME
 '@
 Update-Source "$f/product_coding_loop.c" '    int besterr = find_best_sub_pixel_tree(
         xd, cm, &ms_params, subpel_start_mv, &best_mv, &not_used, &pred_sse, NULL /* last_mv_search_list */);' @'
-    uint32_t seed[3];
+    VkcfCenterQuery query;
     int besterr;
     if(xd->bd==AVM_BITS_10 && !subpel_start_mv.row && !subpel_start_mv.col &&
-       vkcf_get_center(pcs,ctx,&ms_params,ref,seed)){
+       vkcf_get_center(pcs,ctx,&ms_params,ref,&query)){
         besterr=vkcf_seed_search(xd,cm,&ms_params,subpel_start_mv,&best_mv,&not_used,&pred_sse,NULL,
-                                 seed,pcs->scs->static_config.vkcf_session);
+                                 &query,pcs->scs->static_config.vkcf_session);
     }else{
         besterr=find_best_sub_pixel_tree(xd,cm,&ms_params,subpel_start_mv,&best_mv,&not_used,&pred_sse,NULL);
     }
@@ -98,28 +97,82 @@ int av2_find_best_sub_pixel_tree(MACROBLOCKD *xd, const AV2_COMMON *const cm,
 '@
 $new=@'
 #include "vkcf_hooks.h"
+// Each tile stores pairs (signed sum, sum of squares) for one or 17
+// motion vectors. Evaluate only the positions requested by the SVT tree.
+static unsigned vkcf_dist(const VkcfCenterQuery* q,unsigned phase,unsigned* sse){
+    int64_t sum=0;
+    uint64_t err=0;
+    for(unsigned j=0;j<q->rows;j++){
+        const uint32_t* p=q->base+j*q->stride+2*phase;
+        for(unsigned i=0;i<q->columns;i++){
+            sum+=(int32_t)p[i*q->step];
+            err+=p[i*q->step+1];
+        }
+    }
+    sum=(sum+2)>>2;
+    *sse=(unsigned)((err+8)>>4);
+    int64_t variance=(int64_t)*sse-sum*sum/(q->rows*q->columns*1024);
+    return variance>0?(unsigned)variance:0;
+}
+static unsigned vkcf_half_cost(MACROBLOCKD* xd,const AV2_COMMON* cm,const SUBPEL_MOTION_SEARCH_PARAMS* params,
+                              const VkcfCenterQuery* q,void* session,MV mv,unsigned phase,
+                              MV* bestmv,unsigned* besterr,unsigned* sse1,int* distortion){
+    if(!av2_is_subpelmv_in_range(&params->mv_limits,mv))return INT_MAX;
+    unsigned sse=0,err=vkcf_dist(q,phase+(q->taps==8?8:0),&sse),different=0;
+    if(q->audit){
+        unsigned cpu_sse=0;
+        unsigned cpu_err=upsampled_pref_error(xd,cm,&mv,&params->var_params,&cpu_sse);
+        different=(cpu_err!=err || cpu_sse!=sse);
+        err=cpu_err;
+        sse=cpu_sse;
+    }
+    vkcf_half_used(session,q->taps,phase,different,q->rows*q->columns*1024);
+    unsigned cost=mv_err_cost(mv,&params->mv_cost_params)+err;
+    if(cost<*besterr){
+        *besterr=cost;*bestmv=mv;*distortion=(int)err;*sse1=sse;
+    }
+    return cost;
+}
+static MV vkcf_first_half(MACROBLOCKD* xd,const AV2_COMMON* cm,const SUBPEL_MOTION_SEARCH_PARAMS* params,
+                          const VkcfCenterQuery* q,void* session,MV* bestmv,unsigned* besterr,unsigned* sse1,int* dist){
+    const MV neighbor[4]={{0,-4},{0,4},{-4,0},{4,0}};
+    unsigned costs[4];
+    for(unsigned i=0;i<4;i++)
+        costs[i]=vkcf_half_cost(xd,cm,params,q,session,neighbor[i],i+1,bestmv,besterr,sse1,dist);
+    MV diag=get_best_diag_step(4,costs[0],costs[1],costs[2],costs[3]);
+    unsigned id=5+2*(diag.row>0)+(diag.col>0);
+    vkcf_half_cost(xd,cm,params,q,session,diag,id,bestmv,besterr,sse1,dist);
+    return diag;
+}
 int vkcf_seed_search(MACROBLOCKD* xd,const AV2_COMMON* cm,
                      const SUBPEL_MOTION_SEARCH_PARAMS* ms_params,MV start_mv,MV* bestmv,
                      int* distortion,unsigned int* sse1,int_mv* last_mv_search_list,
-                     const uint32_t* seed,void* session) {
+                     const VkcfCenterQuery* seed,void* session) {
 '@
 Update-Source $m $signature $new
 Update-Source $m '  besterr = upsampled_setup_center_error(xd, cm, bestmv, var_params,
                                          mv_cost_params, sse1, distortion);
 
   if (ms_params->center_error_out) *ms_params->center_error_out = besterr;' @'
-  if (seed && !seed[2]) {
-    *distortion = (int)seed[0];
-    *sse1 = seed[1];
-    besterr = seed[0] + mv_err_cost(*bestmv, mv_cost_params);
+  unsigned gpu_sse=0,gpu_err=seed?vkcf_dist(seed,0,&gpu_sse):0;
+  if (seed && !seed->audit) {
+    *distortion = (int)gpu_err;
+    *sse1 = gpu_sse;
+    besterr = gpu_err + mv_err_cost(*bestmv, mv_cost_params);
     vkcf_center_used(session,0,var_params->w*var_params->h);
   } else {
     besterr = upsampled_setup_center_error(xd,cm,bestmv,var_params,mv_cost_params,sse1,distortion);
-    if(seed)vkcf_center_used(session,seed[0]!=(uint32_t)*distortion || seed[1]!=*sse1,
+    if(seed)vkcf_center_used(session,gpu_err!=(uint32_t)*distortion || gpu_sse!=*sse1,
                              var_params->w*var_params->h);
   }
 
   if (ms_params->center_error_out) *ms_params->center_error_out = besterr;
+'@
+Update-Source $m '    diag_step = first_level_check(xd, cm, iter_center_mv, bestmv, hstep,' @'
+    if(seed && seed->taps && !iter && hstep==4 && !iter_center_mv.row && !iter_center_mv.col){
+      diag_step=vkcf_first_half(xd,cm,ms_params,seed,session,bestmv,&besterr,sse1,distortion);
+    }else
+    diag_step = first_level_check(xd, cm, iter_center_mv, bestmv, hstep,
 '@
 $wrapper=@'
   return vkcf_seed_search(xd,cm,ms_params,start_mv,bestmv,distortion,sse1,last_mv_search_list,NULL,NULL);

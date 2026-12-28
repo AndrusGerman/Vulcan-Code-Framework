@@ -32,6 +32,16 @@ Update-Source "$f/resource_coordination_process.c" '        if (scs->passes == 2
             const PictureBufferDesc* frame = pcs->enhanced_pic;
             pcs->vkcf_pitch = (frame->width+15)/16;
             pcs->vkcf_h = (frame->height+15)/16;
+            if(vkcf_center_enabled(scs->static_config.vkcf_session)==2){
+                const unsigned words=1+19*pcs->vkcf_pitch*pcs->vkcf_h;
+                if(pcs->vkcf_capacity<words){
+                    uint32_t* expanded=NULL;
+                    SVT_MALLOC(expanded,(size_t)words*sizeof(uint32_t));
+                    SVT_FREE(pcs->vkcf_map);
+                    pcs->vkcf_map=expanded;
+                    pcs->vkcf_capacity=words;
+                }
+            }
             pcs->vkcf_level = vkcf_av2_field(scs->static_config.vkcf_session, frame->y_buffer,
                 frame->y_stride, frame->width, frame->height, pcs->picture_number,
                 pcs->vkcf_map, pcs->vkcf_capacity);

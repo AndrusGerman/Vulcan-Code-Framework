@@ -34,6 +34,11 @@ VKCF_ME const void* vkcf_av2_open_segment(void*,const void*);
 VKCF_ME int vkcf_av2_open_read(void*,const void*,unsigned,unsigned,unsigned,unsigned,void*,void*);
 VKCF_ME int vkcf_av2_open_consume(void*,const void*,unsigned,unsigned,unsigned,unsigned,void*,void*);
 VKCF_ME void vkcf_av2_open_release(void*,const void*);
+typedef struct VkcfCenterQuery {
+    const uint32_t* base;
+    unsigned stride,step,columns,rows,taps,audit;
+} VkcfCenterQuery;
+VKCF_ME void vkcf_half_used(void*,unsigned,unsigned,unsigned,unsigned);
 typedef struct VkcfCenterPlane {const uint16_t* data;unsigned stride;} VkcfCenterPlane;
 VKCF_ME int vkcf_center_enabled(void*);
 VKCF_ME unsigned vkcf_center_dispatch(void*,const VkcfCenterPlane*,unsigned,unsigned,unsigned,uint32_t*,unsigned);

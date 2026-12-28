@@ -85,6 +85,7 @@ struct Session {
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
     Profile gdfExec,tfExec,cdefExec;
     Profile centerExec,centerPack;
+    Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
     vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe;
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
@@ -96,7 +97,7 @@ struct Session {
     static int fieldRoute(int m){
         switch(m){
         case 44:case 45:case 47:case 48:case 50:case 51:return 0;
-        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 29:return 26;
+        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 60:case 61:case 29:return 26;
         case 28:return 22;
         case 30:case 33:case 36:case 41:return 27;
         default:return m>=31&&m<=43?26:m;
@@ -144,7 +145,9 @@ struct Session {
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
         if(centerPipe)j["center_gpu"]={{"compute",centerExec.dump()},{"pack",centerPack.dump()},
             {"references",centerRefs.load()},{"tiles",centerTiles.load()},{"used",centerUsed.load()},
-            {"pixels",centerPixels.load()},{"audit",mode==59},{"errors",centerErrors.load()}};
+            {"half_four",halfFour.load()},{"half_eight",halfEight.load()},{"half_diag",halfDiag.load()},
+            {"half_pixels",halfPixels.load()},{"half_errors",halfErrors.load()},
+            {"pixels",centerPixels.load()},{"audit",mode==59||mode==61},{"errors",centerErrors.load()}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
@@ -233,14 +236,15 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_center_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    return s&&(s->mode==58||s->mode==59);
+    return !s?0:(s->mode==60||s->mode==61)?2:(s->mode==58||s->mode==59)?1:0;
 }
 unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigned n,
                               unsigned w,unsigned h,uint32_t* map,unsigned capacity){
     auto s=static_cast<Session*>(opaque);
     const unsigned nx=w/32,ny=h/32;
+    const unsigned phases=vkcf_center_enabled(s)==2?17u:1u;
     if(!vkcf_center_enabled(s)||!map||!planes||!n||n>2||w>8192||h>8192||
-       !nx||!ny||w%2||2*nx*ny*n>capacity)return 0;
+       !nx||!ny||w%2||2*nx*ny*n*phases>capacity)return 0;
     try{
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h||
@@ -250,7 +254,11 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
             static const uint32_t code[]=
 #include "av2_center.inc"
             ;
-            s->centerPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+            static const uint32_t fractional[]=
+#include "av2_half.inc"
+            ;
+            s->centerPipe=phases==1?compute::kernel(*g.device,*g.layout,code,sizeof(code)):
+                compute::kernel(*g.device,*g.layout,fractional,sizeof(fractional));
         }
         const auto start=vkcf_me_clock();
         const unsigned offset=2*s->field->plane;
@@ -274,22 +282,29 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
         cmd.dispatch(nx,ny,n);
         g.finish();
-        std::memcpy(map,g.output.ptr,8*n*nx*ny);
+        std::memcpy(map,g.output.ptr,8*n*nx*ny*phases);
         s->centerRefs+=n;
         s->centerTiles+=nx*ny*n;
         s->centerExec.add(start);
-        return n|(s->mode==59?4u:0u);
+        return n|((s->mode==59||s->mode==61)?4u:0u)|(phases>1?8u:0u);
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_center_used(void* opaque,unsigned errors,unsigned pixels){
     auto s=static_cast<Session*>(opaque);
     ++s->centerUsed;
     s->centerPixels+=pixels;
-    if(s->mode==59){++s->checks;s->errors+=errors;s->centerErrors+=errors;}
+    if(s->mode==59||s->mode==61){++s->checks;s->errors+=errors;s->centerErrors+=errors;}
+}
+void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,unsigned pixels){
+    auto s=static_cast<Session*>(opaque);
+    if(taps==4)++s->halfFour;else ++s->halfEight;
+    if(phase>=5)++s->halfDiag;
+    s->halfPixels+=pixels;
+    if(s->mode==61){++s->checks;s->errors+=errors;s->halfErrors+=errors;}
 }
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>59)return 0;
+    if(!s||s->mode<44||s->mode>61)return 0;
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,

@@ -1,0 +1,92 @@
+#version 450
+// Four axial and four diagonal half-pel predictors for each of the two
+// SVT interpolation filters. Two signed 32-bit moments per 32x32 tile.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint samples[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec2 moments[];};
+layout(push_constant) uniform Params {uint base,width,plane;} pc;
+shared int rec[38*38];
+shared int horiz[33*38];
+shared int vert[32*33];
+shared ivec2 partial[8*128];
+shared ivec2 results[17];
+int sample10(uint base,ivec2 coord){
+    ivec2 valid=clamp(coord,ivec2(0),ivec2(pc.width,pc.plane*2/pc.width)-1);
+    uint index=uint(valid.y)*pc.width+uint(valid.x);
+    return int(samples[base+index/2]>>((index&1)*16))&1023;
+}
+// The symmetric 4- and 8-tap filters have respectively 4 and 6
+// nonzero coefficients at phase 8/16. Clip after each separable pass.
+int phase(int mid,int outer,int edge,int wide){
+    return clamp((76*mid-12*outer+wide*2*(edge-outer)+64)>>7,0,1023);
+}
+int halfRec(int j,int step,int wide){
+    return phase(rec[j]+rec[j+step],rec[j-step]+rec[j+2*step],
+                 rec[j-2*step]+rec[j+3*step],wide);
+}
+int diagonal(int j,int wide){
+    return phase(horiz[j]+horiz[j+33],horiz[j-33]+horiz[j+66],
+                 horiz[j-66]+horiz[j+99],wide);
+}
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*32;
+    uint ref=pc.base+(1+gl_WorkGroupID.z)*pc.plane;
+    for(int i=lane;i<38*38;i+=128)
+        rec[i]=sample10(ref,origin+ivec2(i%38,i/38)-3);
+    barrier();
+    int original[8];
+    ivec2 center=ivec2(0);
+    for(int k=0;k<8;k++){
+        int x=lane%32,y=lane/32+4*k;
+        original[k]=sample10(pc.base,origin+ivec2(x,y));
+        int d=rec[(y+3)*38+x+3]-original[k];
+        center+=ivec2(d,d*d);
+    }
+    partial[lane]=center;
+    barrier();
+    if(lane==0){
+        ivec2 v=ivec2(0);
+        for(int n=0;n<128;n++)v+=partial[n];
+        results[0]=v;
+    }
+    for(int wide=0;wide<=1;wide++){
+        barrier();
+        for(int i=lane;i<33*38;i+=128)
+            horiz[i]=halfRec((i/33)*38+(i%33)+2,1,wide);
+        for(int i=lane;i<32*33;i+=128)
+            vert[i]=halfRec(((i/32)+2)*38+(i%32)+3,38,wide);
+        barrier();
+        ivec2 sums[8];
+        for(int n=0;n<8;n++)sums[n]=ivec2(0);
+        for(int k=0;k<8;k++){
+            int x=lane%32,y=lane/32+4*k;
+            int h=(y+3)*33+x,v=y*32+x;
+            int d[8]=int[8](horiz[h],horiz[h+1],vert[v],vert[v+32],
+                diagonal(h-33,wide),diagonal(h-32,wide),diagonal(h,wide),diagonal(h+1,wide));
+            for(int n=0;n<8;n++){
+                int diff=d[n]-original[k];
+                sums[n]+=ivec2(diff,diff*diff);
+            }
+        }
+        for(int n=0;n<8;n++)partial[n*128+lane]=sums[n];
+        barrier();
+        // 16 lanes per prediction first reduce eight disjoint entries.
+        int off=(lane/16)*128+lane%16;
+        ivec2 total=ivec2(0);
+        for(int i=0;i<8;i++)total+=partial[off+i*16];
+        barrier();
+        partial[lane]=total;
+        barrier();
+        if(lane<8){
+            ivec2 v=ivec2(0);
+            for(int i=0;i<16;i++)v+=partial[lane*16+i];
+            results[wide*8+1+lane]=v;
+        }
+    }
+    barrier();
+    if(lane<17){
+        uint index=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+        moments[index*17+uint(lane)]=uvec2(results[lane]);
+    }
+}
