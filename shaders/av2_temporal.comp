@@ -1,0 +1,78 @@
+#version 450
+// SVT's 10-bit split format: 4 MSB bytes per word and 16 packed residuals.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Src {uint src[];};
+layout(set=0,binding=1,std430) buffer Result {uint result[];};
+layout(push_constant) uniform Params {
+    uint base,width,height,samples,refs,chroma,stage,tiles;
+} p;
+shared uint scores[64];
+shared int block[64];
+shared ivec2 mv[4];
+shared int wt[4];
+
+uint indexAt(ivec2 xy,uint c){
+    ivec2 extent=ivec2(p.width,p.height) >> int(min(c,1u));
+    xy=clamp(xy,ivec2(0),extent-1);
+    uint plane=p.width*p.height;
+    return uint(xy.y*extent.x+xy.x)+(c==0?0:plane+(c-1)*plane/4);
+}
+uint startOf(uint f){return p.base+f*(p.samples/16*5);}
+int msb(uint f,uint i){return int((src[startOf(f)+i/4]>>((i&3)*8))&255);}
+int pixel(uint f,uint i){
+    uint ext=src[startOf(f)+p.samples/4+i/16];
+    return 4*msb(f,i)+int((ext>>(((i/4)&3)*8+6-(i&3)*2))&3);
+}
+ivec2 delta(int id){return 2*(ivec2(id%8,id/8)-4);}
+int filtered(ivec2 xy,uint c){
+    int v=pixel(0,indexAt(xy,c)),acc=64*v,den=64;
+    for(uint f=0;f<p.refs;f++){
+        if(wt[f]==0)continue;
+        int pred=pixel(f+1,indexAt(xy+(mv[f]>>int(min(1u,c))),c));
+        int diff=abs(pred-v);
+        int weight=wt[f]*max(0,32-diff)/32;
+        acc+=weight*pred;den+=weight;
+    }
+    return (acc+den/2)/den;
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
+    uint tile=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint offset=p.samples/2+tile*p.refs;
+    if(p.stage==0){
+        uint f=gl_WorkGroupID.z;
+        block[lane]=msb(0,indexAt(origin+2*ivec2(lane%8,lane/8),0));
+        barrier();
+        ivec2 shift=delta(int(lane));
+        uint sad=0;
+        for(int i=0;i<64;i++){
+            ivec2 pos=origin+shift+2*ivec2(i%8,i/8);
+            sad+=uint(abs(block[i]-msb(f+1,indexAt(pos,0))));
+        }
+        uint penalty=uint(abs(shift.x)+abs(shift.y));
+        scores[lane]=((sad+penalty)<<6)|(lane^36);
+        barrier();
+        for(uint n=32;n>0;n/=2){
+            if(lane<n)scores[lane]=min(scores[lane],scores[lane+n]);
+            barrier();
+        }
+        if(lane==0)result[offset+f]=scores[0];
+        return;
+    }
+    if(lane<p.refs){
+        uint val=result[offset+lane];
+        mv[lane]=delta(int(val&63)^36);
+        wt[lane]=clamp(48-int(val>>6)/8,0,48);
+    }
+    barrier();
+    for(uint c=0;c<(p.chroma!=0?3:1);c++){
+        int row=c==0?16:8;
+        for(int j=2*int(lane);j<row*row;j+=128){
+            ivec2 xy=(origin>>int(min(c,1u)))+ivec2(j%row,j/row);
+            if(xy.x>=int(p.width>>min(c,1u))||xy.y>=int(p.height>>min(c,1u)))continue;
+            uint idx=indexAt(xy,c);
+            result[idx/2]=uint(filtered(xy,c))|(uint(filtered(xy+ivec2(1,0),c))<<16);
+        }
+    }
+}

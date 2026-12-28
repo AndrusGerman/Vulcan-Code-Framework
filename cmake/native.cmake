@@ -43,7 +43,7 @@ target_link_libraries(vkcf_interop PUBLIC Vulkan::Vulkan "${PROJECT_SOURCE_DIR}/
 add_library(vkcf_runtime SHARED compute/transforms/blocks.cpp codecs/av2/backend.cpp codecs/av2/motion.cpp core/registry.cpp core/frames.cpp codecs/vvc/driver.cpp core/profiler/energy.cpp)
 # MSVC /showIncludes output may be localized and go undetected by Ninja.
 set_property(SOURCE codecs/av2/motion.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${GEN}/av2_field.inc;${GEN}/av2_gdf.inc;${GEN}/search.inc;${PROJECT_SOURCE_DIR}/codecs/av2/field.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/gdf.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/hooks.h;${PROJECT_SOURCE_DIR}/compute/motion/search.hpp")
+    "${GEN}/av2_field.inc;${GEN}/av2_gdf.inc;${GEN}/av2_temporal.inc;${PROJECT_SOURCE_DIR}/codecs/av2/temporal.hpp;${GEN}/search.inc;${PROJECT_SOURCE_DIR}/codecs/av2/field.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/gdf.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/hooks.h;${PROJECT_SOURCE_DIR}/compute/motion/search.hpp")
 set_target_properties(vkcf_runtime PROPERTIES OUTPUT_NAME vkcf ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 target_compile_definitions(vkcf_runtime PRIVATE VKCF_BUILD)
 target_include_directories(vkcf_runtime PUBLIC include PRIVATE ${INTERNAL_DIRS} ffmpeg/include "${GEN}/src/thirdparty/nlohmann_json/single_include")

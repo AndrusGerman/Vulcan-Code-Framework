@@ -47,7 +47,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -82,6 +82,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"fusion")mode=11;
             else if(value==L"ritmo")mode=12;
             else if(value==L"turbo")mode=13;
+            else if(value==L"temporal")mode=14;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -148,6 +149,10 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
+    if(mode==14){
+        require(j.contains("tf_gpu")&&j.at("tf_gpu").at("calls")>0,"No GPU temporal results");
+        cout<<"AV2 temporal | "<<j.at("tf_gpu").dump()<<endl;
+    }
     if(mode>=9){
         require(j.contains("gdf")&&j.at("gdf").at("units")>0,"No GPU GDF results");
         if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");

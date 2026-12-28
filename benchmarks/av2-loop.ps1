@@ -68,7 +68,10 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -eq 'temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
+            throw "Missing Vulkan temporal filter $prefix"
+        }
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -80,7 +83,8 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -in 'gdf','auditar-gdf','auditar-campo' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}
         $rows|Export-Csv "$dir/times.csv"

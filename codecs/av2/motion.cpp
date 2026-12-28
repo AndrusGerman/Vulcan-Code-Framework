@@ -3,6 +3,7 @@
 #include "hooks.h"
 #include "field.hpp"
 #include "gdf.hpp"
+#include "temporal.hpp"
 #include <mutex>
 #include "../../compute/motion/search.hpp"
 #include "../../core/scheduler/batch.hpp"
@@ -46,7 +47,9 @@ struct Session {
     std::unique_ptr<compute::Search> gpu;
     std::unique_ptr<av2::Gdf> gdf;
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
-    Profile gdfExec;
+    Profile gdfExec,tfExec;
+    std::unique_ptr<av2::Temporal> temporal;
+    Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
     Session(int m,const char* path):mode(m),report(path?path:""){}
     bool submit(compute::Region& job){
@@ -82,6 +85,12 @@ struct Session {
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
             {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
+        if(temporal){
+            j["tf_gpu"]=tfExec.dump();
+            j["tf_gpu"]["references"]=tfRefs.load();
+            j["tf_gpu"]["pixels"]=tfPixels.load();
+            j["tf_gpu"]["chroma_frames"]=tfChroma.load();
+        }
         if(field){
             j["gpu"]=field->engine.name;
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
@@ -112,6 +121,25 @@ int vkcf_me_close(void* opaque)try{
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
     if(opaque&&stage<13)static_cast<Session*>(opaque)->stage[stage].add(tick);
 }
+int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w,unsigned h,
+                      int chroma,unsigned* horz,unsigned* vert){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode!=14||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
+    try{
+        std::lock_guard<std::mutex> lock(s->fieldLock);
+        if(s->failures||!s->field||w!=s->field->w||h!=s->field->h)return 0;
+        for(unsigned f=0;f<=refs;f++)for(unsigned c=0;c<(chroma?3u:1u);c++){
+            if(!pic[f].hi[c]||!pic[f].lo[c]||!pic->dst[c]||
+               pic[f].stride[c]<(w>>unsigned(c!=0))||pic[f].stride[c]%4)return 0;
+        }
+        auto t=vkcf_me_clock();
+        auto& g=s->field->engine;
+        if(!s->temporal)s->temporal=std::make_unique<av2::Temporal>(g);
+        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert);
+        s->tfExec.add(t);s->tfRefs+=refs;s->tfPixels+=uint64_t(w)*h;s->tfChroma+=chroma!=0;
+        return 1;
+    }catch(...){++s->failures;return 0;}
+}
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
                    uint64_t frame,uint32_t* out,uint32_t capacity){
     auto s=static_cast<Session*>(opaque);
@@ -127,7 +155,13 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             auto t=vkcf_me_clock();
             const bool fused=s->mode>=11;
             s->gdf.reset();
-            s->field=std::make_unique<av2::Field>(w,h,fused?av2::Gdf::inBytes:0,fused?av2::Gdf::outBytes:0);
+            s->temporal.reset();
+            unsigned extra=fused?av2::Gdf::inBytes:0,minOut=fused?av2::Gdf::outBytes:0;
+            if(s->mode==14){
+                extra=std::max(extra,av2::Temporal::inputBytes(w,h));
+                minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
+            }
+            s->field=std::make_unique<av2::Field>(w,h,extra,minOut);
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
@@ -143,7 +177,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             if(hard*100>cells*(s->mode==12?20u:55u)){++s->highMotion;return 4;}
             ++s->adaptive;
         }
-        return pair?(s->mode==11?6:s->mode):0;
+        return pair?(s->mode==11?6:std::min(13,s->mode)):0;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){
