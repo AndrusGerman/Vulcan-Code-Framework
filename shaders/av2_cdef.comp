@@ -1,0 +1,44 @@
+#version 450
+// One row of eight lanes scores the eight CDEF directions of a reconstructed
+// 8x8 luma block. Each workgroup handles 16 independent blocks.
+layout(local_size_x=8,local_size_y=16) in;
+layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
+layout(set=0,binding=1,std430) writeonly buffer Dst { uint result[]; };
+layout(push_constant) uniform PC { uint base, width, total, shift; } p;
+shared int samples[16][64];
+shared uint score[16][8];
+void main(){
+    uint d=gl_LocalInvocationID.x, b=gl_LocalInvocationID.y;
+    uint block=gl_WorkGroupID.x*16+b;
+    uint stride=p.width/8;
+    uint origin=(block/stride)*8*p.width+(block%stride)*8;
+    for(uint i=d;i<64;i+=8){
+        uint pos=origin+(i/8)*p.width+i%8;
+        uint word=block<p.total?pairs[p.base+pos/2]:0;
+        samples[b][i]=int(((word>>((pos&1)*16))&65535u)>>p.shift)-128;
+    }
+    barrier();
+    // Directional lines are indexed by a linear form of x and y.
+    // The integer weights are 840 divided by the samples on the line.
+    int sums[15];
+    for(int k=0;k<15;k++)sums[k]=0;
+    for(int y=0;y<8;y++)for(int x=0;x<8;x++){
+        int k=d==0?y+x:d==1?y+x/2:d==2?y:d==3?3+y-x/2:
+              d==4?7+y-x:d==5?3-y/2+x:d==6?x:y/2+x;
+        sums[k]+=samples[b][8*y+x];
+    }
+    uint cost=0;
+    for(int k=0;k<15;k++){
+        int count=(d==0||d==4)?8-abs(7-k):(d==2||d==6)?8:
+                  clamp(12-2*abs(5-k),2,8);
+        cost+=uint(sums[k]*sums[k]*(840/count));
+    }
+    score[b][d]=cost;
+    barrier();
+    if(d==0 && block<p.total){
+        uint winner=0;
+        for(uint k=1;k<8;k++)if(score[b][k]>score[b][winner])winner=k;
+        uint variance=(score[b][winner]-score[b][(winner+4)&7])>>10;
+        result[block]=(variance<<3)|winner;
+    }
+}

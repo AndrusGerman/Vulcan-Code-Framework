@@ -138,3 +138,9 @@ En la búsqueda inmediata se limita el refinamiento a píxel entero. En la difer
 ## 2.23 · Cierre temprano de particiones
 
 `hojas` y `hojas-rapido` parten de precision-rapida. Solo cierran ramas opcionales si SVT ya evaluó un ganador inter sin coeficientes, la partición es válida y todas las regiones cubiertas lo permiten. La variante conservadora comprueba también la confianza y el sondeo de precisión. Los contadores son `field.leaves` y `field.leaf_pixels`. En una escena 4K de 48 fotogramas solo se cerraron una y tres ramas respectivamente. Son experimentos de cobertura reducida.
+
+## 2.24 · CDEF sobre reconstrucciones AV2
+
+`cdef` sustituye el cálculo de dirección y varianza en la búsqueda CDEF para luma reconstruida de 10 bits alineada a 8. Usa un único envío para toda la imagen. El mapa pertenece a la copia de reconstrucción de cada imagen y los segmentos lo leen de forma concurrente. Las regiones no elegibles conservan la ruta normal de SVT. `auditar-cdef` compara cada resultado utilizado con el cálculo nativo y mantiene los valores de CPU. `precision-cdef` comparte el dispositivo y el espacio de trabajo con precision. No se modifica la aplicación final del filtro.
+
+Los informes separan los bloques calculados y los utilizados. El banco exige igualdad binaria con CPU en los modos aislados. En una prueba combinada con precision contrasta además los dos archivos híbridos. Las marcas de cola incluyen el grupo cdef.

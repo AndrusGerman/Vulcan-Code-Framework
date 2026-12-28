@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast, 25 guided, 26 guided fast, 27 audit guided, 28 flow, 29 flow fast, 30 audit flow, 31 pairs, 32 pairs fast, 33 audit pairs, 34 angles, 35 angles fast, 36 audit angles, 37 balanced tree, 38 fast balanced tree, 39 precision, 40 fast precision, 41 audit precision, 42 leaves, 43 fast leaves", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 43, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast, 25 guided, 26 guided fast, 27 audit guided, 28 flow, 29 flow fast, 30 audit flow, 31 pairs, 32 pairs fast, 33 audit pairs, 34 angles, 35 angles fast, 36 audit angles, 37 balanced tree, 38 fast balanced tree, 39 precision, 40 fast precision, 41 audit precision, 42 leaves, 43 fast leaves, 44 CDEF, 45 audit CDEF, 46 precision CDEF", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 46, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     & "$PSScriptRoot/color-patch.ps1"
@@ -44,6 +44,7 @@ $f="$AV2/Source/Lib/Codec"
 & "$PSScriptRoot/field-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/precision-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/gdf-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/cdef-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/temporal-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/decision-patch.ps1" -AV2 $AV2
 Update-Source "$f/me_context.h" "typedef struct MeContext {`n    Dctor dctor;" "typedef struct MeContext {`n    Dctor dctor;`n    void *vkcf_session;"

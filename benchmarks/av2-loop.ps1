@@ -23,6 +23,7 @@ if(($test|Sort-Object -Unique).Count -ne $test.Count){throw 'Repeated mode'}
 $rows=@()
 $metrics=@{}
 $cpuDigest=$null
+$precisionDigest=$null
 if($Nvidia){$smi=(Get-Command nvidia-smi.exe -ErrorAction Stop).Source}
 Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),(Join-Path (Split-Path $Encoder) 'vkcf-ffmpeg.exe'),$Source |
     Select-Object Hash,Path|ConvertTo-Json|Set-Content "$dir/inputs.json"
@@ -66,21 +67,25 @@ for($round=0;$round -lt $Rounds;$round++){
             $t=$p.queue_timing
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne [int]$p.gdf.compute.calls -or
-               $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls){
+               $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
+               $t.cdef.samples -ne [int]$p.cdef_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
             }
         }
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
+        if($mode -in 'cdef','auditar-cdef','precision-cdef' -and (!$p.cdef_gpu.used -or $p.cdef_gpu.errors)){
+            throw "Missing CDEF directions $prefix"
+        }
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
         if(($unified -or $mode -eq 'me') -and ($p.field.resident_bytes -or $p.submit.calls)){
             throw "Unnecessary adjacent field $prefix"
         }
-        if(!$unified -and $mode -notin 'cpu','gdf','auditar-gdf','me' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
+        if(!$unified -and $mode -notin 'cpu','gdf','auditar-gdf','cdef','auditar-cdef','me' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
         if(!$unified -and $p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
@@ -98,7 +103,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 if($mode -eq 'auditar-pares' -and (!$me.pairs_checked -or $me.guided_pair_blocks)){throw "Invalid pair audit $prefix"}
                 if($mode -ne 'auditar-pares' -and !$me.guided_pair_blocks){throw "Missing pair decisions $prefix"}
             }
-            if($mode -in 'precision','precision-rapida','hojas','hojas-rapido','auditar-precision'){
+            if($mode -in 'precision','precision-rapida','hojas','hojas-rapido','precision-cdef','auditar-precision'){
                 if(!$me.probe_costs -or $me.probe_errors){throw "Invalid precision mask $prefix"}
                 if($mode -eq 'auditar-precision' -and (!$me.probe_checked -or $me.refinements_saved)){throw "Invalid subpel audit $prefix"}
             }
@@ -118,19 +123,27 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Invalid GPU segment accounting $prefix"
             }
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
         $hash=(Get-FileHash "$prefix.ivf").Hash
+        if($mode -in 'precision','precision-cdef'){
+            if($precisionDigest -and $precisionDigest -ne $hash){throw "CDEF changed precision output $prefix"}
+            $precisionDigest=$hash
+        }
+        if($mode -eq 'auditar-cdef' -and (!$p.cdef_gpu.audit -or $p.audited -ne $p.cdef_gpu.used)){
+            throw "CDEF audit missing directions $prefix"
+        }
         if($mode -eq 'cpu'){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'cdef','auditar-cdef','gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            cdef_blocks=$p.cdef_gpu.blocks;cdef_used=$p.cdef_gpu.used;cdef_ms=$p.cdef_gpu.compute.ms;
             closed_nodes=$p.field.leaves;closed_pixels=$p.field.leaf_pixels;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;me_segments=$p.open_me.segments;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;

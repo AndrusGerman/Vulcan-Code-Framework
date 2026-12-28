@@ -68,11 +68,13 @@ struct Session {
     std::unique_ptr<compute::Search> gpu;
     std::unique_ptr<av2::Gdf> gdf;
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
-    Profile gdfExec,tfExec;
+    Profile gdfExec,tfExec,cdefExec;
+    vk::UniquePipeline cdefPipe;
+    Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=43)?26:m),report(path?path:""){}
+    Session(int m,const char* path):mode(m),route((m==44||m==45)?0:m==46?26:m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=43)?26:m),report(path?path:""){}
     bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30);}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
@@ -110,6 +112,8 @@ struct Session {
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
+        if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",mode==45}};
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
             {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
@@ -149,7 +153,7 @@ struct Session {
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;
                 profile["valid_bits"]=g.timestampBits;
-                const char* engines[]={"adjacent","open_me","temporal","gdf"};
+                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef"};
                 double gpuMs=0,waitMs=0;
                 for(unsigned i=0;i<g.times.size();i++){
                     auto& t=g.times[i];
@@ -187,6 +191,63 @@ int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
+int vkcf_cdef_enabled(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->mode>=44&&s->mode<=46;
+}
+unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map){
+    auto s=static_cast<Session*>(opaque);
+    if(!vkcf_cdef_enabled(s)||!map||!src||!w||!h||((w|h)&7)||stride<w||w>8192||h>8192)return 0;
+    try{
+        std::lock_guard<std::mutex> lock(s->fieldLock);
+        if(s->failures)return 0;
+        const unsigned blocks=w*h/64;
+        if(s->mode==46){
+            if(!s->field||w>s->field->w||h>s->field->h||2*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
+        }else if(!s->field||w!=s->field->w||h!=s->field->h){
+            const auto t=vkcf_me_clock();
+            s->cdefPipe.reset();
+            s->field=std::make_unique<av2::Field>(w,h,2*w*h,4*blocks,false);
+            char enable[2]{};
+            if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
+                s->field->engine.enableTiming();
+            s->setup+=vkcf_me_clock()-t;
+        }
+        auto& g=s->field->engine;
+        if(!s->cdefPipe){
+            static const uint32_t code[]=
+#include "av2_cdef.inc"
+            ;
+            s->cdefPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        }
+        const auto t=vkcf_me_clock();
+        const unsigned offset=2*s->field->plane;
+        auto dst=reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(g.input.ptr)+offset);
+        if(w==stride)std::memcpy(dst,src,2*w*h);
+        else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
+        auto cmd=g.cb;
+        g.device->resetCommandPool(*g.commands);
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::Cdef);
+        auto cp=vk::PipelineBindPoint::eCompute;
+        cmd.bindPipeline(cp,*s->cdefPipe);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        const uint32_t args[]={offset/4,w,blocks,2};
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+        cmd.dispatch((blocks+15)/16,1,1);
+        g.finish();
+        std::memcpy(map,g.output.ptr,4*blocks);
+        s->cdefExec.add(t);
+        s->cdefBlocks+=blocks;
+        return s->mode==45?2:1;
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_cdef_used(void* opaque,unsigned n,unsigned errors){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    s->cdefUsed+=n;
+    if(s->mode==45){s->checks+=n;s->errors+=errors;s->cdefErrors+=errors;}
+}
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
     return s&&s->route>=20&&s->route<=27&&!s->failures;
@@ -219,7 +280,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         if(s->route>=23){
             s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->route==27?0:s->mode>=31?s->mode:s->route;
+            *level=s->route==27?0:s->mode==46?39:s->mode>=31?s->mode:s->route;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
@@ -324,6 +385,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
+            s->cdefPipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
@@ -406,7 +468,7 @@ void vkcf_av2_tree(void* opaque,unsigned md){
 void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,
                      const int8_t* lut,const int (*coords)[2]){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<9||s->failures)return nullptr;
+    if(!s||s->mode<9||s->mode==44||s->mode==45||s->failures)return nullptr;
     try{
         std::unique_lock<std::mutex> guard(s->fieldLock);
         if(s->failures)return nullptr;
