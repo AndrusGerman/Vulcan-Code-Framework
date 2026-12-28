@@ -3,6 +3,8 @@
 #include "media.hpp"
 #include <windows.h>
 #include <sstream>
+#include <deque>
+#include <memory>
 #include <chrono>
 #include <vkcf/vkcf.h>
 #include <nlohmann/json.hpp>
@@ -42,9 +44,12 @@ wstring pqOptions(const AVCodecParameters& v){
 }
 struct Pipe {
     HANDLE input=nullptr,output=nullptr,process=nullptr;
-    void finish(){
+    void seal(){
         if(output){CloseHandle(output);output=nullptr;}
         if(input){CloseHandle(input);input=nullptr;}
+    }
+    void finish(){
+        seal();
         if(process)WaitForSingleObject(process,INFINITE);
     }
     ~Pipe(){finish();if(process)CloseHandle(process);}
@@ -75,6 +80,55 @@ struct Pipe {
         }
     }
 };
+void validateAv2(const nlohmann::json& j,unsigned mode){
+    require(j.at("schema")==2 && j.at("mode")==mode,"AV2 profile");
+    cout<<"HME | "<<j.at("gpu")<<" | gpu_regions="<<j.at("gpu_regions")
+        <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
+        <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
+    require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
+    const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48||mode==50||mode==51;
+    if(mode>=44){
+        require(j.contains("cdef_gpu")&&j.at("cdef_gpu").at("used")>0&&j.at("cdef_gpu").at("errors")==0,"Missing or invalid CDEF results");
+        if(mode>=47)require(j.at("cdef_gpu").at("luma_scores")>0&&j.at("cdef_gpu").at("luma_errors")==0,"No reliable CDEF luma scores");
+        if(mode>=50)require(j.at("cdef_gpu").at("chroma_scores")>0&&j.at("cdef_gpu").at("chroma_errors")==0,"Missing CDEF chroma scores");
+        cout<<"AV2 CDEF | "<<j.at("cdef_gpu").dump()<<endl;
+    }
+    if(mode>=20&&!isolatedCdef){
+        require(j.contains("open_me")&&j.at("open_me").at("frames")>0,"Missing Vulkan ME results");
+        const auto& me=j.at("open_me");
+        require(me.at("pending")==0,"Unconsumed Vulkan ME tables");
+        if(mode>=39){
+            require(me.at("probe_costs")>0,"Missing subpel costs");
+            if(mode==41)require(me.at("probe_checked")>0&&me.at("probe_errors")==0,"Subpel audit");
+        }else if(mode>=34&&mode<=36){
+            require(me.at("direction_costs")>0,"No direction costs");
+            if(mode==36)require(me.at("directions_checked")>0&&me.at("direction_errors")==0,"Direction audit");
+        }else if(mode>=31&&mode<=33){
+            require(me.at("pair_costs")>0,"No compound predictions");
+            if(mode==33)require(me.at("pairs_checked")>0&&me.at("pair_differences")==0,"Pair audit");
+        }
+        if(mode==20||mode==27||mode==30||mode==33||mode==36||mode==41)require(me.at("checked")>0&&me.at("differences")==0&&me.at("tree_checked")>0&&
+                             me.at("tree_differences")==0,"Incomplete ME audit");
+        else require(me.at("accepted")>0,"No Vulkan ME consumed");
+        cout<<"AV2 open ME | "<<me.dump()<<endl;
+    }
+    if(mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57){
+        require(j.contains("tf_gpu")&&j.at("tf_gpu").at("calls")>0,"No GPU temporal results");
+        if(mode==15||mode==30)require(j.at("tf_gpu").at("checked")>0&&j.at("tf_gpu").at("differences")==0,"Incomplete temporal audit");
+        cout<<"AV2 temporal | "<<j.at("tf_gpu").dump()<<endl;
+    }
+    if(mode>=9&&!isolatedCdef){
+        require(j.contains("gdf")&&j.at("gdf").at("units")>0,"No GPU GDF results");
+        if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");
+        cout<<"GDF | "<<j.at("gdf").dump()<<endl;
+    }
+    if((mode>=4&&mode<=8)||(mode>=11&&mode!=21&&!isolatedCdef)){
+        require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
+        if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
+        cout<<"AV2 field | "<<j.at("field").dump()<<endl;
+    }
+}
+#include "segments.hpp"
 unsigned number(const wstring& s,unsigned limit){
     require(!s.empty()&&s.find_first_not_of(L"0123456789")==wstring::npos,"AV2 numeric option");
     auto n=stoul(s);require(n<=limit,"AV2 out of range");return n;
@@ -82,7 +136,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -90,7 +144,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     Options o;
     o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);o.threads=4;
     unsigned crf=100,speed=5,lp=3;bool constant=false,profile=false;
-    unsigned mode=0;
+    unsigned mode=0,chunk=0,workers=1;
     for(int i=3;i<argc;++i){
         wstring k=argv[i];
         if(k==L"--perfil"){profile=true;continue;}
@@ -101,6 +155,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         else if(k==L"--segundos")o.seconds=number(value,999999);
         else if(k==L"--preset")speed=number(value,5);
         else if(k==L"--lp")lp=number(value,6);
+        else if(k==L"--lote"){chunk=number(value,1000000);require(chunk>=16,"AV2 minimum chunk: 16 frames");}
+        else if(k==L"--sesiones"){workers=number(value,4);require(workers,"AV2 worker count");}
         else if(k==L"--crf"||k==L"--qp"){constant=k==L"--qp";crf=number(value,255);}
         else if(k==L"--modo"){
             if(value==L"cpu")mode=0;
@@ -168,6 +224,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     require(o.dst.extension()==L".ivf"&&!fs::exists(o.dst),"AV2 needs a new .ivf output");
     auto result=fs::path(o.dst).replace_extension(L".json");
     require(!profile||!fs::exists(result),"AV2 report exists");
+    require(chunk||workers==1,"AV2 --sesiones needs --lote");
     Decoder d(o);d.fastInput=true;
     int w=d.in.v->codecpar->width,h=d.in.v->codecpar->height;
     require(w>=64&&h>=64&&w<=8192&&h<=8192&&!((w|h)&1),"AV2 dimensions");
@@ -190,17 +247,17 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     Temp cleanup{dir};
     auto tmp=dir/L"video.ivf";
     auto stats=dir/L"me.json";
-    wstring cmd=L"\""+exe.wstring()+L"\" -nostdin -v error -f rawvideo -video_size "+to_wstring(w)+L"x"+to_wstring(h)+
+    auto command=[&](const fs::path& reportPath,const fs::path& videoPath){
+        return L"\""+exe.wstring()+L"\" -nostdin -v error -f rawvideo -video_size "+to_wstring(w)+L"x"+to_wstring(h)+
         L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
         L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
         (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
-        color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+stats.wstring()+L"\" -f ivf \""+tmp.wstring()+L"\"";
+        color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+reportPath.wstring()+L"\" -f ivf \""+videoPath.wstring()+L"\"";
+    };
     Pipe pipe;
     using Timer=std::chrono::steady_clock;
     auto elapsed=[](Timer::time_point t){return std::chrono::duration<double,std::milli>(Timer::now()-t).count();};
-    const auto started=Timer::now();
-    pipe.launch(exe,cmd);
-    const double launchMs=elapsed(started);
+
     double decodeMs=0,feedMs=0;
     vector<int16_t> pixels(size_t(w)*h*3/2);
     vvencYUVBuffer frame{};
@@ -213,6 +270,18 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     const auto goal=llround(av_q2d(d.in.fps)*o.seconds);
     auto cancel=_wgetenv(L"VULKANVVC_CANCEL");
     auto check=[&]{require(!cancel||!*cancel||!fs::exists(cancel),"Cancelado");};
+    if(chunk){
+        auto next=[&]{return (!goal||d.n<goal)&&d.next(&frame);};
+        av2Segments(chunk,workers,mode,exe,dir,tmp,stats,pixels,goal,profile,next,check,command);
+        check();
+        if(profile)require(MoveFileW(stats.c_str(),result.c_str())!=0,"AV2 segment report publish");
+        require(MoveFileW(tmp.c_str(),o.dst.c_str())!=0,"AV2 segment output publish");
+        cout<<"SVT-AV2 | "<<d.n<<" frames | independent segments | IVF video only\n";
+        return VKCF_OK;
+    }
+    const auto started=Timer::now();
+    pipe.launch(exe,command(stats,tmp));
+    const double launchMs=elapsed(started);
     while(!goal||d.n<goal){
         auto t=Timer::now();
         bool ready=d.next(&frame);
@@ -235,52 +304,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     check();
     nlohmann::json j;
     {ifstream report(stats);report>>j;}
-    require(j.at("schema")==2 && j.at("mode")==mode,"AV2 profile");
-    cout<<"HME | "<<j.at("gpu")<<" | gpu_regions="<<j.at("gpu_regions")
-        <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
-        <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
-    require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
-    const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48||mode==50||mode==51;
-    if(mode>=44){
-        require(j.contains("cdef_gpu")&&j.at("cdef_gpu").at("used")>0&&j.at("cdef_gpu").at("errors")==0,"Missing or invalid CDEF results");
-        if(mode>=47)require(j.at("cdef_gpu").at("luma_scores")>0&&j.at("cdef_gpu").at("luma_errors")==0,"No reliable CDEF luma scores");
-        if(mode>=50)require(j.at("cdef_gpu").at("chroma_scores")>0&&j.at("cdef_gpu").at("chroma_errors")==0,"Missing CDEF chroma scores");
-        cout<<"AV2 CDEF | "<<j.at("cdef_gpu").dump()<<endl;
-    }
-    if(mode>=20&&!isolatedCdef){
-        require(j.contains("open_me")&&j.at("open_me").at("frames")>0,"Missing Vulkan ME results");
-        const auto& me=j.at("open_me");
-        require(me.at("pending")==0,"Unconsumed Vulkan ME tables");
-        if(mode>=39){
-            require(me.at("probe_costs")>0,"Missing subpel costs");
-            if(mode==41)require(me.at("probe_checked")>0&&me.at("probe_errors")==0,"Subpel audit");
-        }else if(mode>=34&&mode<=36){
-            require(me.at("direction_costs")>0,"No direction costs");
-            if(mode==36)require(me.at("directions_checked")>0&&me.at("direction_errors")==0,"Direction audit");
-        }else if(mode>=31&&mode<=33){
-            require(me.at("pair_costs")>0,"No compound predictions");
-            if(mode==33)require(me.at("pairs_checked")>0&&me.at("pair_differences")==0,"Pair audit");
-        }
-        if(mode==20||mode==27||mode==30||mode==33||mode==36||mode==41)require(me.at("checked")>0&&me.at("differences")==0&&me.at("tree_checked")>0&&
-                             me.at("tree_differences")==0,"Incomplete ME audit");
-        else require(me.at("accepted")>0,"No Vulkan ME consumed");
-        cout<<"AV2 open ME | "<<me.dump()<<endl;
-    }
-    if(mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57){
-        require(j.contains("tf_gpu")&&j.at("tf_gpu").at("calls")>0,"No GPU temporal results");
-        if(mode==15||mode==30)require(j.at("tf_gpu").at("checked")>0&&j.at("tf_gpu").at("differences")==0,"Incomplete temporal audit");
-        cout<<"AV2 temporal | "<<j.at("tf_gpu").dump()<<endl;
-    }
-    if(mode>=9&&!isolatedCdef){
-        require(j.contains("gdf")&&j.at("gdf").at("units")>0,"No GPU GDF results");
-        if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");
-        cout<<"GDF | "<<j.at("gdf").dump()<<endl;
-    }
-    if((mode>=4&&mode<=8)||(mode>=11&&mode!=21&&!isolatedCdef)){
-        require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
-        if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
-        cout<<"AV2 field | "<<j.at("field").dump()<<endl;
-    }
+    validateAv2(j,mode);
     if(profile){
         auto& h=j["host_timing"];
         h={{"launch_ms",launchMs},{"decode_ms",decodeMs},{"feed_ms",feedMs},

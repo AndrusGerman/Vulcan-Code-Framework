@@ -192,3 +192,21 @@ SVT consulta estas propuestas antes de generar una predicción simple en PD1 par
 En el perfil `auditar-precision` se contrastan tanto las máscaras como las siete entradas de cada región auditada. La prueba pequeña verificó 6 930 posiciones y la muestra de 48 imágenes 4K verificó 87 514, incluidas entradas de borde. Los contadores de error fueron cero y ambos vídeos coincidieron con sus controles CPU. En 4K se comprobaron también los parámetros de color y masterización y se decodificaron las imágenes mostradas. Con anclas-flujo se descartaron 198 823 predicciones en esta escena. La superficie total del grupo inter simple en PD1 bajó de 7 555 889 088 a 6 032 507 584 muestras frente a flujo-yuv. El vídeo aumentó un 7,89 % sobre CPU y perdió 0,76 VMAF. Las pruebas de velocidad se realizan aparte, sin el perfilador detallado.
 
 El resumen del banco incluye los extremos de aceleración por ronda y `times.csv` informa de las lecturas válidas y descartadas de nvidia-smi. Las ausencias de telemetría no se contabilizan como utilización cero.
+
+## 2.31 · Codificación simultánea por segmentos
+
+La CLI AV2 admite `--lote N --sesiones P`. N indica cuadros por segmento (mínimo 16) y P limita las sesiones independientes de SVT-AV2 a un valor entre 1 y 4. Sin `--lote`, la ruta de una sola secuencia mantiene el comportamiento previo. El ensamblado genera vídeo IVF. Los puntos de corte introducen nuevos cuadros clave y pueden aumentar el tamaño.
+
+Un solo decodificador entrega los cuadros en orden. El coordinador cierra la entrada de cada proceso en cuanto dispone de 16 cuadros para el siguiente. Un tramo final más corto se envía al proceso anterior. Si falta memoria disponible para iniciar otra sesión, recoge primero la más antigua. Cada proceso tiene un estado de codificación propio, con un dispositivo y búferes Vulkan propios en los perfiles acelerados. La espera que aparece en el perfil incluye el trabajo que están terminando los codificadores.
+
+El ensamblador comprueba las cabeceras, la secuencia de marcas de tiempo, la longitud de los paquetes, las salidas de los procesos y las comprobaciones habituales de cada perfil. Al combinar los segmentos incrementa la marca de presentación por el número de cuadros de entrada anteriores. El campo de recuento IVF suma los paquetes reales emitidos. Un paquete puede producir más de un cuadro. La salida se publica al terminar la secuencia. Con `--perfil` el informe de segmentos usa el esquema 3, con los perfiles del esquema 2 bajo `segments[].metrics`.
+
+Ejemplo de comparación en PowerShell desde la raíz de la copia compilada, con una muestra 4K de al menos 96 cuadros HDR10 y las rutas de AVM y FFmpeg configuradas.
+
+```powershell
+./benchmarks/av2-segments.ps1 -Source ./action96.mkv -OutputDir ./bench231 -Decoder $decoder -FFmpeg $ffmpeg -Mode anclas -Crf 130 -CandidateCrf 132 -Lp 0 -Chunk 48 -Workers @(1,2) -Rounds 2 -PQ -Nvidia
+```
+
+El banco confirma el solapamiento de los intervalos de vida de los procesos, los mismos cortes y la igualdad de SHA-256 para cada perfil al cambiar el número de sesiones. Se decodifica un archivo de cada perfil para medir la calidad. `speedupVsSameWorkers` compara con CPU SIMD usando el mismo número de sesiones. `speedupVsOwnSerial` mide cuánto gana el mismo modo al paralelizarlo. Para evaluar la meta final se necesita comparar también con la mejor configuración CPU y con la calidad y tamaño de una única secuencia sin cortes.
+
+En una muestra de dimensiones no múltiplo de 64, tres segmentos de 16 cuadros, procesados con una y dos sesiones, produjeron un IVF idéntico al ensamblado de referencia y 48 cuadros decodificados. Con 55 cuadros se validaron cortes de 16, 16 y 23. Pasaron los ensayos con una, dos y tres sesiones y las siete pruebas CTest. El cambio de sesiones conservó los bytes por perfil, aunque la diferencia de VMAF entre CPU a CRF 130 y anclas a CRF 132 en esa prueba de dimensiones fue de −3,64.
