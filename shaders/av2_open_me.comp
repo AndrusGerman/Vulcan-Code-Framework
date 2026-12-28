@@ -202,8 +202,17 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
         uint mask=0,minimum=65535;
         uint scores[7];
         for(uint a=0;a<p.refs;a++){
-            uint full=phaseSad[a*9],best=full;
-            for(uint k=1;k<9;k++)best=min(best,phaseSad[a*9+k]);
+            uint full=phaseSad[a*9],best=full,phase=0;
+            for(uint k=1;k<9;k++)if(phaseSad[a*9+k]<best){best=phaseSad[a*9+k];phase=k;}
+            if(p.tree==7){
+                const ivec2 sub[9]=ivec2[9](ivec2(0),ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1),
+                    ivec2(-1,-1),ivec2(1,-1),ivec2(-1,1),ivec2(1,1));
+                uint rec=outData[start+85*a];
+                ivec2 mv=8*ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6))+4*sub[phase];
+                uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
+                uint tileId=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+                outData[dest+tiles+6*tileId+a]=uint(256+mv.x)|(uint(256+mv.y)<<9)|(min(best,16383u)<<18);
+            }
             if(full<=1024 && full-best<=8+full/32)mask|=1u<<a;
             if(full<=1792 && full-best<=16+full/16)mask|=1u<<(8+a);
             scores[a]=best;
@@ -228,12 +237,20 @@ void makePairs(){
     uvec2 tile=gl_WorkGroupID.xy;
     uint nx=p.w/64,ny=p.h/64;
     uint dest=nx*ny*p.refs*85+((p.w+15)/16)*((p.h+15)/16)+tile.y*gl_NumWorkGroups.x+tile.x;
+    if(p.tree==7){
+        // Seven fixed slots per tile. Mark unused references and partial
+        // edge tiles invalid before publishing the table to SVT.
+        uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
+        uint tileId=tile.y*gl_NumWorkGroups.x+tile.x;
+        if(lane==0)for(uint a=(tile.x>=nx||tile.y>=ny)?0u:p.refs;a<7;a++)
+            outData[dest+tiles+6*tileId+a]=0xffffffffu;
+    }
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0)outData[dest]=0;
         return;
     }
     uint start=(tile.y*nx+tile.x)*p.refs*85;
-    if(p.tree==6){probeSubpel(ivec2(tile),start,dest);return;}
+    if(p.tree==6||p.tree==7){probeSubpel(ivec2(tile),start,dest);return;}
     for(uint i=lane;i<256;i+=128){
         ivec2 xy=ivec2(tile*64+uvec2(i%16,i/16)*4+2);
         pairPixels[7*256+i]=load8(p.base,xy);
@@ -280,7 +297,7 @@ void makePairs(){
     }
 }
 void main(){
-    if(p.tree==4||p.tree==5||p.tree==6){makePairs();return;}
+    if(p.tree>=4){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

@@ -70,6 +70,7 @@ struct Session {
     Counter meBlocks{0},meRefs{0},accepted{0},rejected{0},meSegments{0};
     Counter angularBlocks{0},angularRejected{0};
     Counter pairBlocks{0},pairRejected{0},singleRejected{0};
+    Counter farRejected{0};
     Counter rankGroups{0},weakRejected{0},stationaryRejected{0},rankPixels{0};
     Counter refinementsSaved{0},restoredTrees{0},guidedBlocks{0},refDrops{0},intraDrops{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
@@ -93,7 +94,7 @@ struct Session {
     static int fieldRoute(int m){
         switch(m){
         case 44:case 45:case 47:case 48:case 50:case 51:return 0;
-        case 46:case 49:case 52:case 53:case 54:case 55:case 29:return 26;
+        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 29:return 26;
         case 28:return 22;
         case 30:case 33:case 36:case 41:return 27;
         default:return m>=31&&m<=43?26:m;
@@ -102,7 +103,7 @@ struct Session {
     Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){}
     bool combinedCdef()const{return mode>=44&&route==26;}
     bool auditCdef()const{return mode==45||mode==48||mode==51;}
-    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55;}
+    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57;}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
@@ -158,7 +159,8 @@ struct Session {
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},{"segments",meSegments.load()},
                 {"probe_costs",open->probeCosts},{"probe_checked",open->probeChecks},{"probe_errors",open->probeErrors},
-                {"rank_groups",rankGroups.load()},{"rank_weak",weakRejected.load()},{"rank_stationary",stationaryRejected.load()},
+                {"anchors",open->anchors},{"anchors_checked",open->anchorChecks},{"anchor_errors",open->anchorErrors},
+                {"rank_far",farRejected.load()},{"rank_groups",rankGroups.load()},{"rank_weak",weakRejected.load()},{"rank_stationary",stationaryRejected.load()},
                 {"rank_pixels",rankPixels.load()},{"refinements_saved",refinementsSaved.load()},{"direction_costs",open->dirCosts},{"directions_checked",open->dirChecks},{"direction_errors",open->dirErrors},
                 {"angular_blocks",angularBlocks.load()},{"angular_rejected",angularRejected.load()},
                 {"pair_costs",open->compoundCount},{"pairs_checked",open->compoundChecked},
@@ -226,7 +228,7 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>55)return 0;
+    if(!s||s->mode<44||s->mode>57)return 0;
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
@@ -362,9 +364,12 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto prior=s->open->treeChecks,errors=s->open->treeErrors;
         auto pairChecks=s->open->compoundChecked,pairErrors=s->open->compoundErrors;
         auto dirChecks=s->open->dirChecks,dirErrors=s->open->dirErrors;
+        auto anchors=s->open->anchorChecks,anchorErrors=s->open->anchorErrors;
         auto probes=s->open->probeChecks,probeErrors=s->open->probeErrors;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
-                     tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39);
+                     tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
+                     s->mode==41||s->mode>=56);
+        s->checks+=s->open->anchorChecks-anchors;s->errors+=s->open->anchorErrors-anchorErrors;
         s->checks+=s->open->probeChecks-probes;s->errors+=s->open->probeErrors-probeErrors;
         s->checks+=s->open->dirChecks-dirChecks;s->errors+=s->open->dirErrors-dirErrors;
         s->checks+=s->open->compoundChecked-pairChecks;s->errors+=s->open->compoundErrors-pairErrors;
@@ -551,6 +556,12 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+void vkcf_av2_far(void* opaque,unsigned count,uint64_t pixels){
+    if(!opaque)return;
+    auto& s=*static_cast<Session*>(opaque);
+    s.farRejected.fetch_add(count,std::memory_order_relaxed);
+    s.rankPixels.fetch_add(pixels,std::memory_order_relaxed);
 }
 void vkcf_av2_admitted(void* opaque,unsigned weak,unsigned stationary,uint64_t pixels){
     if(!opaque)return;

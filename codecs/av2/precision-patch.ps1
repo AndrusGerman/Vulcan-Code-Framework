@@ -8,7 +8,7 @@ static unsigned vkcf_precision_mask(PictureControlSet* pcs, ModeDecisionContext*
     const PictureParentControlSet* owner=pcs->ppcs;
     unsigned mode=owner->vkcf_level;
     if(mode==42 || mode==43)mode=40;
-    if(mode==54 || mode==55)mode=39;
+    if(mode>=54 && mode<=57)mode=39;
     if((mode!=39 && mode!=40) || ctx->pd_pass!=PD_PASS_1 || ctx->num_total_refs_md>7 ||
        (!owner->is_highest_layer && (mode==39 || owner->temporal_layer_index<2)))return 0;
     const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y;

@@ -48,7 +48,7 @@ Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx-
 '@
 Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     unsigned vkcf_vector_class=0, vkcf_keep_refs=0;
-    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32 || pcs->ppcs->vkcf_level==34 || pcs->ppcs->vkcf_level==35 || pcs->ppcs->vkcf_level==37 || pcs->ppcs->vkcf_level==38 || (pcs->ppcs->vkcf_level>=39 && pcs->ppcs->vkcf_level<=43) || pcs->ppcs->vkcf_level==54 || pcs->ppcs->vkcf_level==55)?26:pcs->ppcs->vkcf_level;
+    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32 || pcs->ppcs->vkcf_level==34 || pcs->ppcs->vkcf_level==35 || pcs->ppcs->vkcf_level==37 || pcs->ppcs->vkcf_level==38 || (pcs->ppcs->vkcf_level>=39 && pcs->ppcs->vkcf_level<=43) || (pcs->ppcs->vkcf_level>=54 && pcs->ppcs->vkcf_level<=57))?26:pcs->ppcs->vkcf_level;
     const bool vkcf_guided=vkcf_profile==25 || vkcf_profile==26;
     const bool vkcf_fast_layer=pcs->ppcs->is_highest_layer || (vkcf_profile==26 && pcs->ppcs->temporal_layer_index>=2);
     if((vkcf_profile==18 || vkcf_profile==19 || vkcf_guided) && ctx->pd_pass==PD_PASS_1 && !skip_me &&
@@ -224,11 +224,11 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
     // Check every overlapping 64x64 region before mutating the SVT tree.
     // The GPU leaves the reference mask empty when prediction is unreliable.
     // Preserve full partition search on difficult reference pictures.
-    if(((p->vkcf_level>=37 && p->vkcf_level<=43) || p->vkcf_level==54 || p->vkcf_level==55) && !p->is_highest_layer) {
+    if(((p->vkcf_level>=37 && p->vkcf_level<=43) || (p->vkcf_level>=54 && p->vkcf_level<=57)) && !p->is_highest_layer) {
         for(unsigned row=y/64;row<=(y+sb_size-1)/64;row++)
             for(unsigned col=x/64;col<=(x+sb_size-1)/64;col++){
                 const uint32_t vote=sizes[4*row*pitch+4*col];
-                if(!(vote>>16) || ((p->vkcf_level==37 || p->vkcf_level==39 || p->vkcf_level==54 || p->vkcf_level==55) && !(vote&256u))){
+                if(!(vote>>16) || ((p->vkcf_level==37 || p->vkcf_level==39 || (p->vkcf_level>=54 && p->vkcf_level<=57)) && !(vote&256u))){
                     vkcf_av2_tree(p->scs->static_config.vkcf_session,UINT32_MAX);
                     return false;
                 }

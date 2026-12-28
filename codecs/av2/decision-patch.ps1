@@ -85,15 +85,20 @@ Update-Source $path '    //if pruning happened, update MDS1 count accordingly to
 Update-Source $path 'static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,' @'
 static uint32_t vkcf_admission(PictureControlSet* pcs, ModeDecisionContext* ctx){
     const PictureParentControlSet* p=pcs->ppcs;
-    if((p->vkcf_level!=54 && p->vkcf_level!=55) || ctx->pd_pass!=PD_PASS_1 ||
+    if((p->vkcf_level<54 || p->vkcf_level>57) || ctx->pd_pass!=PD_PASS_1 ||
        pcs->slice_type==I_SLICE || ctx->av2x->e_mbd.tree_type==CHROMA_PART ||
-       (!p->is_highest_layer && p->temporal_layer_index<2) ||
+       (p->vkcf_level<=55 && !p->is_highest_layer && p->temporal_layer_index<2) ||
        ctx->num_total_refs_md>7 || !p->vkcf_map ||
        (ctx->target_class!=CAND_CLASS_1 && ctx->target_class!=CAND_CLASS_2))return 0;
     const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y;
     const unsigned w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     if(w<16 || h<16 || x+w>p->vkcf_pitch*16 || y+h>p->vkcf_h*16)return 0;
     const unsigned pitch=(p->vkcf_pitch+3)/4;
+    if(p->vkcf_level>=56){
+        const unsigned tiles=pitch*((p->vkcf_h+3)/4);
+        if(8*tiles>p->vkcf_pitch*p->vkcf_h || w<32 || h<32)return 0;
+        return 0x80800000u;
+    }
     unsigned keep=0,common=0xff800000u;
     for(unsigned j=y/64;j<=(y+h-1)/64;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++){
         unsigned word=p->vkcf_map[j*pitch+i];
@@ -104,6 +109,24 @@ static uint32_t vkcf_admission(PictureControlSet* pcs, ModeDecisionContext* ctx)
     if(!keep || (!(common&0x800000u) && !p->is_highest_layer))return 0;
     return common|keep;
 }
+// Do not skip if any intersecting tile supports this motion, is partial,
+// or has unreliable PA motion. All vectors use eighth-pel units.
+static bool vkcf_far_vector(const PictureParentControlSet* p,const ModeDecisionContext* ctx,
+                            const MB_MODE_INFO* m,unsigned ref){
+    const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+    const unsigned pitch=(p->vkcf_pitch+3)/4,tiles=pitch*((p->vkcf_h+3)/4);
+    const int col=m->mv[0].as_mv.col,row=m->mv[0].as_mv.row;
+    const unsigned limit=p->is_highest_layer?1536:p->temporal_layer_index>=2?1024:512;
+    for(unsigned j=y/64;j<=(y+h-1)/64;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++){
+        unsigned value=p->vkcf_map[tiles+7*(j*pitch+i)+ref];
+        unsigned error=value>>18;
+        if(error>limit)return false;
+        int dx=(int)(value&511)-256-col,dy=(int)((value>>9)&511)-256-row;
+        int radius=error<=512?4:8;
+        if(abs(dx)<=radius && abs(dy)<=radius)return false;
+    }
+    return true;
+}
 static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,
 '@
 Update-Source $path '    uint32_t tot_processed_cand = 0;
@@ -111,7 +134,7 @@ Update-Source $path '    uint32_t tot_processed_cand = 0;
     for (uint8_t itr = 0; itr < tot_itr; itr++) {' @'
     uint32_t tot_processed_cand = 0;
     const uint32_t recommendation=vkcf_admission(pcs,ctx);
-    unsigned evaluated=0,stationary=0,weak_refs=0,easy=(recommendation>>23)&1;
+    unsigned evaluated=0,stationary=0,weak_refs=0,far_mv=0,easy=(recommendation>>23)&1;
     for (uint8_t itr = 0; itr < tot_itr; itr++) {
 '@
 Update-Source $path '            ModeDecisionCandidateBuffer* cand_bf = cand_bf_ptr_array_base[highest_cost_index];
@@ -122,7 +145,13 @@ Update-Source $path '            ModeDecisionCandidateBuffer* cand_bf = cand_bf_
                 if(a>=0 && a<ctx->num_total_refs_md && a<7 && is_inter_mode(m->mode) &&
                    !m->skip_mode && !is_tip_ref_frame(a) && m->mode!=WARPMV && m->ref_frame[1]==NONE_FRAME){
                     const unsigned bit=1u<<a;
-                    if(tot_processed_cand>=(easy?1u:2u)){
+                    if(pcs->ppcs->vkcf_level>=56){
+                        if(tot_processed_cand && ((evaluated&bit) || pcs->ppcs->is_highest_layer) &&
+                           vkcf_far_vector(pcs->ppcs,ctx,m,a)){
+                            far_mv++;
+                            continue;
+                        }
+                    }else if(tot_processed_cand>=(easy?1u:2u)){
                         if(!(recommendation&bit)){weak_refs++;continue;}
                         if((evaluated&bit) && ((recommendation>>24)&bit) && m->mv[0].as_int!=0){
                             stationary++;
@@ -136,6 +165,8 @@ Update-Source $path '            ModeDecisionCandidateBuffer* cand_bf = cand_bf_
             ModeDecisionCandidate*       cand = cand_bf->cand = &fast_candidate_array[cand_idx];
 '@
 Update-Source $path '    if(measure)for(unsigned group=0;group<6;group++)if(totals[group][0])' @'
+    if(far_mv)vkcf_av2_far(profile_owner,far_mv,
+        (uint64_t)far_mv*ctx->blk_geom->bwidth*ctx->blk_geom->bheight);
     if(recommendation)vkcf_av2_admitted(profile_owner,weak_refs,stationary,
         (uint64_t)(weak_refs+stationary)*ctx->blk_geom->bwidth*ctx->blk_geom->bheight);
     if(measure)for(unsigned group=0;group<6;group++)if(totals[group][0])

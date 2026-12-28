@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+((w+63)/64)*((h+63)/64))*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+8*((w+63)/64)*((h+63)/64))*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -180,13 +180,15 @@ struct OpenMe {
     }
     uint64_t compoundCount=0,compoundChecked=0,compoundErrors=0;
     // Reconstruct the ranked sets independently from the uncompressed planes.
-    uint64_t probeCosts=0,probeChecks=0,probeErrors=0;
-    void auditPrecision(const MotionTable& table,const VkcfMePlane* pic,const uint32_t* masks,unsigned w,unsigned h){
+    uint64_t probeCosts=0,probeChecks=0,probeErrors=0,anchorChecks=0,anchorErrors=0,anchors=0;
+    void auditPrecision(const MotionTable& table,const VkcfMePlane* pic,const uint32_t* masks,unsigned w,unsigned h,bool vectors){
         unsigned pitch=(w+63)/64;
         for(unsigned y=0;y<(h+63)/64;y++)for(unsigned x=0;x<pitch;x++){
             auto block=table.block(x,y);
             if(block && w*h>512*512 && x && y && x+1<table.nx && y+1<table.ny && (y*pitch+x)%79)continue;
             unsigned expected=0,minimum=65535,scores[7]{};
+            uint32_t expectedAnchor[7];
+            std::fill_n(expectedAnchor,7,UINT32_MAX);
             if(block)for(unsigned r=0;r<table.refs;r++){
                 auto mv=MotionTable::vectorBits(block[r*85]);
                 int dx=int(mv&65535u),dy=int(mv>>16);
@@ -197,7 +199,11 @@ struct OpenMe {
                     return int(plane.data[std::clamp(j,0,int(h)-1)*plane.stride+std::clamp(i,0,int(w)-1)]);
                 };
                 unsigned best=UINT32_MAX,full=0;
-                for(int b=-1;b<=1;b++)for(int a=-1;a<=1;a++){
+                int shiftX=0,shiftY=0;
+                // Tie order agrees with full, horizontal, vertical, diagonal.
+                for(int k=0;k<9;k++){
+                    const int a=k==1||k==5||k==7?-1:k==2||k==6||k==8?1:0;
+                    const int b=k==3||k==5||k==6?-1:k==4||k==7||k==8?1:0;
                     unsigned sum=0;
                     for(int j=2;j<64;j+=4)for(int i=2;i<64;i+=4){
                         int px=int(x)*64+i,py=int(y)*64+j;
@@ -205,9 +211,11 @@ struct OpenMe {
                         int prediction=(value(u,t)+value(u+a,t)+value(u,t+b)+value(u+a,t+b)+2)/4;
                         sum+=std::abs(v-prediction);
                     }
-                    best=std::min(best,sum);
+                    if(sum<best){best=sum;shiftX=a;shiftY=b;}
                     if(!a&&!b)full=sum;
                 }
+                expectedAnchor[r]=unsigned(256+dx*8+shiftX*4)|
+                    (unsigned(256+dy*8+shiftY*4)<<9)|(std::min(16383u,best)<<18);
                 if(full<=1024 && full-best<=8+full/32)expected|=1u<<r;
                 if(full<=1792 && full-best<=16+full/16)expected|=1u<<(8+r);
                 scores[r]=best;
@@ -220,6 +228,10 @@ struct OpenMe {
                 if(minimum<=512)expected|=1u<<23;
                 for(unsigned r=0;r<table.refs;r++)
                     if(scores[r]<=minimum+minimum/8+40)expected|=1u<<(16+r);
+            }
+            if(vectors)for(unsigned r=0;r<7;r++){
+                ++anchorChecks;
+                anchorErrors+=masks[pitch*((h+63)/64)+7*(y*pitch+x)+r]!=expectedAnchor[r];
             }
             ++probeChecks;
             probeErrors+=masks[y*pitch+x]!=expected;
@@ -267,7 +279,9 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors){
+        const unsigned tiles=((w+63)/64)*((h+63)/64);
+        vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
         auto copy=[&](uint8_t* out,const VkcfMePlane& in){
@@ -319,7 +333,7 @@ struct OpenMe {
             if(proposals){
                 // Both readers depend on the original search barrier. The
                 // disjoint output slices need no dependency on each other.
-                pc.tree=probe?6:angular?5:4;
+                pc.tree=vectors?7:probe?6:angular?5:4;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
             }
@@ -330,7 +344,8 @@ struct OpenMe {
             unsigned cells=((w+15)/16)*((h+15)/16);
             std::memcpy(decisions,map,cells*4);
             if(proposals){
-                std::memcpy(proposals,map+cells,((w+63)/64)*((h+63)/64)*4);
+                std::memcpy(proposals,map+cells,tiles*(vectors?8:1)*4);
+                if(vectors)anchors+=uint64_t(table.nx)*table.ny*table.refs;
                 if(probe)probeCosts+=uint64_t(table.nx)*table.ny*9*table.refs;
                 else if(angular)dirCosts+=uint64_t(table.nx)*table.ny*8;
                 else compoundCount+=uint64_t(table.nx)*table.ny*table.refs*(table.refs-1)/2;
@@ -341,7 +356,7 @@ struct OpenMe {
         if(check){
             audit(table,planes,int(w),int(h));
             if(tree)auditTree(table,decisions,w,h,tree,planes[0]);
-            if(probe)auditPrecision(table,planes,proposals,w,h);
+            if(probe)auditPrecision(table,planes,proposals,w,h,vectors);
             else if(angular)auditDirections(planes[0],proposals,w,h);
             else if(proposals)auditPairs(table,planes,proposals,w,h);
         }
