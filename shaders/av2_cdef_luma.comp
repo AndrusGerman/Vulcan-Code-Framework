@@ -6,7 +6,9 @@ layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
 layout(set=0,binding=1,std430) buffer Dst { uint result[]; };
 layout(push_constant) uniform PC { uint base,width,total,shift,height,mask,damping; } p;
 shared int tile[144];
-shared uint partial[640];
+
+// An odd pitch avoids collisions across shared-memory banks in the reduction.
+shared uint partial[10*65];
 const int primary[5]=int[5](0,2,4,8,14);
 const int tap1[8]=int[8](-11,1,1,1,13,12,12,12);
 const int tap2[8]=int[8](-22,-10,2,14,26,25,24,23);
@@ -24,6 +26,20 @@ int diff(int offset,int pos,int strength,int damp,inout int lo,inout int hi){
 int both(int offset,int pos,int strength,int damp,inout int lo,inout int hi){
     int first=diff(offset,pos,strength,damp,lo,hi);
     return first+diff(-offset,pos,strength,damp,lo,hi);
+}
+
+int secondary(int d,int pos,int strength,int damp,inout int lo,inout int hi){
+    int a=(d+2)&7,b=(d+6)&7;
+    int sum=2*both(tap1[a],pos,strength,damp,lo,hi);
+    sum+=both(tap2[a],pos,strength,damp,lo,hi);
+    sum+=2*both(tap1[b],pos,strength,damp,lo,hi);
+    sum+=both(tap2[b],pos,strength,damp,lo,hi);
+    return sum;
+}
+int rounded(int v,int sum){return v+((8+sum-int(sum<0))>>4);}
+void record(uint k,uint lane,int delta){
+    uint sse=uint(delta*delta);
+    partial[k*65+lane]=sse;
 }
 void main(){
     uint lane=gl_LocalInvocationIndex;
@@ -43,36 +59,45 @@ void main(){
     int damping=int(p.damping+p.shift);
     barrier();
     int v=tile[pos];
-    for(uint g=0;g<10;g++){
-        if((p.mask&(1u<<g))==0)continue;
-        int level=primary[g/2]<<p.shift;
-        int pri=variance!=0?(level*factor+8)>>4:0;
-        int sec=int(g&1)<<(p.shift+1);
-        int d=level>0?direction:0;
-        int low=v,high=v,accum=0;
+
+    if((p.mask&1u)!=0)record(0,lane,v-orig);
+    int sec=2<<p.shift;
+    int sd=max(0,damping-findMSB(sec));
+    if((p.mask&2u)!=0){
+        int low=v,high=v;
+        int s=secondary(0,pos,sec,sd,low,high);
+        record(1,lane,rounded(v,s)-orig);
+    }
+    // Every nonzero primary level uses the same secondary direction.
+    int lowSec=v,highSec=v,secSum=0;
+    if((p.mask&0x2a8u)!=0)
+        secSum=secondary(direction,pos,sec,sd,lowSec,highSec);
+    for(uint i=1;i<5;i++){
+        uint k=i*2,m=(p.mask>>k)&3;
+        if(m==0)continue;
+        int pri=variance!=0?((primary[i]<<p.shift)*factor+8)>>4:0;
+        int low=lowSec,high=highSec,accum=0;
         if(pri!=0){
             int damp=max(0,damping-findMSB(pri));
             int tap=(pri>>p.shift)&1;
-            accum+=(4-tap)*both(tap1[d],pos,pri,damp,low,high);
-            accum+=(2+tap)*both(tap2[d],pos,pri,damp,low,high);
+            accum+=(4-tap)*both(tap1[direction],pos,pri,damp,low,high);
+            accum+=(2+tap)*both(tap2[direction],pos,pri,damp,low,high);
         }
-        if(sec!=0){
-            int damp=max(0,damping-findMSB(sec));
-            for(int i=2;i<=6;i+=4){
-                int s=(d+i)&7;
-                accum+=2*both(tap1[s],pos,sec,damp,low,high);
-                accum+=both(tap2[s],pos,sec,damp,low,high);
-            }
+        if((m&1u)!=0)record(k,lane,rounded(v,accum)-orig);
+        if((m&2u)!=0){
+            int filtered=rounded(v,accum+secSum);
+            if(pri!=0)filtered=clamp(filtered,low,high);
+            record(k+1,lane,filtered-orig);
         }
-        int outVal=v+((8+accum-int(accum<0))>>4);
-        if(pri!=0 && sec!=0)outVal=clamp(outVal,low,high);
-        int delta=outVal-orig;
-        partial[g*64+lane]=uint(delta*delta);
     }
     barrier();
-    if(lane<10 && (p.mask&(1u<<lane))!=0){
+    if(lane<10){
         uint error=0;
-        for(uint i=0;i<64;i++)error+=partial[lane*64+i];
+        if((p.mask&(1u<<lane))!=0){
+            for(uint i=0;i<64;i++)error+=partial[65*lane+i];
+        }
+        // Write the entire row to mapped host memory, including disabled
+        // trials. Sparse PCIe writes can dominate the cost of this pass.
         result[p.total+10*id+lane]=error;
     }
 }
