@@ -2,9 +2,43 @@
 #define WIN32_LEAN_AND_MEAN
 #include "media.hpp"
 #include <windows.h>
+#include <sstream>
 #include <vkcf/vkcf.h>
 #include <nlohmann/json.hpp>
 namespace {
+// AV2 ST 2086 uses G/B/R order with chromaticity in 1/50000
+// and luminance in 1/10000 cd/m2. Never supply invented values.
+wstring pqOptions(const AVCodecParameters& v){
+    require(v.field_order==AV_FIELD_PROGRESSIVE||v.field_order==AV_FIELD_UNKNOWN,"Interlaced PQ is unsupported");
+    wostringstream opts;
+    opts<<L" -vkcf_pq 1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv"
+        <<hex<<setfill(L'0');
+    auto put=[&](AVRational r,unsigned scale,unsigned digits){
+        require(r.den>0&&r.num>=0,"Bad HDR rational");
+        uint64_t val=(uint64_t(r.num)*scale+r.den/2)/r.den;
+        require(val<(uint64_t(1)<<(4*digits)),"HDR field overflow");
+        opts<<setw(digits)<<val;
+    };
+    for(int i=0;i<v.nb_coded_side_data;i++){
+        auto& sd=v.coded_side_data[i];
+        if(sd.type==AV_PKT_DATA_MASTERING_DISPLAY_METADATA){
+            require(sd.size>=sizeof(AVMasteringDisplayMetadata),"Short mastering metadata");
+            const auto& m=*reinterpret_cast<const AVMasteringDisplayMetadata*>(sd.data);
+            require(m.has_primaries&&m.has_luminance,"Incomplete mastering display");
+            opts<<L" -vkcf_mdcv ";
+            for(int c:{1,2,0})for(int xy:{0,1})put(m.display_primaries[c][xy],50000,4);
+            for(int xy:{0,1})put(m.white_point[xy],50000,4);
+            put(m.max_luminance,10000,8);
+            put(m.min_luminance,10000,8);
+        }else if(sd.type==AV_PKT_DATA_CONTENT_LIGHT_LEVEL){
+            require(sd.size>=sizeof(AVContentLightMetadata),"Short content light metadata");
+            const auto& l=*reinterpret_cast<const AVContentLightMetadata*>(sd.data);
+            require(l.MaxCLL<=65535&&l.MaxFALL<=65535,"HDR light level overflow");
+            opts<<L" -vkcf_cll "<<setw(4)<<l.MaxCLL<<setw(4)<<l.MaxFALL;
+        }
+    }
+    return opts.str();
+}
 struct Pipe {
     HANDLE input=nullptr,output=nullptr,process=nullptr;
     void finish(){
@@ -105,8 +139,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
              d.in.v->codecpar->color_space==AVCOL_SPC_BT2020_NCL &&
              d.in.v->codecpar->color_range==AVCOL_RANGE_MPEG),"AV2 requires SDR or limited-range BT.2020 PQ");
     const bool pq=d.in.v->codecpar->color_trc==AVCOL_TRC_SMPTE2084;
-    const wstring color=pq?L" -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv":L"";
-    if(pq)cerr<<"AV2 IVF: PQ samples, HDR mastering side data requires a separate container.\n";
+    const wstring color=pq?pqOptions(*d.in.v->codecpar):L"";
+    if(pq)wcout<<L"AV2 PQ"<<color<<endl;
     fs::create_directories(o.dst.parent_path());
     struct Temp {
         fs::path dir;

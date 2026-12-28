@@ -1,4 +1,4 @@
-# AV2 en Vulkan · rama experimental 2.9
+# AV2 en Vulkan · rama experimental 2.11
 
 El ejecutable de la CLI, la DLL, la biblioteca SVT y la compilación personalizada de FFmpeg se versionan juntos. Recompila con `build.ps1` y `build-ffmpeg.ps1` antes de usar estos perfiles. Los primeros cuatro modos y los controles actuales de Studio siguen disponibles.
 
@@ -23,6 +23,8 @@ La GPU recibe los coeficientes del modelo GDF que seleccionó SVT. Se validan la
 
 El shader de GDF procesa unidades con borde de seis píxeles y reduce errores en grupos de 16×16. Los resultados parciales caben en 32 bits sin signo para muestras de diez bits. La acumulación por región usa 64 bits en CPU. El búfer persistente admite 2.048 unidades, suficientes para un fotograma 3840×2160 con la división habitual. Una cerca protege la reutilización. El preanálisis y GDF comparten la cola y los descriptores en los modos combinados. Los costes acumulados de los hilos se solapan.
 
+Los perfiles `vector` y `vector-rapido` contrastan en GPU el error de movimiento nulo y el de la mejor posición entera en grupos de 64×64. Las marcas de estabilidad limitan algunos refinamientos inter en la capa temporal superior. Son experimentales. Comparar siempre sus resultados con `macro` y CPU.
+
 ### Comprobación del filtro temporal
 
 `--modo auditar-temporal` conserva el filtrado de SVT y ejecuta en paralelo lógico la versión experimental. Compara los vectores, costes y píxeles producidos por el shader con una implementación escalar del mismo algoritmo. Revisa todos los bloques en imágenes de hasta 262.144 píxeles. En imágenes mayores revisa el perímetro y un bloque de cada 61 del interior. El contador `tf_gpu.checked` incluye las comparaciones de vectores y muestras. El banco exige además que el IVF de auditoría coincida byte por byte con CPU. Esta comprobación valida la implementación del shader. La calidad del algoritmo alternativo se mide por separado con `--modo temporal`.
@@ -39,7 +41,13 @@ Usa un clip de duración conocida y una carpeta de resultados nueva por ejecuci�
 
 Con `-PQ` el PSNR se mide a resolución nativa. Para VMAF el banco convierte ambos vídeos a SDR 1080p con la misma curva. Este resultado es una aproximación a la calidad perceptual y no valida la reproducción HDR. El registro de NVIDIA corresponde al dispositivo 0 completo, incluidas otras aplicaciones. La velocidad se calcula con el total de fotogramas entre el total de segundos. Una mejora del 100 % requiere un cociente de al menos 2.
 
-La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La versión fijada de SVT carece de escritura de metadatos de masterización HDR. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
+La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La integración de FFmpeg añade los metadatos estáticos de color a la salida PQ de SVT. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
+
+## Color en AV2
+
+La ruta de la CLI para PQ genera una unidad de interpretación de contenido con primarias BT.2020, transferencia PQ, matriz BT.2020 no constante y rango limitado. El adaptador de FFmpeg la inserta después de la cabecera de secuencia y antes de la imagen clave cerrada. Cuando existen datos de pista completos añade los valores estáticos de masterización y nivel de luz mediante unidades de metadatos cortas. Se utiliza el orden verde, azul y rojo y las escalas que define la [especificación AV2, sección 6.16.6](https://av2.aomedia.org/v1.0.0/index.html#metadata-high-dynamic-range-mastering-display-color-volume-semantics). No se transfieren Dolby Vision ni metadatos dinámicos. El soporte se limita a imágenes progresivas de una sola capa. Los clips de prueba solo contienen vídeo.
+
+Para validar la salida, compila `benchmarks/av2-color.cpp` con las cabeceras y la biblioteca estática del decodificador AVM. Ejecuta `av2-color.exe archivo.ivf [mdcv_hex]`. El valor opcional contiene los 24 bytes de la pantalla de masterización que se esperan de la fuente en hexadecimal minúsculo. El comprobador recorre las imágenes mostradas, valida la profundidad de bits, el rango y la terna CICP 9/16/9. Si se indica el valor de masterización, también exige su presencia y coincidencia. Compara el recuento de salida con el original y verifica los píxeles con `avmdec --rawvideo --md5 --output-bit-depth=10`.
 
 ## Comparación entre escenas
 
