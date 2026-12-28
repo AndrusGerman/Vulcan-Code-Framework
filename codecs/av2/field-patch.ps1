@@ -42,11 +42,43 @@ Update-Source "$f/product_coding_loop.c" 'static void md_encode_block(PictureCon
 #include "vkcf_hooks.h"
 static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,
 '@
+Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx->md_pme_ctrls.enabled;' @'
+        ctx->updated_enable_pme = ctx->md_pme_ctrls.enabled;
+        if(vkcf_vector_class)ctx->updated_enable_pme = false;
+'@
+Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
+    unsigned vkcf_vector_class=0;
+    if(pcs->ppcs->vkcf_level>=18 && ctx->pd_pass==PD_PASS_1 && !skip_me &&
+       pcs->slice_type!=I_SLICE && !intra_region_blk && pcs->ppcs->is_highest_layer &&
+       pc_tree->tree_type!=CHROMA_PART){
+        const PictureParentControlSet* owner=pcs->ppcs;
+        const unsigned x=(unsigned)ctx->blk_org_x,y=(unsigned)ctx->blk_org_y;
+        const unsigned w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+        const unsigned pitch=owner->vkcf_pitch, rows=owner->vkcf_h;
+        if(w>=16 && h>=16 && x/16<pitch && y/16<rows && x+w<=pitch*16 && y+h<=rows*16){
+            unsigned flags=3;
+            for(unsigned j=y/64;j<=(y+h-1)/64 && flags;j++)
+                for(unsigned i=x/64;i<=(x+w-1)/64 && flags;i++)
+                    flags &= owner->vkcf_map[rows*pitch+j*4*pitch+i*4]>>8;
+            vkcf_vector_class=owner->vkcf_level==18 ? (flags&2) : flags;
+        }
+    }
+    if (pcs->slice_type != I_SLICE && !skip_me) {
+'@
+Update-Source "$f/product_coding_loop.c" '        read_refine_me_mvs(pcs, ctx);' @'
+        const MdSubPelSearchCtrls original_search=ctx->md_subpel_me_ctrls;
+        if(vkcf_vector_class&2)ctx->md_subpel_me_ctrls.max_precision=FULL_PEL;
+        read_refine_me_mvs(pcs, ctx);
+        ctx->md_subpel_me_ctrls=original_search;
+'@
+Update-Source "$f/product_coding_loop.c" '            if (ctx->md_subpel_me_ctrls.enabled && ctx->md_subpel_me_ctrls.skip_pruned_refs) {' @'
+            if (!(vkcf_vector_class&2) && ctx->md_subpel_me_ctrls.enabled && ctx->md_subpel_me_ctrls.skip_pruned_refs) {
+'@
 Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
     set_md_stage_counts(pcs, ctx);
     const PictureParentControlSet* owner_vkcf=pcs->ppcs;
     bool vkcf_inter_only=false;
-    if(owner_vkcf->vkcf_level==17 && owner_vkcf->is_highest_layer && ctx->pd_pass==PD_PASS_1 &&
+    if((owner_vkcf->vkcf_level==17 || vkcf_vector_class) && owner_vkcf->is_highest_layer && ctx->pd_pass==PD_PASS_1 &&
        pcs->slice_type!=I_SLICE && pc_tree->tree_type!=CHROMA_PART &&
        ((ctx->md_stage_0_count[CAND_CLASS_1] && ctx->md_stage_1_count[CAND_CLASS_1]) ||
         (ctx->md_stage_0_count[CAND_CLASS_2] && ctx->md_stage_1_count[CAND_CLASS_2]))){
@@ -55,7 +87,7 @@ Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
         const unsigned pitch=owner_vkcf->vkcf_pitch,rows=owner_vkcf->vkcf_h;
         if(w>=16 && h>=16 && x/16<pitch && y/16<rows && x+w<=16*pitch && y+h<=16*rows &&
            x/128==(x+w-1)/128 && y/128==(y+h-1)/128 &&
-           owner_vkcf->vkcf_map[pitch*rows+(y/16)*pitch+x/16]==128){
+           (vkcf_vector_class || owner_vkcf->vkcf_map[pitch*rows+(y/16)*pitch+x/16]==128)){
             vkcf_inter_only=true;
             ctx->md_stage_1_count[CAND_CLASS_0]=0;
             ctx->md_stage_1_count[CAND_CLASS_5]=0;
@@ -73,7 +105,7 @@ Update-Source "$f/product_coding_loop.c" '    // 1st Full-Loop' @'
         ctx->cand_buff_indices[ctx->mds0_best_class_it][0] == ctx->mds0_best_idx &&
         (unsigned)ctx->blk_org_x / 16 < pcs->ppcs->vkcf_pitch && (unsigned)ctx->blk_org_y / 16 < pcs->ppcs->vkcf_h) {
         unsigned cell = (ctx->blk_org_y / 16) * pcs->ppcs->vkcf_pitch + ctx->blk_org_x / 16;
-        unsigned side = pcs->ppcs->vkcf_map[pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h + cell];
+        unsigned side = pcs->ppcs->vkcf_map[pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h + cell]&255;
         if (side >= 32 && pc_tree->tree_type != CHROMA_PART) {
             for (unsigned c = 0; c < CAND_CLASS_TOTAL; ++c)
                 ctx->md_stage_1_count[c] = c == ctx->mds0_best_class_it;
@@ -128,7 +160,7 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
         (p->vkcf_level==12 || p->temporal_layer_index<2)) return false;
     for (unsigned row=0;row<sb_size;row+=16) {
         for (unsigned col=0;col<sb_size;col+=16) {
-            unsigned side=sizes[((y+row)/16)*pitch+(x+col)/16];
+            unsigned side=sizes[((y+row)/16)*pitch+(x+col)/16]&255;
             if (side!=16 && side!=32 && side!=64 && !(side==128 && p->vkcf_level>=16)) return false;
             if (p->vkcf_level>=12) {
                 // Start one depth coarser for smooth UHD regions. Preserve

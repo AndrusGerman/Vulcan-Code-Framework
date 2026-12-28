@@ -58,11 +58,40 @@ void macroTree(){
         texture+=v>>20;
     }
     // Preserve detail and avoid forcing large leaves across motion edges.
-    if(worst>540||sum>64*195||texture>64*880)return;
-    for(uint i=0;i<64;i++)results[nx*ny+(base.y+i/8)*nx+base.x+i%8]=128;
+    bool broad=worst<=540 && sum<=64*195 && texture<=64*880;
+    if(p.tree==2){
+        if(broad)for(uint i=0;i<64;i++)results[nx*ny+(base.y+i/8)*nx+base.x+i%8]=128;
+        return;
+    }
+    // Decide whether the new reference warrants subpixel refinement.
+    // Compare the winning SAD to the actual zero-vector error, independently
+    // of ties in the motion search. Combine evidence over aligned 64x64 areas.
+    uint flags[4];
+    for(uint q=0;q<4;q++){
+        uvec2 top=base+uvec2(q%2,q/2)*4;
+        uint energy=0,peak=0,zero=0,grad=0;
+        for(uint i=0;i<16;i++){
+            uvec2 cell=top+uvec2(i%4,i/4);
+            uint v=results[cell.y*nx+cell.x];
+            uint sad=(v>>6)&16383;
+            energy+=sad;peak=max(peak,sad);grad+=v>>20;
+            if((v&63)==0)zero+=sad;
+            else for(uint j=0;j<64;j++){
+                ivec2 pos=ivec2(cell*16+uvec2(j%8,j/8)*2);
+                zero+=delta(sampleAt(p.src,pos),sampleAt(p.ref,pos));
+            }
+        }
+        bool consistentMotion=peak<420 && energy<16*160 && grad<16*960 && zero<=energy+16*60;
+        bool stationary=consistentMotion && zero<16*90 && peak<256 && grad<16*480;
+        flags[q]=stationary?768u:consistentMotion?256u:0u;
+    }
+    for(uint i=0;i<64;i++){
+        uint idx=nx*ny+(base.y+i/8)*nx+base.x+i%8;
+        results[idx]=(broad?128u:results[idx])|flags[(i/32)*2+(i%8)/4];
+    }
 }
 void main(){
-    if(p.tree==2){macroTree();return;}
+    if(p.tree>=2){macroTree();return;}
     if(p.tree!=0){partitionTree();return;}
     uint i=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;

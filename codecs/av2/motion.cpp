@@ -48,7 +48,7 @@ struct Session {
     std::mutex fieldLock;
     std::unique_ptr<av2::Field> field;
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
-    Counter adaptive{0},highMotion{0},largeRegions{0};
+    Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
@@ -113,6 +113,7 @@ struct Session {
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
                 {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},{"regions128",largeRegions.load()},
                 {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
+                {"coherent64",coherent.load()},{"stationary64",stationary.load()},
                 {"shortlists",fastModes.load()},{"adaptive",adaptive.load()},{"complex",highMotion.load()}};
         }
         for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
@@ -194,8 +195,15 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         }
         auto t=vkcf_me_clock();
         bool pair=false;
-        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,s->mode>=16);
-        if(pair&&s->mode>=16)s->largeRegions+=std::count(out+cells,out+cells*2,128u)/64;
+        unsigned pass=s->mode>=18?3:s->mode>=16?2:1;
+        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,pass);
+        if(pair&&pass>1){
+            unsigned large=0,steady=0,still=0;
+            for(unsigned i=cells;i<cells*2;i++){
+                large+=(out[i]&255)==128;steady+=(out[i]&256)!=0;still+=(out[i]&512)!=0;
+            }
+            s->largeRegions+=large/64;s->coherent+=steady/16;s->stationary+=still/16;
+        }
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
