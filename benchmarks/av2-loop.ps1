@@ -69,7 +69,10 @@ for($round=0;$round -lt $Rounds;$round++){
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
-        if(!$unified -and $mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
+        if(($unified -or $mode -eq 'me') -and ($p.field.resident_bytes -or $p.submit.calls)){
+            throw "Unnecessary adjacent field $prefix"
+        }
+        if(!$unified -and $mode -notin 'cpu','gdf','auditar-gdf','me' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
         if(!$unified -and $p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
@@ -82,6 +85,11 @@ for($round=0;$round -lt $Rounds;$round++){
             $me=$p.open_me
             if(!$me.frames -or !$me.regions -or $me.pending -or $me.differences -or
               $me.references -ne ($me.cache_hits+$me.uploads)){throw "Invalid full-frame ME $prefix"}
+            # Every full tile has 85 (cost, vector) records per reference.
+            # This benchmark uses a fixed picture size throughout a clip.
+            if([long]$me.table_bytes*$me.frames -ne [long]$me.regions*$me.references*85*4){
+                throw "Unexpected packed motion table size $prefix"
+            }
             if($mode -eq 'auditar-me'){
                 if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
             }elseif(!$me.accepted){throw "No GPU vectors consumed $prefix"}
@@ -101,7 +109,9 @@ for($round=0;$round -lt $Rounds;$round++){
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
-            me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;
+            me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
+            me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
+            pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}

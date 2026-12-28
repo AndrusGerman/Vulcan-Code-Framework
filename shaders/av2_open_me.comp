@@ -41,7 +41,7 @@ void makeTree(){
     uint c=i%16;
     uvec2 coord=origin+uvec2(q%2,q/2);
     bool valid=i<64 && coord.x<nx && coord.y<ny;
-    uint addr=(coord.y*nx+coord.x)*p.refs*170;
+    uint addr=(coord.y*nx+coord.x)*p.refs*85;
     if(i<4){
         children[i]=0;worst[i]=0;
         tileCost[i]=0xffffffffu;tileMv[i]=0;
@@ -54,9 +54,12 @@ void makeTree(){
         // c is raster x+4*y. Morton bits are x0,y0,x1,y1.
         uint cost=0xffffffffu,mv=0;
         for(uint r=0;r<p.refs;r++){
-            uint rec=addr+r*170;
-            err=min(err,outData[rec+5+id]);
-            if(c==0 && outData[rec]<cost){cost=outData[rec];mv=outData[rec+85];}
+            uint rec=addr+r*85;
+            err=min(err,outData[rec+5+id]&0xfffffu);
+            if(c==0 && (outData[rec]&0xfffffu)<cost){
+                cost=outData[rec]&0xfffffu;
+                mv=outData[rec]>>20;
+            }
         }
         atomicAdd(children[q],err);
         atomicMax(worst[q],err);
@@ -79,7 +82,7 @@ void makeTree(){
         size=wants128!=0?128:(split||worst[q]>2048?32:64);
         if(err>2048 && p.tree==1)size=16;
     }
-    outData[nx*ny*p.refs*170+cell.y*pitch+cell.x]=size;
+    outData[nx*ny*p.refs*85+cell.y*pitch+cell.x]=size;
 }
 void main(){
     if(p.tree!=0){makeTree();return;}
@@ -120,7 +123,8 @@ void main(){
     }
     ivec2 mv=candidate(center,score&15);
     uint tile=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;
-    uint at=(tile*gl_NumWorkGroups.z+gl_WorkGroupID.z)*170;
-    outData[at+lane]=score>>4;
-    outData[at+85+lane]=(uint(mv.x)&65535)|(uint(mv.y)<<16);
+    uint at=(tile*gl_NumWorkGroups.z+gl_WorkGroupID.z)*85;
+    // 64*64*255 fits 20 bits. Coarse [-16,12], fine +/-2 and final
+    // +/-1 give [-19,15] in each signed six-bit component.
+    outData[at+lane]=(score>>4)|((uint(mv.x)&63u)<<20)|(uint(mv.y)<<26);
 }

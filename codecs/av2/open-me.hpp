@@ -10,18 +10,23 @@
 
 namespace vkcf::av2 {
 struct MotionTable {
+    static constexpr uint32_t cost(uint32_t word){return word&0xfffffu;}
+    static constexpr uint32_t vectorBits(uint32_t word){
+        const unsigned x=((word>>20)&63u)^32u,y=(word>>26)^32u;
+        return ((x-32u)&65535u)|((y-32u)<<16);
+    }
     unsigned nx,ny,refs;
     std::vector<uint32_t> words;
-    MotionTable(unsigned w,unsigned h,unsigned n):nx(w/64),ny(h/64),refs(n),words(nx*ny*n*170){}
+    MotionTable(unsigned w,unsigned h,unsigned n):nx(w/64),ny(h/64),refs(n),words(nx*ny*n*85){}
     const uint32_t* block(unsigned bx,unsigned by)const{
-        return bx<nx&&by<ny?words.data()+(by*nx+bx)*refs*170:nullptr;
+        return bx<nx&&by<ny?words.data()+(by*nx+bx)*refs*85:nullptr;
     }
 };
 
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*170*maxRefs+((w+15)/16)*((h+15)/16))*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16))*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -48,7 +53,7 @@ struct OpenMe {
             if(w*h>512*512 && index%113 && !(bx%13==0 && (by==0||by+1==table.ny))
                 && !(by%11==0 && (bx==0||bx+1==table.nx)))continue;
             for(unsigned r=0;r<table.refs;r++){
-                const auto* result=table.block(bx,by)+r*170;
+                const auto* result=table.block(bx,by)+r*85;
                 auto sad=[&](int x,int y,int size,int step,int dx,int dy){
                     uint32_t v=0;
                     for(int j=y;j<y+size;j+=step)for(int i=x;i<x+size;i+=step)
@@ -78,12 +83,12 @@ struct OpenMe {
                         if(err<cost){cost=err;mv=uint16_t(dx)|(uint32_t(dy)<<16);}
                     }
                     ++verified;
-                    differences+=cost!=result[i]||mv!=result[i+85];
+                    differences+=cost!=MotionTable::cost(result[i])||mv!=MotionTable::vectorBits(result[i]);
                 }
             }
         }
     }
-    uint64_t treeChecks=0,treeErrors=0;
+    uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
     void auditTree(const MotionTable& table,const uint32_t* out,unsigned w,unsigned h){
         unsigned pitch=(w+15)/16,rows=(h+15)/16;
         for(unsigned y=0;y<rows;y+=8)for(unsigned x=0;x<pitch;x+=8){
@@ -95,13 +100,13 @@ struct OpenMe {
                 auto block=table.block(x/4+q%2,y/4+q/2);
                 if(!block){merge=false;continue;}
                 uint32_t err[16],best=UINT32_MAX,bestMv=0,sum=0,peak=0;
-                for(unsigned r=0;r<table.refs;r++)if(block[r*170]<best){
-                    best=block[r*170];bestMv=block[r*170+85];
+                for(unsigned r=0;r<table.refs;r++)if(MotionTable::cost(block[r*85])<best){
+                    best=MotionTable::cost(block[r*85]);bestMv=MotionTable::vectorBits(block[r*85]);
                 }
                 if(!q)mv=bestMv;
                 for(unsigned k=0;k<16;k++){
                     err[k]=UINT32_MAX;
-                    for(unsigned r=0;r<table.refs;r++)err[k]=std::min(err[k],block[r*170+5+k]);
+                    for(unsigned r=0;r<table.refs;r++)err[k]=std::min(err[k],MotionTable::cost(block[r*85+5+k]));
                     sum+=err[k];peak=std::max(peak,err[k]);
                 }
                 merge&=best<=11264&&best<=sum+1536&&peak<=1536&&bestMv==mv;
@@ -171,6 +176,7 @@ struct OpenMe {
             auto map=static_cast<const uint32_t*>(g.output.ptr)+table.words.size();
             std::memcpy(decisions,map,((w+15)/16)*((h+15)/16)*4);
         }
+        tableBytes+=table.words.size()*4;
         std::memcpy(table.words.data(),g.output.ptr,table.words.size()*4);
         if(check){
             audit(table,planes,int(w),int(h));

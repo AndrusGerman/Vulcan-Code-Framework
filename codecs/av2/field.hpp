@@ -12,8 +12,10 @@ struct Field {
     unsigned slot=0;
     uint64_t previous=0;
     std::vector<uint8_t> auditReference;
-    Field(unsigned width,unsigned height,unsigned extra=0,unsigned minOut=0):w(width),h(height),pitch((w+3u)&~3u),plane(pitch*h),
+    Field(unsigned width,unsigned height,unsigned extra=0,unsigned minOut=0,bool adjacent=true):
+        w(width),h(height),pitch((w+3u)&~3u),plane(adjacent?pitch*h:0),
         engine(true,2*plane+extra,std::max(minOut,8*((w+15)/16)*((h+15)/16))){
+        if(!adjacent)return;
         static const uint32_t shader[] =
 #include "av2_field.inc"
         ;

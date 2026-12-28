@@ -212,7 +212,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");
         cout<<"GDF | "<<j.at("gdf").dump()<<endl;
     }
-    if((mode>=4&&mode<=8)||mode>=11){
+    if((mode>=4&&mode<=8)||(mode>=11&&mode!=21)){
         require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
         if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
         cout<<"AV2 field | "<<j.at("field").dump()<<endl;

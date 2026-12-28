@@ -113,7 +113,7 @@ struct Session {
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},
                 {"fallback",rejected.load()},{"uploads",open->uploads},{"cache_hits",open->hits},
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
-                {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},
+                {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
                 {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
                 {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h)}};
         }
@@ -201,13 +201,14 @@ int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,uns
         auto data=it->second->block(x,y);
         if(!data){++s->rejected;return 0;}
         uint32_t best=UINT32_MAX;
-        for(unsigned i=0;i<n;i++)best=std::min(best,data[170*i]);
+        for(unsigned i=0;i<n;i++)best=std::min(best,av2::MotionTable::cost(data[85*i]));
         // Large unresolved displacement and occlusion retain SVT's wider search.
         if(best>4*4096){++s->rejected;return 0;}
         auto sad=static_cast<uint8_t*>(dstSad),mv=static_cast<uint8_t*>(dstMv);
-        for(unsigned i=0;i<n;i++){
-            std::memcpy(sad+i*340,data+i*170,340);
-            std::memcpy(mv+i*340,data+i*170+85,340);
+        for(unsigned i=0;i<n*85;i++){
+            const uint32_t cost=av2::MotionTable::cost(data[i]),vector=av2::MotionTable::vectorBits(data[i]);
+            std::memcpy(sad+i*4,&cost,4);
+            std::memcpy(mv+i*4,&vector,4);
         }
         ++s->accepted;return 1;
     }catch(...){++s->failures;return 0;}
@@ -279,11 +280,17 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
                 extra+=av2::OpenMe::inBytes(w,h);
                 minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
             }
-            s->field=std::make_unique<av2::Field>(w,h,extra,minOut);
+            s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->mode!=21&&s->mode<23);
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
-        if(s->mode>=23)return 0; // map is produced only once real references are selected
+        if(s->mode==21)return 0;
+        if(s->mode>=23){
+            // SVT configures loop filters before selecting ME references.
+            // Zero is an invalid side, so skipped searches fall back to CPU PD0.
+            std::fill_n(out+cells,cells,0u);
+            return s->mode;
+        }
         bool pair=false;
         unsigned pass=s->mode==22?2:s->mode>=20?1:s->mode>=18?3:s->mode>=16?2:1;
         s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,pass);
@@ -297,7 +304,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
-        if(s->mode==15||s->mode==20||s->mode==21)return 0;
+        if(s->mode==15||s->mode==20)return 0;
         if(pair&&s->mode>=12){
             unsigned hard=0;
             for(unsigned i=0;i<cells;i++)
