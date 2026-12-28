@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16))*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+((w+63)/64)*((h+63)/64))*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -153,8 +153,51 @@ struct OpenMe {
             }
         }
     }
+    uint64_t compoundCount=0,compoundChecked=0,compoundErrors=0;
+    // Reconstruct the ranked sets independently from the uncompressed planes.
+    void auditPairs(const MotionTable& table,const VkcfMePlane* pic,const uint32_t* masks,unsigned w,unsigned h){
+        unsigned pitch=(w+63)/64;
+        for(unsigned y=0;y<(h+63)/64;y++)for(unsigned x=0;x<pitch;x++){
+            auto block=table.block(x,y);
+            if(block && w*h>512*512 && x && y && x+1<table.nx && y+1<table.ny && (y*pitch+x)%79)continue;
+            unsigned expected=0;
+            if(block&&table.refs>=2){
+                uint32_t single[7]={},pair[21]={};
+                int dx[7],dy[7];
+                for(unsigned r=0;r<table.refs;r++){
+                    auto mv=MotionTable::vectorBits(block[r*85]);
+                    dx[r]=int(mv&65535u);dy[r]=int(mv>>16);
+                    if(dx[r]>=32768)dx[r]-=65536;
+                    if(dy[r]>=32768)dy[r]-=65536;
+                }
+                for(int j=2;j<64;j+=4)for(int i=2;i<64;i+=4){
+                    int px=int(x)*64+i,py=int(y)*64+j;
+                    int cur=pic[0].data[py*pic[0].stride+px],v[7];
+                    unsigned k=0;
+                    for(unsigned a=0;a<table.refs;a++){
+                        auto& plane=pic[a+1];
+                        int u=std::clamp(px+dx[a],0,int(w)-1),s=std::clamp(py+dy[a],0,int(h)-1);
+                        v[a]=plane.data[s*plane.stride+u];
+                        single[a]+=std::abs(v[a]-cur);
+                        for(unsigned b=0;b<a;b++)pair[k++]+=std::abs(cur-(v[a]+v[b]+1)/2);
+                    }
+                }
+                unsigned n=table.refs*(table.refs-1)/2;
+                auto s=*std::min_element(single,single+table.refs);
+                auto p=*std::min_element(pair,pair+n);
+                if(std::min(s,p)<=1024){
+                    expected=1u|(3u<<21);
+                    if(std::min(s,p)<=512)expected|=1u<<28;
+                    for(unsigned i=0;i<n;i++)if(pair[i]<=p+p/8+40)expected|=1u<<i;
+                    for(unsigned r=0;r<table.refs;r++)if(single[r]<=s+s/6+40)expected|=1u<<(21+r);
+                }
+            }
+            ++compoundChecked;
+            compoundErrors+=masks[y*pitch+x]!=expected;
+        }
+    }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* compound){
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
         auto copy=[&](uint8_t* out,const VkcfMePlane& in){
@@ -202,17 +245,30 @@ struct OpenMe {
             pc.tree=tree;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
             g.cb.dispatch((w+127)/128,(h+127)/128,1);
+            if(compound){
+                // Both readers depend on the original search barrier. The
+                // disjoint output slices need no dependency on each other.
+                pc.tree=4;
+                g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+                g.cb.dispatch((w+63)/64,(h+63)/64,1);
+            }
         }
         g.finish();
         if(tree){
             auto map=static_cast<const uint32_t*>(g.output.ptr)+table.words.size();
-            std::memcpy(decisions,map,((w+15)/16)*((h+15)/16)*4);
+            unsigned cells=((w+15)/16)*((h+15)/16);
+            std::memcpy(decisions,map,cells*4);
+            if(compound){
+                std::memcpy(compound,map+cells,((w+63)/64)*((h+63)/64)*4);
+                compoundCount+=uint64_t(table.nx)*table.ny*table.refs*(table.refs-1)/2;
+            }
         }
         tableBytes+=table.words.size()*4;
         std::memcpy(table.words.data(),g.output.ptr,table.words.size()*4);
         if(check){
             audit(table,planes,int(w),int(h));
             if(tree)auditTree(table,decisions,w,h,tree,planes[0]);
+            if(compound)auditPairs(table,planes,compound,w,h);
         }
     }
 };

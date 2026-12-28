@@ -55,6 +55,7 @@ struct Session {
     std::unordered_map<const void*,std::unique_ptr<av2::MotionTable>> tables;
     Profile openExec;
     Counter meBlocks{0},meRefs{0},accepted{0},rejected{0},meSegments{0};
+    Counter pairBlocks{0},pairRejected{0},singleRejected{0};
     Counter guidedBlocks{0},refDrops{0},intraDrops{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
@@ -70,8 +71,8 @@ struct Session {
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:m==30?27:m),report(path?path:""){}
-    bool filter()const{return mode==14||mode==15||mode>=28;}
+    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:m==30||m==33?27:m==31||m==32?26:m),report(path?path:""){}
+    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30);}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
@@ -119,6 +120,9 @@ struct Session {
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},{"segments",meSegments.load()},
+                {"pair_costs",open->compoundCount},{"pairs_checked",open->compoundChecked},
+                {"pair_differences",open->compoundErrors},{"guided_pair_blocks",pairBlocks.load()},
+                {"pairs_rejected",pairRejected.load()},{"singles_rejected",singleRejected.load()},
                 {"fallback",rejected.load()},{"uploads",open->uploads},{"cache_hits",open->hits},
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
                 {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
@@ -183,13 +187,15 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         const unsigned tree=s->route==20||s->route==23?1:s->route==24?2:s->route>=25?3:0;
         if(tree&&(!map||!level||capacity<2*cells))throw std::invalid_argument("AV2 ME tree capacity");
         auto prior=s->open->treeChecks,errors=s->open->treeErrors;
+        auto pairChecks=s->open->compoundChecked,pairErrors=s->open->compoundErrors;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
-                     tree,tree?map+cells:nullptr);
+                     tree,tree?map+cells:nullptr,s->mode>=31?map:nullptr);
+        s->checks+=s->open->compoundChecked-pairChecks;s->errors+=s->open->compoundErrors-pairErrors;
         s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
         if(s->route>=23){
             s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->route==27?0:s->route;
+            *level=s->route==27?0:s->mode>=31?s->mode:s->route;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
@@ -345,6 +351,13 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
 void vkcf_av2_leaf(void* opaque,unsigned side){
     auto s=static_cast<Session*>(opaque);
     if(s){++s->leaves;s->leafPixels+=side*side;}
+}
+void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
+    if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
+    if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
 }
 void vkcf_av2_tree(void* opaque,unsigned md){
     auto s=static_cast<Session*>(opaque);

@@ -125,7 +125,66 @@ void makeTree(){
     }
     outData[nx*ny*p.refs*85+cell.y*pitch+cell.x]=size;
 }
+// 128 invocations load 256 source samples plus seven predictions once.
+// All N + N*(N-1)/2 costs use exactly those samples. The input vectors
+// and the output proposal reside in disjoint sections of the ME table.
+shared int pairPixels[8*256];
+shared uint pairPartial[112];
+void makePairs(){
+    uint lane=gl_LocalInvocationIndex;
+    uvec2 tile=gl_WorkGroupID.xy;
+    uint nx=p.w/64,ny=p.h/64;
+    uint dest=nx*ny*p.refs*85+((p.w+15)/16)*((p.h+15)/16)+tile.y*gl_NumWorkGroups.x+tile.x;
+    if(tile.x>=nx || tile.y>=ny || p.refs<2){
+        if(lane==0)outData[dest]=0;
+        return;
+    }
+    uint start=(tile.y*nx+tile.x)*p.refs*85;
+    for(uint i=lane;i<256;i+=128){
+        ivec2 xy=ivec2(tile*64+uvec2(i%16,i/16)*4+2);
+        pairPixels[7*256+i]=load8(p.base,xy);
+        for(uint r=0;r<p.refs;r++){
+            uint rec=outData[start+85*r];
+            ivec2 v=ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6));
+            uint ref=p.base+((p.slots>>(4*r))&15)*p.plane;
+            pairPixels[r*256+i]=load8(ref,xy+v);
+        }
+    }
+    barrier();
+    uint id=lane/4,n=p.refs*(p.refs-1)/2;
+    if(id<n+p.refs){
+        uint hi=1,lo;
+        if(id<n){
+            while(hi*(hi+1)/2<=id)hi++;
+            lo=id-hi*(hi-1)/2;
+        }else{hi=id-n;lo=hi;}
+        uint sum=0;
+        for(uint i=lane%4;i<256;i+=4){
+            int avg=(pairPixels[lo*256+i]+pairPixels[hi*256+i]+1)>>1;
+            sum+=uint(abs(pairPixels[7*256+i]-avg));
+        }
+        pairPartial[lane]=sum;
+    }
+    barrier();
+    if(lane<n+p.refs){
+        uint pos=4*lane;
+        uint d=pairPartial[pos]+pairPartial[pos+1]+pairPartial[pos+2]+pairPartial[pos+3];
+        pairPixels[lane]=int(d);
+    }
+    barrier();
+    if(lane==0){
+        uint bestPair=65535,bestSingle=65535,keep=1,refs=3;
+        for(uint i=0;i<n;i++)bestPair=min(bestPair,uint(pairPixels[i]));
+        for(uint r=0;r<p.refs;r++)bestSingle=min(bestSingle,uint(pairPixels[n+r]));
+        for(uint i=0;i<n;i++)if(uint(pairPixels[i])<=bestPair+bestPair/8+40)keep|=1u<<i;
+        for(uint r=0;r<p.refs;r++)if(uint(pairPixels[n+r])<=bestSingle+bestSingle/6+40)refs|=1u<<r;
+        // Zero invalidates the recommendation for uncovered or hard blocks.
+        uint best=min(bestPair,bestSingle);
+        outData[dest]=best>1024?0:keep|(refs<<21)|((best<=512?1u:0u)<<28);
+    }
+}
 void main(){
+    if(p.tree==4){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

@@ -79,6 +79,16 @@ En 2.17, `flujo` combina la búsqueda de `macro-me` con filtrado temporal en GPU
 
 La memoria de trabajo de GDF y del filtro temporal se reutiliza bajo la misma exclusión mutua. La caché de referencias comienza después del mayor de los dos espacios. `tf_gpu.half_pel_vectors` cuenta vectores seleccionados con alguna componente fraccionaria cuando se aplica el filtro. En `auditar-flujo` el valor es cero porque no se sustituyen los píxeles de SVT. Se contrasta con C++ cada vector y muestra filtrada de las regiones auditadas, además de auditar la guía de movimiento. Para imágenes mayores de 512×512 píxeles de área se verifica el perímetro y una muestra regular del interior. Se exige coincidencia del flujo de vídeo con CPU.
 
+### Predicciones con dos referencias
+
+La versión 2.18 evalúa las combinaciones de dos referencias al terminar la búsqueda de píxel entero. El tercer despacho comparte el envío y la barrera de lectura con la propuesta de particiones. Cada grupo de 128 invocaciones reúne una cuadrícula de 16×16 muestras en una región de 64×64 para la fuente y cada referencia desplazada según su vector de región. Se calculan en paralelo hasta siete errores individuales y los 21 errores de las medias redondeadas de dos referencias distintas. Son costes aproximados de preanálisis. La decisión final de SVT puede usar vectores, filtros y pesos diferentes.
+
+* `pares` aplica la selección de combinaciones en la primera lista de candidatos de PD1 sobre el perfil guiado rápido.
+* `pares-rapido` filtra además referencias individuales si todas las regiones implicadas tienen un error bajo.
+* `auditar-pares` calcula en C++ las mismas propuestas a partir de los planos originales y verifica las máscaras de las regiones completas e incompletas. En 4K cubre el perímetro y una muestra regular del interior. El modo mantiene las decisiones de CPU. Se exige coincidencia de los archivos IVF con el control.
+
+La CPU combina las propuestas por unión. Un borde incompleto o una región poco fiable anula el descarte. Se conservan las primeras referencias, los candidatos especiales y un representante de cada familia inter presente. Las estadísticas `open_me.pair_costs` cuentan parejas evaluadas, `pairs_checked` cuenta máscaras verificadas y `pairs_rejected` y `singles_rejected` cuentan candidatos retirados antes de la evaluación rápida. Una pareja puede aparecer en varios candidatos.
+
 ## Color en AV2
 
 La ruta de la CLI para PQ genera una unidad de interpretación de contenido con primarias BT.2020, transferencia PQ, matriz BT.2020 no constante y rango limitado. El adaptador de FFmpeg la inserta después de la cabecera de secuencia y antes de la imagen clave cerrada. Cuando existen datos de pista completos añade los valores estáticos de masterización y nivel de luz mediante unidades de metadatos cortas. Se utiliza el orden verde, azul y rojo y las escalas que define la [especificación AV2, sección 6.16.6](https://av2.aomedia.org/v1.0.0/index.html#metadata-high-dynamic-range-mastering-display-color-volume-semantics). No se transfieren Dolby Vision ni metadatos dinámicos. El soporte se limita a imágenes progresivas de una sola capa. Los clips de prueba solo contienen vídeo.
