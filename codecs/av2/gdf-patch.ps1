@@ -52,3 +52,12 @@ Update-Source "$g.c" '    int     slice_rate  = 1 << AV2_PROB_COST_SHIFT;' @'
     vkcf_gdf_end(vkcf_batch);
     int     slice_rate  = 1 << AV2_PROB_COST_SHIFT;
 '@
+# Delay CPU classification until the batch refuses the unit or requests an audit.
+$source=[IO.File]::ReadAllText("$g.c")
+$begin=$source.IndexOf("                            if (use_gdf_local) {`n                                gdf_set_lap_and_cls_unit(")
+$end=$source.IndexOf('                            if (vkcf_batch && !use_gdf_local)')
+if($begin -lt 0 -or $end -le $begin -or ($end-$begin) -gt 1500){throw 'GDF classification site'}
+$call=$source.Substring($begin,$end-$begin)
+Update-Source "$g.c" $call ''
+$site="                                        &flg_pic_error[3][qp_idx][blk_idx])) continue;`n"
+Update-Source "$g.c" $site ($site+$call.Replace('if (use_gdf_local)','if (qp_idx == qp_idx_start)'))

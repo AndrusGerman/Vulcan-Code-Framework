@@ -8,8 +8,9 @@
 
 namespace vkcf::av2 {
 struct Gdf {
-    // 64x64 unit, 6-pixel halo, two 16-bit planes, four gradients and classes.
-    static constexpr unsigned capacity=1024,params=4608,words=2+76*76/2+4096+4096+1024;
+    // Align unit starts to 64 bytes for streaming writes into mapped memory.
+    static constexpr unsigned capacity=2048,params=4608,words=(2+76*76/2+4096+15)&~15u;
+    alignas(64) std::array<uint32_t,words> scratch{};
     static constexpr unsigned inBytes=(params+capacity*words)*4,outBytes=capacity*16*5*4;
     struct Score {
         std::array<int64_t*,5> sums;
@@ -35,7 +36,7 @@ struct Gdf {
         for(unsigned i=0;i<18;i++){
             if(std::abs(coords[i][0])>6||std::abs(coords[i][1])>6)
                 throw std::invalid_argument("GDF offset");
-            dest[364+i]=76*coords[i][0]+coords[i][1];
+            dest[364+i]=28*coords[i][0]+coords[i][1];
         }
         std::copy_n(errors,intra?4096:1000,dest+384);
         count=0;
@@ -45,12 +46,11 @@ struct Gdf {
               std::array<int64_t*,5> sums){
         if(count>=capacity||!w||!h||w>64||h>64||((w|h)&1)||gs<w+12||rs<w||ss<w||ls<w||cs<w/2)
             throw std::invalid_argument("GDF grid");
-        auto dst=static_cast<uint32_t*>(gpu.input.ptr)+pc.start+params+count*words;
+        (void)lap;(void)cls;
+        auto dst=scratch.data();
         dst[0]=w;dst[1]=h;
         auto tile=reinterpret_cast<uint16_t*>(dst+2);
         auto recon=tile+76*76;
-        auto gradients=recon+8192;
-        auto classes=reinterpret_cast<uint32_t*>(gradients+8192);
         // SVT supplies a stripe with six mirrored samples. Exclude the four
         // corners outside the cross-shaped support when reading the halo.
         for(int y=-6;y<int(h)+6;y++){
@@ -63,10 +63,7 @@ struct Gdf {
             std::memcpy(recon+y*64,rec+y*rs,w*2);
             std::memcpy(recon+4096+y*64,src+y*ss,w*2);
         }
-        for(unsigned y=0;y<h/2;y++){
-            for(unsigned j=0;j<4;j++)std::memcpy(gradients+j*2048+y*64,lap[j]+y*ls,w*2);
-            std::memcpy(classes+y*32,cls+y*cs,w*2);
-        }
+        std::memcpy(static_cast<uint32_t*>(gpu.input.ptr)+pc.start+params+count*words,dst,words*4);
         units[count++]={sums,{}};
     }
     uint64_t execute(bool audit){
