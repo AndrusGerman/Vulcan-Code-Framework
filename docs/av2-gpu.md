@@ -1,0 +1,31 @@
+# AV2 en Vulkan · rama experimental 2.5
+
+El ejecutable de la CLI, la DLL, la biblioteca SVT y la compilación personalizada de FFmpeg se versionan juntos. Recompila con `build.ps1` y `build-ffmpeg.ps1` antes de usar estos perfiles. Los primeros cuatro modos y los controles actuales de Studio siguen disponibles.
+
+## Perfiles
+
+| Opción de la CLI | Trabajo en Vulkan | Uso del resultado |
+| --- | --- | --- |
+| `auditar-campo` | SAD, movimiento, gradientes y tamaños de partición | Compara cada celda con una implementación escalar. SVT decide en CPU |
+| `campo`, `sprint` | 64 desplazamientos por celda de 16×16 y mapa de detalle | Detienen subdivisiones opcionales si ya existe un ganador sin división |
+| `arbol`, `arbol-rapido` | Árbol inicial de 64×64, 32×32 y 16×16 | Sustituyen PD0 en superbloques inter completos. La variante rápida acorta la lista de candidatos. Perfiles de investigación con riesgo de aumentar el tamaño |
+| `auditar-gdf` | Clasificación, inferencia y cinco errores cuadráticos por unidad del filtro GDF | Contrasta cada resultado con la ruta de SVT y conserva la decisión de CPU |
+| `gdf` | El mismo cálculo de GDF | Usa los errores de GPU en la decisión de coste de SVT. Busca paridad binaria con CPU |
+| `fusion` | Campo y GDF | Combina las decisiones de Sprint con GDF en un dispositivo de la sesión |
+| `ritmo`, `turbo` | Campo y GDF con selección adaptativa | Reservan más trabajo de SVT para referencias importantes y movimiento complejo. Pueden cambiar el tamaño y la calidad |
+
+La GPU recibe los coeficientes del modelo GDF que seleccionó SVT. Se validan la profundidad de diez bits, las unidades de 64×64 y la configuración con un solo modelo de cuantización. En las demás configuraciones SVT conserva la ruta SIMD. La CLI rechaza un perfil GDF solicitado si no se procesó ninguna unidad. La selección final del filtro, su aplicación, parte de la búsqueda de movimiento, las transformadas definitivas y la escritura del flujo siguen en CPU.
+
+El shader de GDF procesa unidades con borde de seis píxeles y reduce errores en grupos de 16×16. Los resultados parciales caben en 32 bits sin signo para muestras de diez bits. La acumulación por región usa 64 bits en CPU. El búfer persistente admite 2.048 unidades, suficientes para un fotograma 3840×2160 con la división habitual. Una cerca protege la reutilización. El preanálisis y GDF comparten la cola y los descriptores en los modos combinados. Los costes acumulados de los hilos se solapan.
+
+## Repetir las pruebas
+
+Usa un clip de duración conocida y una carpeta de resultados nueva por ejecución. El banco alterna el orden, mantiene preset, CRF y paralelismo, registra el tiempo completo de cada proceso y mide la calidad después de las pruebas de velocidad.
+
+```powershell
+./benchmarks/av2-loop.ps1 -Source ./clip.mkv -OutputDir ./build/ciclo01 -Decoder C:/tools/avmdec.exe -Lp 0 -Crf 130 -PQ -Nvidia -Rounds 3 -Modes @('gdf','fusion','ritmo','turbo')
+```
+
+Con `-PQ` el PSNR se mide a resolución nativa. Para VMAF el banco convierte ambos vídeos a SDR 1080p con la misma curva. Este resultado es una aproximación a la calidad perceptual y no valida la reproducción HDR. El registro de NVIDIA corresponde al dispositivo 0 completo, incluidas otras aplicaciones. La velocidad se calcula con el total de fotogramas entre el total de segundos. Una mejora del 100 % requiere un cociente de al menos 2.
+
+La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La versión fijada de SVT carece de escritura de metadatos de masterización HDR. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
