@@ -74,7 +74,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -in 'temporal','auditar-temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}

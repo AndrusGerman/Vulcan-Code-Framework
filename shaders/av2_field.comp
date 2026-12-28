@@ -43,7 +43,26 @@ void partitionTree(){
         }
     }
 }
+// Reuse the motion field in place. One invocation owns a whole aligned region.
+// The previous dispatch has populated the quadrant decisions.
+void macroTree(){
+    uint nx=(p.w+15)/16,ny=(p.h+15)/16;
+    uvec2 base=uvec2(gl_GlobalInvocationID.x*8,gl_WorkGroupID.y*8);
+    if(base.x+8>nx||base.y+8>ny)return;
+    uint sum=0,worst=0,texture=0;
+    for(uint i=0;i<64;i++){
+        uint idx=(base.y+i/8)*nx+base.x+i%8;
+        uint v=results[idx],sad=(v>>6)&16383;
+        sum+=sad;
+        worst=max(worst,sad);
+        texture+=v>>20;
+    }
+    // Preserve detail and avoid forcing large leaves across motion edges.
+    if(worst>540||sum>64*195||texture>64*880)return;
+    for(uint i=0;i<64;i++)results[nx*ny+(base.y+i/8)*nx+base.x+i%8]=128;
+}
 void main(){
+    if(p.tree==2){macroTree();return;}
     if(p.tree!=0){partitionTree();return;}
     uint i=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;

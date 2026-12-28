@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 15, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 17, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     return

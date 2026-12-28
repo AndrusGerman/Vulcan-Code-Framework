@@ -1,4 +1,4 @@
-# AV2 en Vulkan · rama experimental 2.5
+# AV2 en Vulkan · rama experimental 2.9
 
 El ejecutable de la CLI, la DLL, la biblioteca SVT y la compilación personalizada de FFmpeg se versionan juntos. Recompila con `build.ps1` y `build-ffmpeg.ps1` antes de usar estos perfiles. Los primeros cuatro modos y los controles actuales de Studio siguen disponibles.
 
@@ -13,6 +13,8 @@ El ejecutable de la CLI, la DLL, la biblioteca SVT y la compilación personaliza
 | `gdf` | El mismo cálculo de GDF | Usa los errores de GPU en la decisión de coste de SVT. Busca paridad binaria con CPU |
 | `fusion` | Campo y GDF | Combina las decisiones de Sprint con GDF en un dispositivo de la sesión |
 | `ritmo`, `turbo` | Campo y GDF con selección adaptativa | Reservan más trabajo de SVT para referencias importantes y movimiento complejo. Pueden cambiar el tamaño y la calidad |
+| `temporal`, `auditar-temporal` | Búsqueda y mezcla temporal de hasta cuatro referencias | La auditoría contrasta vectores y muestras con el algoritmo escalar y conserva el filtro original |
+| `macro`, `macro-inter` | Una tercera etapa en el mismo envío detecta zonas uniformes de 128×128 | Amplían el mapa PD0. La variante inter omite candidatos intra opcionales en bloques de la capa superior si ya existen alternativas inter |
 
 El modo experimental `temporal` añade al perfil Turbo un filtro temporal propio para 4:2:0 de 10 bits. En una sola entrega por imagen filtrada, el shader busca vectores en 64 posiciones por bloque de 16×16 y referencia, conserva los costes en el dispositivo y mezcla las predicciones en función de la diferencia local. Usa hasta cuatro referencias de la ventana que eligió SVT. Lee los ocho bits altos y los dos bajos de cada plano sin expandir las referencias en CPU. Los fotogramas sin referencias compatibles, con escalado o de baja latencia mantienen el filtro original. Este algoritmo modifica la señal de entrada. Su admisión para películas depende de verificar velocidad, tamaño y calidad. Las muestras de color se procesan cuando SVT activa el filtrado de croma.
 
@@ -38,6 +40,10 @@ Usa un clip de duración conocida y una carpeta de resultados nueva por ejecuci�
 Con `-PQ` el PSNR se mide a resolución nativa. Para VMAF el banco convierte ambos vídeos a SDR 1080p con la misma curva. Este resultado es una aproximación a la calidad perceptual y no valida la reproducción HDR. El registro de NVIDIA corresponde al dispositivo 0 completo, incluidas otras aplicaciones. La velocidad se calcula con el total de fotogramas entre el total de segundos. Una mejora del 100 % requiere un cociente de al menos 2.
 
 La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La versión fijada de SVT carece de escritura de metadatos de masterización HDR. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
+
+## Comparación entre escenas
+
+`./benchmarks/av2-compare.ps1 -Directories ./build/ciclo01,./build/ciclo02 -Mode macro` contrasta los CSV, perfiles, huellas y mediciones de calidad de dos o más clips distintos de la misma compilación. Los valores de cribado iniciales se pueden configurar. Se exige repetibilidad binaria dentro de cada modo, al menos dos rondas por clip, 60 segundos de reloj por proceso, velocidad de al menos 2× en cada par, un máximo de 5 % extra en bytes de vídeo y pérdida de menos de un punto en el VMAF utilizado. Las pruebas cortas se conservan como diagnóstico. El resultado `screenPassed` solo evalúa estos criterios. La validación final necesita además clips 4K variados, referencia SIMD ajustada, verificación HDR y compatibilidad del contenedor.
 
 ## Perfil de decisiones
 

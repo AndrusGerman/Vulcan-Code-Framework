@@ -40,7 +40,7 @@ struct Field {
         }
         return (unsigned(std::min(gradient,4095))<<20)|best;
     }
-    uint64_t run(const uint8_t* data,unsigned stride,uint64_t frame,uint32_t* out,bool audit,bool& temporal){
+    uint64_t run(const uint8_t* data,unsigned stride,uint64_t frame,uint32_t* out,bool audit,bool& temporal,bool large){
         auto& g=engine;
         temporal=ready && (frame==previous+1 || previous==frame+1);
         auto dst=static_cast<uint8_t*>(g.input.ptr)+slot*plane;
@@ -61,6 +61,14 @@ struct Field {
         pc.tree=1;
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         cmd.dispatch((nx+255)/256,(ny+3)/4,1);
+        if(large){
+            vk::MemoryBarrier reuse(vk::AccessFlagBits::eShaderWrite,
+                                   vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+            cmd.pipelineBarrier(stage,stage,{},1,&reuse,0,nullptr,0,nullptr);
+            pc.tree=2;
+            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+            cmd.dispatch((nx+511)/512,(ny+7)/8,1);
+        }
         g.finish();
         std::memcpy(out,g.output.ptr,nx*ny*8);
         uint64_t mismatches=0;

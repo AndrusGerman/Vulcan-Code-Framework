@@ -48,7 +48,7 @@ struct Session {
     std::mutex fieldLock;
     std::unique_ptr<av2::Field> field;
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
-    Counter adaptive{0},highMotion{0};
+    Counter adaptive{0},highMotion{0},largeRegions{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
@@ -111,7 +111,7 @@ struct Session {
         if(field){
             j["gpu"]=field->engine.name;
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
-                {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},
+                {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},{"regions128",largeRegions.load()},
                 {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
                 {"shortlists",fastModes.load()},{"adaptive",adaptive.load()},{"complex",highMotion.load()}};
         }
@@ -194,7 +194,8 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         }
         auto t=vkcf_me_clock();
         bool pair=false;
-        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair);
+        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,s->mode>=16);
+        if(pair&&s->mode>=16)s->largeRegions+=std::count(out+cells,out+cells*2,128u)/64;
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
@@ -206,7 +207,9 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             if(hard*100>cells*(s->mode==12?20u:55u)){++s->highMotion;return 4;}
             ++s->adaptive;
         }
-        return pair?(s->mode==11?6:std::min(13,s->mode)):0;
+        if(!pair)return 0;
+        if(s->mode==11)return 6;
+        return s->mode==14?13:s->mode;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){

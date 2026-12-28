@@ -47,7 +47,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -84,6 +84,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"turbo")mode=13;
             else if(value==L"temporal")mode=14;
             else if(value==L"auditar-temporal")mode=15;
+            else if(value==L"macro")mode=16;
+            else if(value==L"macro-inter")mode=17;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -125,7 +127,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     size_t pos=0;
     for(int k=0;k<3;++k){
         auto& p=frame.planes[k];
-        p.width=p.stride=w>>(k!=0);p.height=h>>(k!=0);
+        p.width=p.stride=w>>int(k!=0);p.height=h>>int(k!=0);
         p.ptr=pixels.data()+pos;pos+=size_t(p.width)*p.height;
     }
     const auto goal=llround(av_q2d(d.in.fps)*o.seconds);

@@ -1,0 +1,70 @@
+#requires -Version 7.0
+# Screen independent loops without re-encoding. This is not an HDR conformance check.
+param(
+    [Parameter(Mandatory)][string[]]$Directories,
+    [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]+$')][string]$Mode,
+    [ValidateRange(1.0,10.0)][double]$MinSpeedup=2.0,
+    [ValidateRange(1.0,2.0)][double]$MaxSizeRatio=1.05,
+    [ValidateRange(0.01,10.0)][double]$MaxVmafLoss=1.0,
+    [ValidateRange(1,86400)][int]$MinSeconds=60
+)
+$ErrorActionPreference='Stop'
+if($Mode -eq 'cpu'){throw 'Select a GPU profile'}
+$seen=@{}
+$binary=$null
+$params=$null
+$cases=foreach($directory in $Directories){
+    $dir=(Resolve-Path -LiteralPath $directory).Path
+    $files=@(Get-Content -LiteralPath "$dir/inputs.json" -Raw|ConvertFrom-Json)
+    if($files.Count -ne 4){throw "Missing input fingerprints in $dir"}
+    $fingerprint=$files[0..2].Hash -join '/'
+    if($binary -and $fingerprint -ne $binary){throw 'Different encoder builds'}
+    $binary=$fingerprint
+    $clip=$files[3].Hash
+    if($seen.ContainsKey($clip)){throw 'Duplicate test clip'}
+    $seen[$clip]=$true
+    $rows=@(Import-Csv -LiteralPath "$dir/times.csv" | Where-Object mode -in @('cpu',$Mode))
+    $cpu=@($rows|Where-Object mode -eq cpu)
+    $gpu=@($rows|Where-Object mode -eq $Mode)
+    if(!$cpu.Count -or $gpu.Count -ne $cpu.Count){throw "Unpaired measurements in $dir"}
+    if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Different frame counts'}
+    $quality=@{}
+    foreach($row in $rows){
+        $current="$($row.crf)/$($row.lp)"
+        if($params -and $current -ne $params){throw 'Mixed encoder settings'}
+        $params=$current
+        if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
+        $base="$dir/$($row.round)-$($row.mode)"
+        if((Get-FileHash -LiteralPath "$base.ivf").Hash -ne $row.sha256){throw "Changed file $base"}
+        if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
+        $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
+        if($p.failures -or $p.mismatches -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
+        if($row.mode -eq 'cpu'){
+            if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
+        }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}
+        if(Test-Path -LiteralPath "$base.quality.json"){
+            $metric=Get-Content -LiteralPath "$base.quality.json" -Raw|ConvertFrom-Json
+            if($metric.frames -ne [long]$row.frames -or $metric.bytes -ne [long]$row.bytes -or
+               $null -eq $metric.vmaf -or ![double]::IsFinite($metric.vmaf)){throw "Metrics mismatch $base"}
+            $quality[$row.sha256]=$metric
+        }
+    }
+    $pairs=foreach($idx in 0..($cpu.Count-1)){
+        $a=@($cpu | Where-Object round -eq "$idx")
+        $b=@($gpu | Where-Object round -eq "$idx")
+        if($a.Count -ne 1 -or $b.Count -ne 1){throw "Missing round $idx"}
+        $qa=$quality[$a[0].sha256];$qb=$quality[$b[0].sha256]
+        if(!$qa -or !$qb -or $qa.tonemapped1080p -ne $qb.tonemapped1080p){throw 'Inconsistent quality measurements'}
+        [pscustomobject]@{speedup=[double]$a[0].seconds/[double]$b[0].seconds;
+            ratio=[double]$b[0].bytes/[double]$a[0].bytes;loss=$qa.vmaf-$qb.vmaf}
+    }
+    $stable=@($cpu.sha256|Sort-Object -Unique).Count -eq 1 -and @($gpu.sha256|Sort-Object -Unique).Count -eq 1 -and $cpu.Count -ge 2
+    $worst=($pairs|Measure-Object speedup -Minimum).Minimum
+    $size=($pairs|Measure-Object ratio -Maximum).Maximum
+    $loss=($pairs|Measure-Object loss -Maximum).Maximum
+    $shortest=($rows|Measure-Object seconds -Minimum).Minimum
+    [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);rounds=$cpu.Count;frames=[int]$cpu[0].frames;
+        stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
+        passed=$stable -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+}
+[pscustomobject]@{mode=$Mode;scenes=@($cases);screenPassed=$seen.Count -ge 2 -and @($cases|Where-Object { !$_.passed }).Count -eq 0}

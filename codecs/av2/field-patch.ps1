@@ -42,13 +42,36 @@ Update-Source "$f/product_coding_loop.c" 'static void md_encode_block(PictureCon
 #include "vkcf_hooks.h"
 static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC_TREE* const pc_tree,
 '@
+Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
+    set_md_stage_counts(pcs, ctx);
+    const PictureParentControlSet* owner_vkcf=pcs->ppcs;
+    bool vkcf_inter_only=false;
+    if(owner_vkcf->vkcf_level==17 && owner_vkcf->is_highest_layer && ctx->pd_pass==PD_PASS_1 &&
+       pcs->slice_type!=I_SLICE && pc_tree->tree_type!=CHROMA_PART &&
+       ((ctx->md_stage_0_count[CAND_CLASS_1] && ctx->md_stage_1_count[CAND_CLASS_1]) ||
+        (ctx->md_stage_0_count[CAND_CLASS_2] && ctx->md_stage_1_count[CAND_CLASS_2]))){
+        const unsigned x=(unsigned)ctx->blk_org_x,y=(unsigned)ctx->blk_org_y;
+        const unsigned w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+        const unsigned pitch=owner_vkcf->vkcf_pitch,rows=owner_vkcf->vkcf_h;
+        if(w>=16 && h>=16 && x/16<pitch && y/16<rows && x+w<=16*pitch && y+h<=16*rows &&
+           x/128==(x+w-1)/128 && y/128==(y+h-1)/128 &&
+           owner_vkcf->vkcf_map[pitch*rows+(y/16)*pitch+x/16]==128){
+            vkcf_inter_only=true;
+            ctx->md_stage_1_count[CAND_CLASS_0]=0;
+            ctx->md_stage_1_count[CAND_CLASS_5]=0;
+        }
+    }
+'@
+Update-Source "$f/product_coding_loop.c" '            if (skip_mrl_class(pcs, ctx, best_md_stage_cost)) {' @'
+            if (vkcf_inter_only || skip_mrl_class(pcs, ctx, best_md_stage_cost)) {
+'@
 Update-Source "$f/product_coding_loop.c" '    // 1st Full-Loop' @'
-    if ((pcs->ppcs->vkcf_level == 8 || (pcs->ppcs->vkcf_level == 13 && pcs->ppcs->is_highest_layer)) &&
+    if ((pcs->ppcs->vkcf_level == 8 || (pcs->ppcs->vkcf_level >= 13 && pcs->ppcs->is_highest_layer)) &&
         pcs->slice_type != I_SLICE && ctx->perform_mds1 &&
         ctx->pd_pass == PD_PASS_1 && ctx->md_stage_1_total_count > 1 &&
         ctx->md_stage_1_count[ctx->mds0_best_class_it] &&
         ctx->cand_buff_indices[ctx->mds0_best_class_it][0] == ctx->mds0_best_idx &&
-        ctx->blk_org_x / 16 < pcs->ppcs->vkcf_pitch && ctx->blk_org_y / 16 < pcs->ppcs->vkcf_h) {
+        (unsigned)ctx->blk_org_x / 16 < pcs->ppcs->vkcf_pitch && (unsigned)ctx->blk_org_y / 16 < pcs->ppcs->vkcf_h) {
         unsigned cell = (ctx->blk_org_y / 16) * pcs->ppcs->vkcf_pitch + ctx->blk_org_x / 16;
         unsigned side = pcs->ppcs->vkcf_map[pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h + cell];
         if (side >= 32 && pc_tree->tree_type != CHROMA_PART) {
@@ -106,14 +129,14 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
     for (unsigned row=0;row<sb_size;row+=16) {
         for (unsigned col=0;col<sb_size;col+=16) {
             unsigned side=sizes[((y+row)/16)*pitch+(x+col)/16];
-            if (side!=16 && side!=32 && side!=64) return false;
+            if (side!=16 && side!=32 && side!=64 && !(side==128 && p->vkcf_level>=16)) return false;
             if (p->vkcf_level>=12) {
                 // Start one depth coarser for smooth UHD regions. Preserve
                 // the normal SVT pass for detailed reference superblocks.
                 if (side==16 && (!p->is_highest_layer || p->vkcf_level==12)) return false;
-                side=side==16 ? 32 : 64;
+                side=side==128 && sb_size>=128 ? 128 : side==16 ? 32 : 64;
             }
-            Pd0Info choice = {.bsize=side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
+            Pd0Info choice = {.bsize=side==128 ? BLOCK_128X128 : side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
                 .refine_up=0, .refine_down=(p->vkcf_level==7 && side<=32)};
             for (unsigned r=0;r<4;r++) for (unsigned c=0;c<4;c++)
                 ctx->pd0_info[(row/4+r)*MAX_MIB_SIZE+col/4+c]=choice;
@@ -169,7 +192,7 @@ Add-StageClock ec_process entropy_coding 11
 Add-StageClock src_ops_process source_based_operations 12
 Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CDEF is off on the highest temporal layer' @'
     const bool vkcf_light = (pcs->vkcf_level >= 12 && !is_islice && !is_base &&
-        (pcs->is_highest_layer || (pcs->vkcf_level == 13 && pcs->temporal_layer_index >= 2)));
+        (pcs->is_highest_layer || (pcs->vkcf_level >= 13 && pcs->temporal_layer_index >= 2)));
     if (vkcf_light && scs->static_config.cdef_level == DEFAULT)
         cdef_search_level = pcs->is_highest_layer ? 0 : (cdef_search_level ? 7 : 0);
     // TUNE_VMAF: CDEF is off on the highest temporal layer
