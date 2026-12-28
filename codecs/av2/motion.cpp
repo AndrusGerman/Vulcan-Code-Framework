@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "hooks.h"
 #include "field.hpp"
+#include "recon-window.hpp"
 #include "gdf.hpp"
 #include "temporal.hpp"
 #include "open-me.hpp"
@@ -86,6 +87,8 @@ struct Session {
     Profile gdfExec,tfExec,cdefExec;
     Profile centerExec,centerPack;
     Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
+    std::unique_ptr<av2::ReconWindow> recon;
+    const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
     vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe;
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
@@ -103,7 +106,9 @@ struct Session {
         default:return m>=31&&m<=43?26:m;
         }
     }
-    Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){}
+    Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){
+        if(m==60||m==61)recon=std::make_unique<av2::ReconWindow>();
+    }
     bool combinedCdef()const{return mode>=44&&route==26;}
     bool auditCdef()const{return mode==45||mode==48||mode==51;}
     bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57;}
@@ -148,6 +153,9 @@ struct Session {
             {"half_four",halfFour.load()},{"half_eight",halfEight.load()},{"half_diag",halfDiag.load()},
             {"half_pixels",halfPixels.load()},{"half_errors",halfErrors.load()},
             {"pixels",centerPixels.load()},{"audit",mode==59||mode==61},{"errors",centerErrors.load()}};
+        if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
+            {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
+            {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
@@ -238,13 +246,17 @@ int vkcf_center_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return !s?0:(s->mode==60||s->mode==61)?2:(s->mode==58||s->mode==59)?1:0;
 }
+void vkcf_center_request(void* opaque,unsigned first,unsigned pitch,unsigned nx,unsigned ny){
+    auto s=static_cast<Session*>(opaque);
+    if(s&&s->recon)s->recon->mark(first,pitch,nx,ny);
+}
 unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigned n,
                               unsigned w,unsigned h,uint32_t* map,unsigned capacity){
     auto s=static_cast<Session*>(opaque);
     const unsigned nx=w/32,ny=h/32;
     const unsigned phases=vkcf_center_enabled(s)==2?17u:1u;
     if(!vkcf_center_enabled(s)||!map||!planes||!n||n>2||w>8192||h>8192||
-       !nx||!ny||w%2||2*nx*ny*n*phases>capacity)return 0;
+       !nx||!ny||w%2||nx*ny*n*(2*phases+(s->recon?1u:0u))>capacity)return 0;
     try{
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h||
@@ -262,14 +274,28 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
         }
         const auto start=vkcf_me_clock();
         const unsigned offset=2*s->field->plane;
-        auto dst=reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(g.input.ptr)+offset);
-        for(unsigned i=0;i<=n;i++){
-            const auto& src=planes[i];
-            if(!src.data||src.stride<w)return 0;
-            if(src.stride==w)std::memcpy(dst,src.data,2*w*h);
-            else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src.data+y*src.stride,2*w);
-            dst+=w*h;
-        }
+        const unsigned flags=n|((s->mode==59||s->mode==61)?4u:0u)|(phases>1?8u:0u);
+        auto input=static_cast<uint8_t*>(g.input.ptr);
+        auto dst=reinterpret_cast<uint16_t*>(input+offset);
+        for(unsigned i=0;i<=n;i++)if(!planes[i].data||planes[i].stride<w)return 0;
+        unsigned total=nx*ny*n;
+        uint32_t args[]={offset/4,w,w*h/2,0,0,0,0};
+        if(s->recon){
+            auto& cache=*s->recon;
+            total=cache.plan(nx,ny,n,map,s->dense);
+            if(!total)return flags;
+            map+=nx*ny*n;
+            const unsigned base=(offset+s->scratchBytes(w,h)+av2::OpenMe::inBytes(w,h)+3u)&~3u;
+            auto pool=reinterpret_cast<uint16_t*>(input+base);
+            args[3]=(base+av2::ReconWindow::slots*2*w*h)/4;
+            args[4]=total;
+            std::memcpy(input+4*args[3],cache.jobs.data(),4*total);
+            av2::ReconWindow::copy(dst,planes[0],w,h);
+            for(unsigned i=0;i<n;i++){
+                unsigned slot=cache.upload(pool,planes[1+i],w,h);
+                args[5+i]=base/4+slot*args[2];
+            }
+        }else for(unsigned i=0;i<=n;i++)av2::ReconWindow::copy(dst+i*w*h,planes[i],w,h);
         s->centerPack.add(start);
         auto cmd=g.cb;
         g.device->resetCommandPool(*g.commands);
@@ -278,15 +304,17 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
         const auto point=vk::PipelineBindPoint::eCompute;
         cmd.bindPipeline(point,*s->centerPipe);
         cmd.bindDescriptorSets(point,*g.layout,0,1,&g.ds,0,nullptr);
-        const uint32_t args[]={offset/4,w,w*h/2};
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
-        cmd.dispatch(nx,ny,n);
+        if(s->recon){
+            const unsigned row=std::min(total,32768u);
+            cmd.dispatch(row,(total+row-1)/row,1);
+        }else cmd.dispatch(nx,ny,n);
         g.finish();
-        std::memcpy(map,g.output.ptr,8*n*nx*ny*phases);
+        std::memcpy(map,g.output.ptr,8*total*phases);
         s->centerRefs+=n;
-        s->centerTiles+=nx*ny*n;
+        s->centerTiles+=total;
         s->centerExec.add(start);
-        return n|((s->mode==59||s->mode==61)?4u:0u)|(phases>1?8u:0u);
+        return flags;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_center_used(void* opaque,unsigned errors,unsigned pixels){
@@ -576,6 +604,12 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             if(s->route>=20){
                 extra+=av2::OpenMe::inBytes(w,h);
                 minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
+            }
+            if(s->recon){
+                s->recon->reset();
+                s->recon->resident=av2::ReconWindow::bytes(w,h);
+                extra=((extra+3u)&~3u)+unsigned(s->recon->resident);
+                minOut=std::max(minOut,8u*17*2*(w/32)*(h/32));
             }
             s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23);
             char timing[2]{};

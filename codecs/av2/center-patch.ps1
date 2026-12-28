@@ -25,6 +25,8 @@ static void vkcf_publish_center(PictureControlSet* pcs){
         if(!rec || !rec->buffer[0] || rec->width<w || rec->height<h)break;
         planes[1+n].data=(const uint16_t*)rec->buffer[0];
         planes[1+n].stride=rec->y_stride;
+        planes[1+n].poc=ref->ref_poc;
+        planes[1+n].view=ref->view_id;
     }
     if(n)out[0]=vkcf_center_dispatch(session,planes,n,w,h,out+1,p->vkcf_capacity-2*cells-1);
 }
@@ -57,10 +59,18 @@ static bool vkcf_get_center(PictureControlSet* pcs,ModeDecisionContext* ctx,
        ms->src->buf!=(const uint16_t*)in->y_buffer+y*in->y_stride+x ||
        ms->ref->buf!=(const uint16_t*)rec->buffer[0]+y*rec->y_stride+x)return false;
     const unsigned step=(data[0]&8)?34:2;
-    if(step==34 && 19*cells+1>p->vkcf_capacity)return false;
-    seed->base=data+1+step*((ny*ref+y/32)*nx+x/32);
+    const unsigned first=(ny*ref+y/32)*nx+x/32;
+    seed->index=NULL;
+    seed->base=data+1;
     seed->step=step;
-    seed->stride=nx*step;
+    seed->stride=nx;
+    if(step==34){
+        if(20*cells+1>p->vkcf_capacity)return false;
+        vkcf_center_request(pcs->scs->static_config.vkcf_session,first,nx,w/32,h/32);
+        seed->index=data+1+first;
+        for(unsigned j=0;j<h/32;j++)for(unsigned i=0;i<w/32;i++)
+            if(!seed->index[j*nx+i])return false;
+    }else seed->base+=step*first;
     seed->columns=w/32;
     seed->rows=h/32;
     seed->audit=(data[0]>>2)&1;
@@ -103,10 +113,12 @@ static unsigned vkcf_dist(const VkcfCenterQuery* q,unsigned phase,unsigned* sse)
     int64_t sum=0;
     uint64_t err=0;
     for(unsigned j=0;j<q->rows;j++){
-        const uint32_t* p=q->base+j*q->stride+2*phase;
         for(unsigned i=0;i<q->columns;i++){
-            sum+=(int32_t)p[i*q->step];
-            err+=p[i*q->step+1];
+            unsigned tile=j*q->stride+i;
+            unsigned off=q->index?q->index[tile]:tile*q->step;
+            const uint32_t* p=q->base+off+2*phase;
+            sum+=(int32_t)p[0];
+            err+=p[1];
         }
     }
     sum=(sum+2)>>2;

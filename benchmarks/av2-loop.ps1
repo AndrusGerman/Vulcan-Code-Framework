@@ -165,6 +165,13 @@ for($round=0;$round -lt $Rounds;$round++){
             if($mode -ne 'anclas'){
                 $center=$p.center_gpu
                 if($mode -in 'medio','auditar-medio'){
+                    $cache=$p.recon_cache
+                    if(!$cache -or $cache.queries -lt $center.used -or $cache.potential -lt $center.tiles -or
+                       $cache.hits+$cache.uploads -ne $center.references -or !$cache.reserved_bytes -or
+                       $cache.dense -ne ($env:VKCF_AV2_DENSE -ceq '1') -or
+                       ($cache.dense -and $cache.potential -ne $center.tiles)){
+                        throw "Invalid reconstructed reference cache $prefix"
+                    }
                     $half=[long]$center.half_four+[long]$center.half_eight
                     if(!$half -or !$center.half_diag -or $center.half_errors -or $center.half_pixels -lt 1024*$half){
                         throw "Missing half-pel coverage $prefix"
@@ -192,6 +199,9 @@ for($round=0;$round -lt $Rounds;$round++){
             half_diag=$p.center_gpu.half_diag;half_pixels=$p.center_gpu.half_pixels;
             center_used=$p.center_gpu.used;center_pixels=$p.center_gpu.pixels;center_refs=$p.center_gpu.references;
             center_ms=$p.center_gpu.compute.ms;center_pack_ms=$p.center_gpu.pack.ms;
+            center_tiles=$p.center_gpu.tiles;recon_potential=$p.recon_cache.potential;recon_dense=$p.recon_cache.dense;
+            recon_hits=$p.recon_cache.hits;recon_uploads=$p.recon_cache.uploads;recon_queries=$p.recon_cache.queries;
+            recon_reserved=$p.recon_cache.reserved_bytes;recon_empty=$p.recon_cache.empty;
             cdef_blocks=$p.cdef_gpu.blocks;cdef_used=$p.cdef_gpu.used;cdef_ms=$p.cdef_gpu.compute.ms;
             closed_nodes=$p.field.leaves;closed_pixels=$p.field.leaf_pixels;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;me_segments=$p.open_me.segments;

@@ -4,7 +4,7 @@
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Input {uint samples[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uvec2 moments[];};
-layout(push_constant) uniform Params {uint base,width,plane;} pc;
+layout(push_constant) uniform Params {uint base,width,plane,list,count,ref0,ref1;} pc;
 shared int rec[38*38];
 shared int horiz[33*38];
 shared int vert[32*33];
@@ -30,8 +30,11 @@ int diagonal(int j,int wide){
 }
 void main(){
     int lane=int(gl_LocalInvocationIndex);
-    ivec2 origin=ivec2(gl_WorkGroupID.xy)*32;
-    uint ref=pc.base+(1+gl_WorkGroupID.z)*pc.plane;
+    uint index=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;
+    if(index>=pc.count)return;
+    uint job=samples[pc.list+index];
+    ivec2 origin=ivec2(job&255u,(job>>8)&255u)*32;
+    uint ref=(job>>16)==0u?pc.ref0:pc.ref1;
     for(int i=lane;i<38*38;i+=128)
         rec[i]=sample10(ref,origin+ivec2(i%38,i/38)-3);
     barrier();
@@ -86,7 +89,6 @@ void main(){
     }
     barrier();
     if(lane<17){
-        uint index=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
         moments[index*17+uint(lane)]=uvec2(results[lane]);
     }
 }
