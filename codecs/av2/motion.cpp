@@ -54,7 +54,7 @@ struct Session {
     std::shared_mutex tableLock;
     std::unordered_map<const void*,std::unique_ptr<av2::MotionTable>> tables;
     Profile openExec;
-    Counter meBlocks{0},meRefs{0},accepted{0},rejected{0};
+    Counter meBlocks{0},meRefs{0},accepted{0},rejected{0},meSegments{0};
     Counter guidedBlocks{0},refDrops{0},intraDrops{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
@@ -111,7 +111,7 @@ struct Session {
         }
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
-                {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},
+                {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},{"segments",meSegments.load()},
                 {"fallback",rejected.load()},{"uploads",open->uploads},{"cache_hits",open->hits},
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
                 {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
@@ -192,15 +192,31 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         }
     }catch(...){++s->failures;}
 }
-int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,unsigned n,unsigned stride,
-                          void* dstSad,void* dstMv){
+// Called once per nonempty segment. SVT counts completed regions only
+// after the final read. Rehashing the map cannot move a heap-allocated table.
+const void* vkcf_av2_open_segment(void* opaque,const void* key){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode==20||s->mode==27||!n||stride!=85)return 0;
+    if(!s||s->mode<21||s->mode==27||s->failures)return nullptr;
     try{
         std::shared_lock<std::shared_mutex> lock(s->tableLock);
         auto it=s->tables.find(key);
-        if(it==s->tables.end()||it->second->refs!=n)return 0;
-        auto data=it->second->block(x,y);
+        if(it==s->tables.end())return nullptr;
+        ++s->meSegments;
+        return it->second.get();
+    }catch(...){++s->failures;return nullptr;}
+}
+// Preserve the entry point used by earlier companions.
+int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,unsigned n,unsigned stride,
+                          void* dstSad,void* dstMv){
+    return vkcf_av2_open_read(opaque,vkcf_av2_open_segment(opaque,key),x,y,n,stride,dstSad,dstMv);
+}
+int vkcf_av2_open_read(void* opaque,const void* view,unsigned x,unsigned y,unsigned n,unsigned stride,
+                       void* dstSad,void* dstMv){
+    auto s=static_cast<Session*>(opaque);
+    auto table=static_cast<const av2::MotionTable*>(view);
+    if(!s||!table||!n||stride!=85||table->refs!=n)return 0;
+    try{
+        auto data=table->block(x,y);
         if(!data){++s->rejected;return 0;}
         uint32_t best=UINT32_MAX;
         for(unsigned i=0;i<n;i++)best=std::min(best,av2::MotionTable::cost(data[85*i]));

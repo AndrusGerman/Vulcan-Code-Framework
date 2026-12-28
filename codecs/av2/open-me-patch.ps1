@@ -34,14 +34,51 @@ Update-Source "$f/pd_process.c" '    for (uint32_t segment_index = 0; segment_in
     vkcf_prepare_search(pcs);
     for (uint32_t segment_index = 0; segment_index < pcs->me_segments_total_count; ++segment_index) {
 '@
-Update-Source "$f/me_process.c" '                                if (pcs->me_processed_b64_count == pcs->b64_total_count) {' @'
+# The table is published before any segment enters the work queue. Its
+# storage is immutable until every non-empty segment has reported completion.
+foreach($name in 'motion_estimation.h','motion_estimation.c'){
+    Update-Source "$f/$name" 'SvtErrorType svt_aom_motion_estimation_b64(' 'SvtErrorType svt_aom_motion_estimation_b64(const void* vkcf_view,'
+}
+Update-Source "$f/temporal_filtering.c" 'svt_aom_motion_estimation_b64(centre_pcs,' 'svt_aom_motion_estimation_b64(NULL, centre_pcs,'
+Update-Source "$f/me_process.c" '                    // 64x64 Block Loop' @'
+                    const uint32_t vkcf_blocks=(x_b64_end_index-x_b64_start_index)*(y_b64_end_index-y_b64_start_index);
+                    const void* vkcf_view=vkcf_blocks ? vkcf_av2_open_segment(scs->static_config.vkcf_session,pcs) : NULL;
+                    // 64x64 Block Loop
+'@
+Update-Source "$f/me_process.c" '                            svt_aom_motion_estimation_b64(' '                            svt_aom_motion_estimation_b64(vkcf_view,'
+Update-Source "$f/me_process.c" '                            if (in_results_ptr->task_type == TASK_PAME) {
+                                svt_block_on_mutex(pcs->me_processed_b64_mutex);
+                                pcs->me_processed_b64_count++;
+                                // We need to finish ME for all SBs to do GM
                                 if (pcs->me_processed_b64_count == pcs->b64_total_count) {
-                                    vkcf_av2_open_release(scs->static_config.vkcf_session,pcs);
+                                    if (pcs->gm_ctrls.enabled && (!pcs->gm_ctrls.pp_enabled || pcs->gm_pp_detected)) {
+                                        svt_aom_global_motion_estimation(pcs, input_pic);
+                                    }
+                                }
+
+                                svt_release_mutex(pcs->me_processed_b64_mutex);
+                            }
+                        }
+                    }' @'
+                        }
+                    }
+                    if (vkcf_blocks) {
+                        // The common CPU and GPU paths use the same completion barrier.
+                        svt_block_on_mutex(pcs->me_processed_b64_mutex);
+                        pcs->me_processed_b64_count+=vkcf_blocks;
+                        if (pcs->me_processed_b64_count==pcs->b64_total_count) {
+                            vkcf_av2_open_release(scs->static_config.vkcf_session,pcs);
+                            if (pcs->gm_ctrls.enabled && (!pcs->gm_ctrls.pp_enabled || pcs->gm_pp_detected)) {
+                                svt_aom_global_motion_estimation(pcs,input_pic);
+                            }
+                        }
+                        svt_release_mutex(pcs->me_processed_b64_mutex);
+                    }
 '@
 Update-Source "$f/motion_estimation.c" '    me_ctx->vkcf_session = pcs->scs->static_config.vkcf_session;' @'
     me_ctx->vkcf_session = pcs->scs->static_config.vkcf_session;
-    if(me_ctx->me_type==ME_OPEN_LOOP && vkcf_av2_open_enabled(me_ctx->vkcf_session) &&
-       vkcf_av2_open_consume(me_ctx->vkcf_session,pcs,b64_origin_x/64,b64_origin_y/64,
+    if(vkcf_view && me_ctx->me_type==ME_OPEN_LOOP &&
+       vkcf_av2_open_read(me_ctx->vkcf_session,vkcf_view,b64_origin_x/64,b64_origin_y/64,
                             me_ctx->num_of_ref_to_search,ME_BLOCK_COUNT,
                             me_ctx->p_sb_best_sad,me_ctx->p_sb_best_mv)){
         if(prune_ref && me_ctx->me_hme_prune_ctrls.enable_me_hme_ref_pruning)

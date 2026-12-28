@@ -69,6 +69,10 @@ SVT combina las máscaras de todas las regiones cubiertas por un bloque. Si una 
 
 `auditar-guia` comprueba las máscaras, la confianza y los tamaños de partición de cada celda con una implementación escalar. No aplica estas decisiones. El vídeo debe coincidir con el control CPU. Los contadores de la fase de decisión son `guided_blocks` (bloques que recibieron una recomendación), `refs_pruned` (pares de bloque y referencia descartados en al menos un grupo) e `intra_skipped` (bloques con candidatos intra ordinarios que se evitaron). La preselección estima costes a partir de las imágenes originales. SVT calcula el coste final de los candidatos restantes sobre referencias reconstruidas.
 
+### Sincronización por segmentos
+
+En 2.16 cada segmento no vacío consulta la tabla de movimiento una sola vez. La CPU lee esa vista inmutable hasta terminar su región rectangular. El contador de bloques se actualiza bajo el mutex de SVT una vez por segmento en ambas rutas, incluida la de CPU. Cuando se han contabilizado todos los bloques, SVT libera la tabla y puede calcular el movimiento global. La ruta de filtro temporal recibe una vista nula. El contador `open_me.segments` cuenta las consultas con tabla disponible.
+
 ## Color en AV2
 
 La ruta de la CLI para PQ genera una unidad de interpretación de contenido con primarias BT.2020, transferencia PQ, matriz BT.2020 no constante y rango limitado. El adaptador de FFmpeg la inserta después de la cabecera de secuencia y antes de la imagen clave cerrada. Cuando existen datos de pista completos añade los valores estáticos de masterización y nivel de luz mediante unidades de metadatos cortas. Se utiliza el orden verde, azul y rojo y las escalas que define la [especificación AV2, sección 6.16.6](https://av2.aomedia.org/v1.0.0/index.html#metadata-high-dynamic-range-mastering-display-color-volume-semantics). No se transfieren Dolby Vision ni metadatos dinámicos. El soporte se limita a imágenes progresivas de una sola capa. Los clips de prueba solo contienen vídeo.

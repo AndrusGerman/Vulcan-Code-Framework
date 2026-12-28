@@ -92,7 +92,9 @@ for($round=0;$round -lt $Rounds;$round++){
             }
             if($mode -in 'auditar-me','auditar-guia'){
                 if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
-            }elseif(!$me.accepted){throw "No GPU vectors consumed $prefix"}
+            }elseif(!$me.accepted -or !$me.segments -or $me.segments -gt ($me.accepted+$me.fallback)){
+                throw "Invalid GPU segment accounting $prefix"
+            }
         }
         if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
@@ -107,7 +109,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
-            me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;
+            me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;me_segments=$p.open_me.segments;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
             me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
