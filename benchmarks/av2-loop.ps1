@@ -73,7 +73,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
@@ -114,7 +114,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Invalid GPU segment accounting $prefix"
             }
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -126,7 +126,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;me_segments=$p.open_me.segments;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
             me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
