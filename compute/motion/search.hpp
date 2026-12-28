@@ -33,7 +33,7 @@ struct Search {
     vk::UniqueFence fence;
     std::string name;
     uint32_t vendor=0;
-    explicit Search(bool blocks=false){
+    explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0){
         vk::ApplicationInfo app("VKCF search",1,"VKCF",2,VK_API_VERSION_1_1);
         instance=vk::createInstanceUnique({{},&app});
         vk::PhysicalDevice phys;
@@ -55,7 +55,10 @@ struct Search {
         device=phys.createDeviceUnique({{},1,&qi});
         auto dev=*device;
         queue=dev.getQueue(family,0);
-        const unsigned ins=blocks?256*1024:bytes*capacity,outs=blocks?1024*1024:unsigned(sizeof(Minimum))*groups*capacity;
+        const unsigned ins=inputBytes?inputBytes:(blocks?256*1024:bytes*capacity);
+        const unsigned outs=outputBytes?outputBytes:(blocks?1024*1024:unsigned(sizeof(Minimum))*groups*capacity);
+        if(ins>phys.getProperties().limits.maxStorageBufferRange||outs>phys.getProperties().limits.maxStorageBufferRange)
+            throw std::length_error("storage buffer size");
         memory::Budget budget;
         budget.probe(phys,VK_API_VERSION_1_1);
         if(budget.available(phys)<ins+outs+(32u<<20))throw std::runtime_error("VRAM pressure");

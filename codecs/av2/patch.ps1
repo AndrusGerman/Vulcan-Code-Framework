@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "HME 0 SIMD, 1 auto, 2 Vulkan, 3 audit", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 3, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 6, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     return
@@ -40,6 +40,7 @@ Update-Source "$AV2/Source/API/svt_av2_enc.h" '} SvtAv2EncConfiguration;' "    v
 Update-Source "$AV2/Source/Lib/Globals/enc_settings.c" 'config_ptr->enc_mode                     = ENC_M5;' "config_ptr->vkcf_session = NULL;`n    config_ptr->enc_mode                     = ENC_M5;"
 Update-Source "$AV2/Source/Lib/Globals/enc_handle.c" 'scs->static_config.enc_mode           = config_struct->enc_mode;' "scs->static_config.vkcf_session = config_struct->vkcf_session;`n    scs->static_config.enc_mode           = config_struct->enc_mode;"
 $f="$AV2/Source/Lib/Codec"
+& "$PSScriptRoot/field-patch.ps1" -AV2 $AV2
 Update-Source "$f/me_context.h" "typedef struct MeContext {`n    Dctor dctor;" "typedef struct MeContext {`n    Dctor dctor;`n    void *vkcf_session;"
 $m="$f/motion_estimation.c"
 Update-Source $m 'static void hme_level_0(' "#include `"vkcf_hooks.h`"`nstatic void hme_level_0("

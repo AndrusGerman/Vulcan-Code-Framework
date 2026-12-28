@@ -1,0 +1,43 @@
+#version 450
+// One lane per motion vector, one workgroup per 16x16 cell.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Pixels { uint pix[]; };
+layout(set=0,binding=1,std430) writeonly buffer Result { uint results[]; };
+layout(push_constant) uniform Params { uint w,h,pitch,src,ref,temporal; } p;
+shared uint tile[64], costs[64];
+uint sampleAt(uint base,ivec2 pos) {
+    uvec2 at=uvec2(clamp(pos,ivec2(0),ivec2(p.w,p.h)-1));
+    uint word=pix[base+at.y*p.pitch+(at.x>>2)];
+    return (word>>((at.x&3u)*8u))&255u;
+}
+uint delta(uint a,uint b){return uint(abs(int(a)-int(b)));}
+void main(){
+    uint i=gl_LocalInvocationIndex;
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
+    ivec2 q=ivec2(i%8,i/8)*2;
+    tile[i]=sampleAt(p.src,origin+q);
+    barrier();
+    uint sad=0;
+    ivec2 mv=(ivec2(i%8,i/8)-4)*2;
+    if(p.temporal!=0){
+        for(uint y=0;y<8;y++)
+            for(uint x=0;x<8;x++)
+                sad+=delta(tile[y*8+x],sampleAt(p.ref,origin+mv+ivec2(x,y)*2));
+    }
+    // Prefer zero displacement when several candidates tie.
+    costs[i]=(sad<<6)|(i^36u);
+    barrier();
+    for(uint step=32;step>0;step>>=1){
+        if(i<step)costs[i]=min(costs[i],costs[i+step]);
+        barrier();
+    }
+    if(i==0){
+        uint grad=0;
+        for(uint k=0;k<64;k++){
+            if(k%8!=0)grad+=delta(tile[k],tile[k-1]);
+            if(k>=8)grad+=delta(tile[k],tile[k-8]);
+        }
+        results[gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x]=
+            (min(4095u,grad)<<20)|costs[0];
+    }
+}

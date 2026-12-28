@@ -1,6 +1,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "hooks.h"
+#include "field.hpp"
+#include <mutex>
 #include "../../compute/motion/search.hpp"
 #include "../../core/scheduler/batch.hpp"
 #include <windows.h>
@@ -30,7 +32,10 @@ struct Bucket {
 struct Session {
     int mode;
     std::string report;
-    Profile stage[2],simd,wait,device;
+    Profile stage[4],simd,wait,device;
+    std::mutex fieldLock;
+    std::unique_ptr<av2::Field> field;
+    Counter cells{0},pairs{0},leaves{0},leafPixels{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
@@ -66,6 +71,13 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
+        if(field){
+            j["gpu"]=field->engine.name;
+            j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
+                {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},
+                {"device_local",field->engine.input.local}};
+        }
         for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
         j["diff_cost"]=diffCost.load();j["diff_vector"]=diffVector.load();
         for(auto& b:buckets)j["buckets"].push_back({{"samples",b.samples.load()},{"cpu_us",b.cpu.load()/1e3},
@@ -87,14 +99,43 @@ int vkcf_me_close(void* opaque)try{
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
-    if(opaque&&stage<2)static_cast<Session*>(opaque)->stage[stage].add(tick);
+    if(opaque&&stage<4)static_cast<Session*>(opaque)->stage[stage].add(tick);
+}
+int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
+                   uint64_t frame,uint32_t* out,uint32_t capacity){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode<4||s->failures)return 0;
+    try{
+        auto start=vkcf_me_clock();
+        std::lock_guard<std::mutex> lock(s->fieldLock);
+        if(s->failures)return 0;
+        uint32_t cells=((w+15)/16)*((h+15)/16);
+        if(!w||!h||w>8192||h>8192||stride<w||!data||!out||cells>capacity)
+            throw std::invalid_argument("field dimensions");
+        if(!s->field||s->field->w!=w||s->field->h!=h){
+            auto t=vkcf_me_clock();
+            s->field=std::make_unique<av2::Field>(w,h);
+            s->setup+=vkcf_me_clock()-t;
+        }
+        auto t=vkcf_me_clock();
+        bool pair=false;
+        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair);
+        s->device.add(t);s->wait.add(start);s->cells+=cells;
+        if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
+        if(s->mode==5){s->checks+=cells;return 0;}
+        return pair?s->mode:0;
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_av2_leaf(void* opaque,unsigned side){
+    auto s=static_cast<Session*>(opaque);
+    if(s){++s->leaves;s->leafPixels+=side*side;}
 }
 void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_t* ref,uint32_t rs,
                     uint32_t h,uint32_t w,uint64_t* sad,int16_t* x,int16_t* y,
                     uint32_t pitch,uint8_t skip,int16_t nx,int16_t ny){
     auto s=static_cast<Session*>(opaque);
     auto cpu=[&](){fn(src,ss,ref,rs,h,w,sad,x,y,pitch,skip,nx,ny);};
-    if(!s||(!s->mode&&s->report.empty()))return cpu();
+    if(!s||s->mode>=4||(!s->mode&&s->report.empty()))return cpu();
     auto timed=[&](){auto t=vkcf_me_clock();cpu();s->simd.add(t);return vkcf_me_clock()-t;};
     compute::Region r{src,ref,ss,pitch,w,h,pitch?rs/pitch:0,unsigned(nx),unsigned(ny),
                       unsigned(skip&&w==16&&h<=16)};

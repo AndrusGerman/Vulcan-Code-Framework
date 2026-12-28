@@ -1,0 +1,71 @@
+#pragma once
+#include "../../compute/motion/search.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+
+namespace vkcf::av2 {
+struct Field {
+    unsigned w,h,pitch,plane;
+    compute::Search engine;
+    bool ready=false;
+    unsigned slot=0;
+    uint64_t previous=0;
+    std::vector<uint8_t> auditReference;
+    Field(unsigned width,unsigned height):w(width),h(height),pitch((w+3u)&~3u),plane(pitch*h),
+        engine(true,2*plane,4*((w+15)/16)*((h+15)/16)){
+        static const uint32_t shader[] =
+#include "av2_field.inc"
+        ;
+        engine.pipeline=compute::kernel(*engine.device,*engine.layout,shader,sizeof(shader));
+    }
+    static uint32_t scalar(const uint8_t* cur,unsigned stride,const uint8_t* ref,
+                           int w,int h,int x,int y){
+        int tile[64],gradient=0;
+        auto sample=[&](const uint8_t* image,int step,int i,int dx,int dy){
+            int row=std::clamp(y+2*(i/8)+dy,0,h-1),col=std::clamp(x+2*(i%8)+dx,0,w-1);
+            return int(image[row*step+col]);
+        };
+        for(int i=0;i<64;i++){
+            tile[i]=sample(cur,stride,i,0,0);
+            if(i%8)gradient+=std::abs(tile[i]-tile[i-1]);
+            if(i>=8)gradient+=std::abs(tile[i]-tile[i-8]);
+        }
+        unsigned best=ref?UINT32_MAX:0;
+        if(ref)for(int c=0;c<64;c++){
+            unsigned sad=0;
+            for(int i=0;i<64;i++)
+                sad+=std::abs(tile[i]-sample(ref,w,i,2*(c%8-4),2*(c/8-4)));
+            best=std::min(best,(sad<<6)|(unsigned(c)^36u));
+        }
+        return (unsigned(std::min(gradient,4095))<<20)|best;
+    }
+    uint64_t run(const uint8_t* data,unsigned stride,uint64_t frame,uint32_t* out,bool audit,bool& temporal){
+        auto& g=engine;
+        temporal=ready && (frame==previous+1 || previous==frame+1);
+        auto dst=static_cast<uint8_t*>(g.input.ptr)+slot*plane;
+        for(unsigned y=0;y<h;y++)std::memcpy(dst+y*pitch,data+y*stride,w);
+        unsigned nx=(w+15)/16,ny=(h+15)/16;
+        struct {uint32_t w,h,pitch,src,ref,temporal;} pc{w,h,pitch/4,slot*plane/4,(slot^1u)*plane/4,temporal};
+        g.device->resetCommandPool(*g.commands);
+        auto cmd=g.cb;
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        auto cp=vk::PipelineBindPoint::eCompute;
+        cmd.bindPipeline(cp,*g.pipeline);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+        cmd.dispatch(nx,ny,1);
+        g.finish();
+        std::memcpy(out,g.output.ptr,nx*ny*4);
+        uint64_t mismatches=0;
+        if(audit){
+            for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)
+                mismatches+=out[y*nx+x]!=scalar(data,stride,temporal?auditReference.data():nullptr,w,h,x*16,y*16);
+            auditReference.resize(w*h);
+            for(unsigned y=0;y<h;y++)std::memcpy(auditReference.data()+y*w,data+y*stride,w);
+        }
+        ready=true;previous=frame;slot^=1;
+        return mismatches;
+    }
+};
+}

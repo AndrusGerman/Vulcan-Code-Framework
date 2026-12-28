@@ -20,11 +20,11 @@ New-Item -ItemType Directory -Path $stage|Out-Null
 $AV2=(New-Item -ItemType Directory -Path "$stage/av2").FullName
 $archive=Join-Path $root 'third_party/av2/svt-av2-0.1.tar.gz'
 if((Get-FileHash $archive).Hash -ne '25C8C06A76336FAC3D8A00E8C122F3C88704FC8B337A7F75EA3D2742F3081C62'){throw 'SVT-AV2 archive mismatch'}
-tar.exe -xf $archive -C $AV2
+& "$env:SystemRoot/System32/tar.exe" -xf $archive -C $AV2
 if($LASTEXITCODE){throw 'SVT-AV2 extract'}
 $archive=Join-Path $root 'third_party/ffmpeg/ffmpeg-9.0.tar.xz'
 if((Get-FileHash $archive).Hash -ne '7F607A00DD0D28A729D5A4811205812EEF01CF6EF6155025FEBB6F36A9062D52'){throw 'FFmpeg archive mismatch'}
-tar.exe -xf $archive -C $stage
+& "$env:SystemRoot/System32/tar.exe" -xf $archive -C $stage
 if($LASTEXITCODE){throw 'FFmpeg extract'}
 & "$root/codecs/av2/patch.ps1" -AV2 $AV2
 cmake -G Ninja -S $AV2 -B "$stage/svt-build" -DBUILD_SHARED_LIBS=OFF -DBUILD_APPS=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release

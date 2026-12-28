@@ -47,7 +47,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -72,6 +72,9 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"auto")mode=1;
             else if(value==L"vulkan")mode=2;
             else if(value==L"auditar")mode=3;
+            else if(value==L"campo")mode=4;
+            else if(value==L"auditar-campo")mode=5;
+            else if(value==L"sprint")mode=6;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -83,7 +86,14 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     int w=d.in.v->codecpar->width,h=d.in.v->codecpar->height;
     require(w>=64&&h>=64&&w<=8192&&h<=8192&&!((w|h)&1),"AV2 dimensions");
     require(d.in.v->codecpar->color_trc==AVCOL_TRC_UNSPECIFIED||
-            d.in.v->codecpar->color_trc==AVCOL_TRC_BT709,"AV2 file preset supports SDR only");
+            d.in.v->codecpar->color_trc==AVCOL_TRC_BT709||
+            (d.in.v->codecpar->color_trc==AVCOL_TRC_SMPTE2084 &&
+             d.in.v->codecpar->color_primaries==AVCOL_PRI_BT2020 &&
+             d.in.v->codecpar->color_space==AVCOL_SPC_BT2020_NCL &&
+             d.in.v->codecpar->color_range==AVCOL_RANGE_MPEG),"AV2 requires SDR or limited-range BT.2020 PQ");
+    const bool pq=d.in.v->codecpar->color_trc==AVCOL_TRC_SMPTE2084;
+    const wstring color=pq?L" -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv":L"";
+    if(pq)cerr<<"AV2 IVF: PQ samples, HDR mastering side data requires a separate container.\n";
     fs::create_directories(o.dst.parent_path());
     struct Temp {
         fs::path dir;
@@ -98,7 +108,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
         L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
         (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
-        L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+stats.wstring()+L"\" -f ivf \""+tmp.wstring()+L"\"";
+        color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+stats.wstring()+L"\" -f ivf \""+tmp.wstring()+L"\"";
     Pipe pipe;
     pipe.launch(exe,cmd);
     vector<int16_t> pixels(size_t(w)*h*3/2);
@@ -131,6 +141,11 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
+    if(mode>=4){
+        require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
+        if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
+        cout<<"AV2 field | "<<j.at("field").dump()<<endl;
+    }
     if(profile)fs::rename(stats,result);
     fs::rename(tmp,o.dst);
     cout<<"SVT-AV2 | "<<d.n<<" frames | direct_vk_frames="<<d.directFrames<<" | IVF video only\n";
