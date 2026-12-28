@@ -23,7 +23,8 @@ static void vkcf_prepare_search(PictureParentControlSet* pcs) {
         planes[i].stride=buf->y_stride;
         planes[i].id=ref->picture_number;
     }
-    vkcf_av2_open_prepare(session,pcs,planes,count,src->width,src->height);
+    vkcf_av2_open_prepare(session,pcs,planes,count,src->width,src->height,
+                          pcs->vkcf_map,pcs->vkcf_capacity,&pcs->vkcf_level);
 }
 SvtErrorType svt_aom_send_picture_out(SequenceControlSet* scs, PictureParentControlSet* pcs,
 '@

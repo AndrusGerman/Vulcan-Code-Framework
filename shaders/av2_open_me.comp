@@ -3,8 +3,8 @@
 // All 85 (64,32,16,8) costs and full-pel vectors are reduced on device.
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
-layout(set=0,binding=1,std430) writeonly buffer Out { uint outData[]; };
-layout(push_constant) uniform PC {uint base,w,h,plane,slots;} p;
+layout(set=0,binding=1,std430) buffer Out { uint outData[]; };
+layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree;} p;
 shared uint winner;
 shared uint sad8[10*64];
 
@@ -28,7 +28,61 @@ ivec2 morton(uint i){
     return ivec2(x,(i&1)|((i>>1)&2)|((i>>2)&4));
 }
 ivec2 candidate(ivec2 center,uint k){return k==0?ivec2(0):center+offsetXY(k-1,3);}
+// Reuse the cost table before readback. Each group covers 128x128;
+// each quadrant is a 64x64 ME tile. Choose partitions by the actual gain
+// from letting children choose a different reference or displacement.
+shared uint tileCost[4],tileMv[4],children[4],worst[4];
+shared uint wants128;
+void makeTree(){
+    uint i=gl_LocalInvocationIndex;
+    uint nx=p.w/64,ny=p.h/64,pitch=(p.w+15)/16;
+    uvec2 origin=gl_WorkGroupID.xy*2;
+    uint q=i/16;
+    uint c=i%16;
+    uvec2 coord=origin+uvec2(q%2,q/2);
+    bool valid=i<64 && coord.x<nx && coord.y<ny;
+    uint addr=(coord.y*nx+coord.x)*p.refs*170;
+    if(i<4){
+        children[i]=0;worst[i]=0;
+        tileCost[i]=0xffffffffu;tileMv[i]=0;
+    }
+    if(i==0)wants128=1;
+    barrier();
+    uint err=0xffffffffu;
+    if(valid){
+        uint id=(c&1)|((c>>1)&2)|((c&2)<<1)|((c&8));
+        // c is raster x+4*y. Morton bits are x0,y0,x1,y1.
+        uint cost=0xffffffffu,mv=0;
+        for(uint r=0;r<p.refs;r++){
+            uint rec=addr+r*170;
+            err=min(err,outData[rec+5+id]);
+            if(c==0 && outData[rec]<cost){cost=outData[rec];mv=outData[rec+85];}
+        }
+        atomicAdd(children[q],err);
+        atomicMax(worst[q],err);
+        if(c==0){tileCost[q]=cost;tileMv[q]=mv;}
+    }
+    barrier();
+    if(i<4){
+        uint limit=p.tree==1?11264:16384;
+        uint slack=p.tree==1?1536:3072;
+        if(tileCost[i]>limit || tileCost[i]>children[i]+slack ||
+           worst[i]>1536 || tileMv[i]!=tileMv[0])atomicAnd(wants128,0u);
+    }
+    barrier();
+    if(i>=64)return;
+    uvec2 cell=coord*4+uvec2(c%4,c/4);
+    if(cell.x>=pitch || cell.y>=(p.h+15)/16)return;
+    uint size=16;
+    if(valid){
+        bool split=tileCost[q]>children[q]+(p.tree==1?2800:4800);
+        size=wants128!=0?128:(split||worst[q]>2048?32:64);
+        if(err>2048 && p.tree==1)size=16;
+    }
+    outData[nx*ny*p.refs*170+cell.y*pitch+cell.x]=size;
+}
 void main(){
+    if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;
     uint ref=p.base+((p.slots>>(4*gl_WorkGroupID.z))&15)*p.plane;

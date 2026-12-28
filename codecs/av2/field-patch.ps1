@@ -166,7 +166,10 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
                 // Start one depth coarser for smooth UHD regions. Preserve
                 // the normal SVT pass for detailed reference superblocks.
                 if (side==16 && (!p->is_highest_layer || p->vkcf_level==12)) return false;
-                side=side==128 && sb_size>=128 ? 128 : side==16 ? 32 : 64;
+                if(p->vkcf_level>=23){
+                    side=MIN(side,sb_size);
+                    if(side==16)side=32;
+                }else side=side==128 && sb_size>=128 ? 128 : side==16 ? 32 : 64;
             }
             Pd0Info choice = {.bsize=side==128 ? BLOCK_128X128 : side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
                 .refine_up=0, .refine_down=(p->vkcf_level==7 && side<=32)};

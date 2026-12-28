@@ -20,7 +20,8 @@ typedef struct VkcfMePlane {
     uint64_t id;
 } VkcfMePlane;
 VKCF_ME int vkcf_av2_open_enabled(void*);
-VKCF_ME void vkcf_av2_open_prepare(void*,const void*,const VkcfMePlane*,unsigned,unsigned,unsigned);
+VKCF_ME void vkcf_av2_open_prepare(void*,const void*,const VkcfMePlane*,unsigned,unsigned,unsigned,
+                                   uint32_t*,unsigned,unsigned*);
 VKCF_ME int vkcf_av2_open_consume(void*,const void*,unsigned,unsigned,unsigned,unsigned,void*,void*);
 VKCF_ME void vkcf_av2_open_release(void*,const void*);
 VKCF_ME int vkcf_av2_md_enabled(void*);

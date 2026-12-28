@@ -65,24 +65,28 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        if($mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
+        $unified=$mode -in 'unificado','unificado-rapido'
+        if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
+            throw "Unexpected unified preanalysis $prefix"
+        }
+        if(!$unified -and $mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
         }
-        if($p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
+        if(!$unified -and $p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
             throw "Unexpected number of consecutive frame pairs in $prefix ($($p.field.pairs) for $frames frames)"
         }
         if($mode -in 'temporal','auditar-temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
-        if($mode -in 'me','macro-me','auditar-me'){
+        if($unified -or $mode -in 'me','macro-me','auditar-me'){
             $me=$p.open_me
             if(!$me.frames -or !$me.regions -or $me.pending -or $me.differences -or
               $me.references -ne ($me.cache_hits+$me.uploads)){throw "Invalid full-frame ME $prefix"}
             if($mode -eq 'auditar-me'){
-                if(!$me.checked -or $me.accepted){throw "Invalid ME audit $prefix"}
+                if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
             }elseif(!$me.accepted){throw "No GPU vectors consumed $prefix"}
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me','unificado','unificado-rapido' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}

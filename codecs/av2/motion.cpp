@@ -113,6 +113,7 @@ struct Session {
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},
                 {"fallback",rejected.load()},{"uploads",open->uploads},{"cache_hits",open->hits},
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
+                {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},
                 {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
                 {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h)}};
         }
@@ -154,10 +155,10 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
-    return s&&s->mode>=20&&s->mode<=22&&!s->failures;
+    return s&&s->mode>=20&&s->mode<=24&&!s->failures;
 }
 void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* planes,
-                           unsigned n,unsigned w,unsigned h){
+                           unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level){
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_av2_open_enabled(s)||!n||n>av2::OpenMe::maxRefs||w%4||w<64||h<64)return;
     try{
@@ -168,7 +169,18 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         if(!s->open)s->open=std::make_unique<av2::OpenMe>(g);
         auto table=std::make_unique<av2::MotionTable>(w,h,n);
         uint64_t checks=s->open->verified,diff=s->open->differences;
-        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20);
+        const unsigned cells=((w+15)/16)*((h+15)/16);
+        const unsigned tree=s->mode==20||s->mode==23?1:s->mode==24?2:0;
+        if(tree&&(!map||!level||capacity<2*cells))throw std::invalid_argument("AV2 ME tree capacity");
+        auto prior=s->open->treeChecks,errors=s->open->treeErrors;
+        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20,
+                     tree,tree?map+cells:nullptr);
+        s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
+        if(s->mode>=23){
+            s->largeRegions+=std::count(map+cells,map+cells*2,128u)/64;
+            s->cells+=cells;++s->adaptive;
+            *level=s->mode;
+        }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
         s->checks+=s->open->verified-checks;s->errors+=s->open->differences-diff;
@@ -271,6 +283,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
+        if(s->mode>=23)return 0; // map is produced only once real references are selected
         bool pair=false;
         unsigned pass=s->mode==22?2:s->mode>=20?1:s->mode>=18?3:s->mode>=16?2:1;
         s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,pass);

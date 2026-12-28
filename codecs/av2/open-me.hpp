@@ -21,7 +21,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return (w/64)*(h/64)*170*maxRefs*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*170*maxRefs+((w+15)/16)*((h+15)/16))*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -83,8 +83,41 @@ struct OpenMe {
             }
         }
     }
+    uint64_t treeChecks=0,treeErrors=0;
+    void auditTree(const MotionTable& table,const uint32_t* out,unsigned w,unsigned h){
+        unsigned pitch=(w+15)/16,rows=(h+15)/16;
+        for(unsigned y=0;y<rows;y+=8)for(unsigned x=0;x<pitch;x+=8){
+            uint32_t expected[64];
+            bool merge=true;
+            uint32_t mv=0;
+            std::fill_n(expected,64,16u);
+            for(unsigned q=0;q<4;q++){
+                auto block=table.block(x/4+q%2,y/4+q/2);
+                if(!block){merge=false;continue;}
+                uint32_t err[16],best=UINT32_MAX,bestMv=0,sum=0,peak=0;
+                for(unsigned r=0;r<table.refs;r++)if(block[r*170]<best){
+                    best=block[r*170];bestMv=block[r*170+85];
+                }
+                if(!q)mv=bestMv;
+                for(unsigned k=0;k<16;k++){
+                    err[k]=UINT32_MAX;
+                    for(unsigned r=0;r<table.refs;r++)err[k]=std::min(err[k],block[r*170+5+k]);
+                    sum+=err[k];peak=std::max(peak,err[k]);
+                }
+                merge&=best<=11264&&best<=sum+1536&&peak<=1536&&bestMv==mv;
+                for(unsigned k=0;k<16;k++){
+                    unsigned idx=(q/2*4+mortonX(k>>1))*8+q%2*4+mortonX(k);
+                    expected[idx]=err[k]>2048?16:best>sum+2800||peak>2048?32:64;
+                }
+            }
+            for(unsigned j=0;j<8&&y+j<rows;j++)for(unsigned i=0;i<8&&x+i<pitch;i++){
+                ++treeChecks;
+                treeErrors+=out[(y+j)*pitch+x+i]!=(merge?128:expected[j*8+i]);
+            }
+        }
+    }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions){
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
         auto copy=[&](uint8_t* out,const VkcfMePlane& in){
@@ -117,7 +150,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots;} pc{offset/4,w,h,size/4,slots};
+        struct {uint32_t base,w,h,plane,slots,refs,tree;} pc{offset/4,w,h,size/4,slots,table.refs,0};
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         auto stage=vk::PipelineBindPoint::eCompute;
@@ -125,9 +158,24 @@ struct OpenMe {
         g.cb.bindDescriptorSets(stage,*g.layout,0,1,&g.ds,0,nullptr);
         g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         g.cb.dispatch(table.nx,table.ny,table.refs);
+        if(tree){
+            auto cs=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+            g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
+            pc.tree=tree;
+            g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+            g.cb.dispatch((w+127)/128,(h+127)/128,1);
+        }
         g.finish();
+        if(tree){
+            auto map=static_cast<const uint32_t*>(g.output.ptr)+table.words.size();
+            std::memcpy(decisions,map,((w+15)/16)*((h+15)/16)*4);
+        }
         std::memcpy(table.words.data(),g.output.ptr,table.words.size()*4);
-        if(check)audit(table,planes,int(w),int(h));
+        if(check){
+            audit(table,planes,int(w),int(h));
+            if(tree)auditTree(table,decisions,w,h);
+        }
     }
 };
 }
