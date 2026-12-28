@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast, 25 guided, 26 guided fast, 27 audit guided, 28 flow, 29 flow fast, 30 audit flow, 31 pairs, 32 pairs fast, 33 audit pairs, 34 angles, 35 angles fast, 36 audit angles, 37 balanced tree, 38 fast balanced tree, 39 precision, 40 fast precision, 41 audit precision, 42 leaves, 43 fast leaves, 44 CDEF, 45 audit CDEF, 46 precision CDEF, 47 CDEF luma, 48 audit CDEF luma, 49 precision luma, 50 YUV CDEF, 51 audit YUV CDEF, 52 precision YUV, 53 flow YUV, 54 ranked, 55 ranked flow, 56 vector anchors, 57 flow with anchors, 58 reconstructed center, 59 audit center, 60 half-pel, 61 audit half-pel, 62 screen, 63 audit screen, 64 screen flow", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 64, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast, 25 guided, 26 guided fast, 27 audit guided, 28 flow, 29 flow fast, 30 audit flow, 31 pairs, 32 pairs fast, 33 audit pairs, 34 angles, 35 angles fast, 36 audit angles, 37 balanced tree, 38 fast balanced tree, 39 precision, 40 fast precision, 41 audit precision, 42 leaves, 43 fast leaves, 44 CDEF, 45 audit CDEF, 46 precision CDEF, 47 CDEF luma, 48 audit CDEF luma, 49 precision luma, 50 YUV CDEF, 51 audit YUV CDEF, 52 precision YUV, 53 flow YUV, 54 ranked, 55 ranked flow, 56 vector anchors, 57 flow with anchors, 58 reconstructed center, 59 audit center, 60 half-pel, 61 audit half-pel, 62 screen, 63 audit screen, 64 screen flow, 65 affine gate, 66 affine flow, 67 audit affine, 68 affine fast", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 68, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     & "$PSScriptRoot/color-patch.ps1"
@@ -49,6 +49,7 @@ $f="$AV2/Source/Lib/Codec"
 & "$PSScriptRoot/temporal-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/decision-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/screen-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/warp-patch.ps1" -AV2 $AV2
 Update-Source "$f/me_context.h" "typedef struct MeContext {`n    Dctor dctor;" "typedef struct MeContext {`n    Dctor dctor;`n    void *vkcf_session;"
 $m="$f/motion_estimation.c"
 Update-Source $m 'static void hme_level_0(' "#include `"vkcf_hooks.h`"`nstatic void hme_level_0("

@@ -279,7 +279,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const unsigned size=w*h;
@@ -333,7 +333,7 @@ struct OpenMe {
             if(proposals){
                 // Both readers depend on the original search barrier. The
                 // disjoint output slices need no dependency on each other.
-                pc.tree=vectors?7:probe?6:angular?5:4;
+                pc.tree=vectors?(warp?warp:7u):probe?6:angular?5:4;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
             }
