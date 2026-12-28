@@ -56,7 +56,7 @@ struct alignas(64) CandidateProfile {
     }
 };
 struct Session {
-    CandidateProfile fast[2][2][6];
+    CandidateProfile fast[2][2][25];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
     int mode,route;
@@ -174,6 +174,11 @@ struct Session {
             const char* groups[]={"intra_other","intra_directional","intra_mrl","inter_single","inter_compound","intrabc"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<6;g++)
                 j["shortlist"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][groups[g]]=fast[p][i][g].dump();
+            const char* kinds[]={"tools","other_ref","unaligned","zero","integer","half_axis","half_diag",
+                                 "quarter","eighth","anchor_match","within_one","tip","bawp","interintra",
+                                 "warped_or_other","refinemv","skip","other_mode","filter_search"};
+            for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<19;g++)
+                j["single_motion"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][kinds[g]]=fast[p][i][g+6].dump();
         }
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
@@ -572,7 +577,7 @@ void vkcf_av2_open_release(void* opaque,const void* key){
 }
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
 void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned group,const uint64_t* totals){
-    if(!opaque||group>=6||!totals)return;
+    if(!opaque||group>=25||!totals)return;
     auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
     for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
 }
