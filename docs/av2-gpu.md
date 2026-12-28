@@ -89,6 +89,12 @@ La versión 2.18 evalúa las combinaciones de dos referencias al terminar la bú
 
 La CPU combina las propuestas por unión. Un borde incompleto o una región poco fiable anula el descarte. Se conservan las primeras referencias, los candidatos especiales y un representante de cada familia inter presente. Las estadísticas `open_me.pair_costs` cuentan parejas evaluadas, `pairs_checked` cuenta máscaras verificadas y `pairs_rejected` y `singles_rejected` cuentan candidatos retirados antes de la evaluación rápida. Una pareja puede aparecer en varios candidatos.
 
+### Predicciones direccionales
+
+Los perfiles de 2.19 usan la ruta de movimiento de `guiado-rapido` sin el filtro de parejas. Para cada región completa de 64×64, Vulkan examina ocho direcciones en una cuadrícula de 16×16 muestras de la imagen fuente y normaliza las diferencias según la longitud del desplazamiento. Envía las dos orientaciones de menor variación y una indicación de baja actividad. Los bloques que abarcan varias regiones conservan la unión de las orientaciones. Si una zona de borde carece de clasificación, SVT utiliza su lista habitual.
+
+`angulos` conserva los modos básicos y evita generar algunas desviaciones angulares. `angulos-rapido` también limita diagonales y elimina desviaciones en regiones de baja actividad. Ambas variantes respetan las dos primeras entradas de la lista original y las decisiones ya almacenadas en caché. Se aplican en la etapa final de elección de modos de fotogramas inter. `auditar-angulos` comprueba con C++ todas las máscaras, incluidas las de borde, y mantiene el flujo de CPU. Los campos `angular_blocks` y `angular_rejected` cuentan bloques consultados y variantes que se omitieron antes de generar candidatos.
+
 ## Color en AV2
 
 La ruta de la CLI para PQ genera una unidad de interpretación de contenido con primarias BT.2020, transferencia PQ, matriz BT.2020 no constante y rango limitado. El adaptador de FFmpeg la inserta después de la cabecera de secuencia y antes de la imagen clave cerrada. Cuando existen datos de pista completos añade los valores estáticos de masterización y nivel de luz mediante unidades de metadatos cortas. Se utiliza el orden verde, azul y rojo y las escalas que define la [especificación AV2, sección 6.16.6](https://av2.aomedia.org/v1.0.0/index.html#metadata-high-dynamic-range-mastering-display-color-volume-semantics). No se transfieren Dolby Vision ni metadatos dinámicos. El soporte se limita a imágenes progresivas de una sola capa. Los clips de prueba solo contienen vídeo.

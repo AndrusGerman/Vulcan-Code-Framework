@@ -48,7 +48,7 @@ Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx-
 '@
 Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     unsigned vkcf_vector_class=0, vkcf_keep_refs=0;
-    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32)?26:pcs->ppcs->vkcf_level;
+    const unsigned vkcf_profile=(pcs->ppcs->vkcf_level==31 || pcs->ppcs->vkcf_level==32 || pcs->ppcs->vkcf_level==34 || pcs->ppcs->vkcf_level==35)?26:pcs->ppcs->vkcf_level;
     const bool vkcf_guided=vkcf_profile==25 || vkcf_profile==26;
     const bool vkcf_fast_layer=pcs->ppcs->is_highest_layer || (vkcf_profile==26 && pcs->ppcs->temporal_layer_index>=2);
     if((vkcf_profile==18 || vkcf_profile==19 || vkcf_guided) && ctx->pd_pass==PD_PASS_1 && !skip_me &&

@@ -81,7 +81,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -136,6 +136,9 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"pares")mode=31;
             else if(value==L"pares-rapido")mode=32;
             else if(value==L"auditar-pares")mode=33;
+            else if(value==L"angulos")mode=34;
+            else if(value==L"angulos-rapido")mode=35;
+            else if(value==L"auditar-angulos")mode=36;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -206,11 +209,14 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         require(j.contains("open_me")&&j.at("open_me").at("frames")>0,"Missing Vulkan ME results");
         const auto& me=j.at("open_me");
         require(me.at("pending")==0,"Unconsumed Vulkan ME tables");
-        if(mode>=31){
+        if(mode>=34){
+            require(me.at("direction_costs")>0,"No direction costs");
+            if(mode==36)require(me.at("directions_checked")>0&&me.at("direction_errors")==0,"Direction audit");
+        }else if(mode>=31){
             require(me.at("pair_costs")>0,"No compound predictions");
             if(mode==33)require(me.at("pairs_checked")>0&&me.at("pair_differences")==0,"Pair audit");
         }
-        if(mode==20||mode==27||mode==30||mode==33)require(me.at("checked")>0&&me.at("differences")==0&&me.at("tree_checked")>0&&
+        if(mode==20||mode==27||mode==30||mode==33||mode==36)require(me.at("checked")>0&&me.at("differences")==0&&me.at("tree_checked")>0&&
                              me.at("tree_differences")==0,"Incomplete ME audit");
         else require(me.at("accepted")>0,"No Vulkan ME consumed");
         cout<<"AV2 open ME | "<<me.dump()<<endl;

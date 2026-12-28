@@ -65,7 +65,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares'
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
@@ -90,18 +90,23 @@ for($round=0;$round -lt $Rounds;$round++){
                 if($mode -eq 'auditar-pares' -and (!$me.pairs_checked -or $me.guided_pair_blocks)){throw "Invalid pair audit $prefix"}
                 if($mode -ne 'auditar-pares' -and !$me.guided_pair_blocks){throw "Missing pair decisions $prefix"}
             }
+            if($mode -in 'angulos','angulos-rapido','auditar-angulos'){
+                if(!$me.direction_costs -or $me.direction_errors){throw "Invalid direction search $prefix"}
+                if($mode -eq 'auditar-angulos' -and (!$me.directions_checked -or $me.angular_blocks)){throw "Invalid direction audit $prefix"}
+                if($mode -ne 'auditar-angulos' -and !$me.angular_blocks){throw "Missing direction decisions $prefix"}
+            }
             # Every full tile has 85 (cost, vector) records per reference.
             # This benchmark uses a fixed picture size throughout a clip.
             if([long]$me.table_bytes*$me.frames -ne [long]$me.regions*$me.references*85*4){
                 throw "Unexpected packed motion table size $prefix"
             }
-            if($mode -in 'auditar-me','auditar-guia','auditar-flujo','auditar-pares'){
+            if($mode -in 'auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos'){
                 if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
             }elseif(!$me.accepted -or !$me.segments -or $me.segments -gt ($me.accepted+$me.fallback)){
                 throw "Invalid GPU segment accounting $prefix"
             }
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -110,13 +115,14 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;me_segments=$p.open_me.segments;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
             me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
+            direction_costs=$p.open_me.direction_costs;angular_blocks=$p.open_me.angular_blocks;angular_rejected=$p.open_me.angular_rejected;
             pair_costs=$p.open_me.pair_costs;pair_blocks=$p.open_me.guided_pair_blocks;
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;

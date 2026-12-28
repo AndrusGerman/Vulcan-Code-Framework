@@ -130,12 +130,45 @@ void makeTree(){
 // and the output proposal reside in disjoint sections of the ME table.
 shared int pairPixels[8*256];
 shared uint pairPartial[112];
+// Order is V, H, 45, 135, 113, 157, 203, 67 degrees. Normalize every
+// finite difference to a two-pixel step (fixed point, eight fractional bits).
+shared uint gradients[128];
+const ivec2 steps[8]=ivec2[8](ivec2(0,-2),ivec2(-2,0),ivec2(2,-2),ivec2(-2,-2),
+    ivec2(-1,-2),ivec2(-2,-1),ivec2(-2,1),ivec2(1,-2));
+void directions(uvec2 tile,uint dest){
+    uint lane=gl_LocalInvocationIndex;
+    uint d=lane/16, row=lane%16;
+    uint err=0;
+    for(int col=0;col<16;col++){
+        ivec2 xy=ivec2(tile*64+uvec2(col,row)*4+2);
+        err+=uint(abs(pairPixels[7*256+row*16+col]-load8(p.base,xy+steps[d])));
+    }
+    gradients[lane]=err;
+    barrier();
+    if(lane<8){
+        uint total=0;
+        for(uint i=0;i<16;i++)total+=gradients[16*lane+i];
+        pairPartial[lane]=total*(lane<2?256u:lane<4?181u:229u);
+    }
+    barrier();
+    if(lane==0){
+        uint first=0xffffffffu,second=0xffffffffu;
+        for(uint i=0;i<8;i++){
+            uint score=(pairPartial[i]<<3)|i;
+            if(score<first){second=first;first=score;}
+            else second=min(second,score);
+        }
+        uint keep=(1u<<(first&7))|(1u<<(second&7));
+        outData[dest]=keep|((first>>3)<=256*256?256u:0u);
+    }
+    barrier();
+}
 void makePairs(){
     uint lane=gl_LocalInvocationIndex;
     uvec2 tile=gl_WorkGroupID.xy;
     uint nx=p.w/64,ny=p.h/64;
     uint dest=nx*ny*p.refs*85+((p.w+15)/16)*((p.h+15)/16)+tile.y*gl_NumWorkGroups.x+tile.x;
-    if(tile.x>=nx || tile.y>=ny || p.refs<2){
+    if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0)outData[dest]=0;
         return;
     }
@@ -143,6 +176,7 @@ void makePairs(){
     for(uint i=lane;i<256;i+=128){
         ivec2 xy=ivec2(tile*64+uvec2(i%16,i/16)*4+2);
         pairPixels[7*256+i]=load8(p.base,xy);
+        if(p.tree==5)continue;
         for(uint r=0;r<p.refs;r++){
             uint rec=outData[start+85*r];
             ivec2 v=ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6));
@@ -151,6 +185,7 @@ void makePairs(){
         }
     }
     barrier();
+    if(p.tree==5){directions(tile,dest);return;}
     uint id=lane/4,n=p.refs*(p.refs-1)/2;
     if(id<n+p.refs){
         uint hi=1,lo;
@@ -184,7 +219,7 @@ void makePairs(){
     }
 }
 void main(){
-    if(p.tree==4){makePairs();return;}
+    if(p.tree==4||p.tree==5){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;
