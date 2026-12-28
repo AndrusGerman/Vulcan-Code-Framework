@@ -9,7 +9,7 @@ if($Avmdec){$Avmdec=(Resolve-Path -LiteralPath $Avmdec).Path}
 $dest=(New-Item -ItemType Directory -Path $Directorio).FullName
 Push-Location -LiteralPath $dest
 try{
-    foreach($test in 'core_test','session_test','interop_test','cache_test'){
+    foreach($test in 'blocks_test','core_test','session_test','interop_test','cache_test'){
         & "$bin/$test.exe"
         if($LASTEXITCODE){throw $test}
     }
@@ -27,7 +27,20 @@ try{
     if($LASTEXITCODE){throw 'SVT-AV2'}
     & "$bin/vkcf.exe" --codec av2 pattern.y4m 'vídeo av2.ivf' --crf 100 --lp 2 --segundos 1
     if($LASTEXITCODE){throw 'AV2 CLI'}
-    foreach($name in 'av2.ivf','vídeo av2.ivf'){
+    $cpu=(Get-FileHash 'vídeo av2.ivf').Hash
+    foreach($mode in 'auditar','vulkan','auto'){
+        & "$bin/vkcf.exe" --codec av2 pattern.y4m "$mode.ivf" --crf 100 --lp 2 --segundos 1 --modo $mode --perfil
+        if($LASTEXITCODE -or (Get-FileHash "$mode.ivf").Hash -ne $cpu){throw "AV2 $mode bitstream"}
+        $report=Get-Content "$mode.json" -Raw|ConvertFrom-Json
+        if($report.mismatches -ne 0 -or $report.failures -ne 0){throw "HME $mode"}
+        if($mode -eq 'auditar' -and (!$report.audited -or $report.audited -ne $report.eligible)){throw 'No GPU audit'}
+        if($mode -eq 'vulkan' -and (!$report.gpu_consumed -or $report.gpu_consumed -ne $report.eligible)){throw 'No GPU results'}
+    }
+    $ui=Start-Process -FilePath "$bin/VKCF-Studio.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList "--smoke-av2 `"$dest/pattern.y4m`" `"$dest/studio.ivf`""
+    if($ui.ExitCode -or !(Test-Path studio.json)){throw 'Studio AV2'}
+    $uiReport=Get-Content studio.json -Raw|ConvertFrom-Json
+    if(!$uiReport.gpu_consumed -or $uiReport.failures){throw 'Studio AV2 HME'}
+    foreach($name in 'av2.ivf','vídeo av2.ivf','vulkan.ivf','studio.ivf'){
         $head=Get-Content -LiteralPath $name -AsByteStream -TotalCount 32
         if([Text.Encoding]::ASCII.GetString($head,0,4) -ne 'DKIF' -or
             [Text.Encoding]::ASCII.GetString($head,8,4) -ne 'AV02' -or (Get-Item -LiteralPath $name).Length -le 44){throw 'IVF'}
@@ -39,5 +52,5 @@ try{
     $before=(Get-FileHash av2.ivf).Hash
     & "$bin/vkcf.exe" --codec av2 pattern.y4m av2.ivf --segundos 1 *> refusal.log
     if(!$LASTEXITCODE -or (Get-FileHash av2.ivf).Hash -ne $before){throw 'Overwrite guard'}
-    "OK: Vulkan, libvkcf_vvc x2, libsvtav2, AV2 CLI, IVF. AVM decode = $([bool]$Avmdec)"
+    "OK: Vulkan, libvkcf_vvc x2, libsvtav2, AV2 bitstreams, IVF. AVM decode = $([bool]$Avmdec)"
 }finally{Pop-Location}

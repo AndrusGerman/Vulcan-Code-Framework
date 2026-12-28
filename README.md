@@ -1,8 +1,8 @@
 # Vulcan Code Framework · VKCF
 
-**1.1.0-rc1 · Windows x64 · VVC/H.266 y SVT-AV2 · ABI C 1**
+**2.0.0-preview · Windows x64 · VVC/H.266 y SVT-AV2 · ABI C 1**
 
-La versión actual incorpora sesiones independientes por fotograma, conversión Vulkan de planos y un FFmpeg personalizado. Revisa los [cambios y límites](docs/v1.1.md). El documento de arquitectura de v0.2 y los datos de referencia se conservan como antecedentes.
+Studio permite elegir VVC o AV2. La búsqueda jerárquica de SVT-AV2 admite Vulkan, con auditoría frente a la implementación SIMD. Consulta [mediciones, API y límites](docs/v2.md) y el [historial de la 1.1](docs/v1.1.md).
 
 VKCF conserva el backend híbrido de VulkanVVC 30.0.0-rc1. Studio mantiene sus controles y perfiles. El procesamiento de movimiento, reconstrucción y filtros usa Vulkan Compute en las rutas compatibles. VVenC sigue coordinando las decisiones de codificación y la salida de entropía en la CPU. El rendimiento de RD30 incluye sus políticas de búsqueda y particionado.
 
@@ -26,10 +26,10 @@ Studio conserva la interfaz de VVC. En la consola, con el ejecutable personaliza
 ```powershell
 ./bin/vkcf-ffmpeg.exe -hide_banner -encoders | Select-String 'vkcf|svtav2'
 ./bin/vkcf-ffmpeg.exe -f lavfi -i "testsrc2=size=528x304:rate=24:duration=4" -c:v libvkcf_vvc -vkcf_gpu 1 -vkcf_qp 30 salida-ffmpeg.mkv
-./bin/vkcf.exe --codec av2 entrada-sdr.mkv salida.ivf --segundos 4 --preset 5 --crf 100
+./bin/vkcf.exe --codec av2 entrada-sdr.mkv salida.ivf --segundos 4 --preset 5 --crf 100 --modo auto --perfil
 ```
 
-El ejecutable personalizado se distribuye como **vkcf-ffmpeg.exe**. Conserva el ffmpeg.exe habitual para conversión de formatos, métricas y compatibilidad. La salida AV2 es IVF de vídeo SDR procesado por SVT-AV2 en CPU. `--vk-direct` importa imágenes de Vulkan Video y ejecuta un shader en los formatos compatibles. VVenC todavía recibe los planos en memoria accesible desde CPU.
+El ejecutable personalizado se distribuye como **vkcf-ffmpeg.exe**. Conserva el ffmpeg.exe habitual para conversión de formatos, métricas y compatibilidad. La salida AV2 es IVF de vídeo SDR. La opción `--modo vulkan` delega búsquedas HME compatibles en la GPU. Las demás etapas de SVT-AV2 continúan en CPU. `--vk-direct` importa imágenes de Vulkan Video y ejecuta un shader en los formatos compatibles. VVenC todavía recibe los planos en memoria accesible desde CPU.
 
 ## Usar la biblioteca
 
