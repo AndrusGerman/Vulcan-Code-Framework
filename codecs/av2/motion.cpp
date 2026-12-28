@@ -57,7 +57,7 @@ struct Session {
     Counter meBlocks{0},meRefs{0},accepted{0},rejected{0},meSegments{0};
     Counter angularBlocks{0},angularRejected{0};
     Counter pairBlocks{0},pairRejected{0},singleRejected{0};
-    Counter restoredTrees{0},guidedBlocks{0},refDrops{0},intraDrops{0};
+    Counter refinementsSaved{0},restoredTrees{0},guidedBlocks{0},refDrops{0},intraDrops{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
@@ -72,7 +72,7 @@ struct Session {
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:(m==30||m==33||m==36)?27:(m>=31&&m<=38)?26:m),report(path?path:""){}
+    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:(m==30||m==33||m==36||m==41)?27:(m>=31&&m<=40)?26:m),report(path?path:""){}
     bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30);}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
@@ -121,7 +121,8 @@ struct Session {
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},{"segments",meSegments.load()},
-                {"direction_costs",open->dirCosts},{"directions_checked",open->dirChecks},{"direction_errors",open->dirErrors},
+                {"probe_costs",open->probeCosts},{"probe_checked",open->probeChecks},{"probe_errors",open->probeErrors},
+                {"refinements_saved",refinementsSaved.load()},{"direction_costs",open->dirCosts},{"directions_checked",open->dirChecks},{"direction_errors",open->dirErrors},
                 {"angular_blocks",angularBlocks.load()},{"angular_rejected",angularRejected.load()},
                 {"pair_costs",open->compoundCount},{"pairs_checked",open->compoundChecked},
                 {"pair_differences",open->compoundErrors},{"guided_pair_blocks",pairBlocks.load()},
@@ -208,8 +209,10 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto prior=s->open->treeChecks,errors=s->open->treeErrors;
         auto pairChecks=s->open->compoundChecked,pairErrors=s->open->compoundErrors;
         auto dirChecks=s->open->dirChecks,dirErrors=s->open->dirErrors;
+        auto probes=s->open->probeChecks,probeErrors=s->open->probeErrors;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
-                     tree,tree?map+cells:nullptr,(s->mode>=31&&s->mode<=36)?map:nullptr,s->mode>=34&&s->mode<=36);
+                     tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39);
+        s->checks+=s->open->probeChecks-probes;s->errors+=s->open->probeErrors-probeErrors;
         s->checks+=s->open->dirChecks-dirChecks;s->errors+=s->open->dirErrors-dirErrors;
         s->checks+=s->open->compoundChecked-pairChecks;s->errors+=s->open->compoundErrors-pairErrors;
         s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
@@ -397,6 +400,7 @@ void vkcf_av2_tree(void* opaque,unsigned md){
     else if(md==2)++s->guidedBlocks;
     else if(md==3)++s->intraDrops;
     else if(md==UINT32_MAX)++s->restoredTrees;
+    else if(md==UINT32_MAX-1)++s->refinementsSaved;
     else if(md>=4)s->refDrops+=md-4;
 }
 void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,

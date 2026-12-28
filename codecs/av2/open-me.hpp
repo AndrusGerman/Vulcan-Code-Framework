@@ -180,6 +180,41 @@ struct OpenMe {
     }
     uint64_t compoundCount=0,compoundChecked=0,compoundErrors=0;
     // Reconstruct the ranked sets independently from the uncompressed planes.
+    uint64_t probeCosts=0,probeChecks=0,probeErrors=0;
+    void auditPrecision(const MotionTable& table,const VkcfMePlane* pic,const uint32_t* masks,unsigned w,unsigned h){
+        unsigned pitch=(w+63)/64;
+        for(unsigned y=0;y<(h+63)/64;y++)for(unsigned x=0;x<pitch;x++){
+            auto block=table.block(x,y);
+            if(block && w*h>512*512 && x && y && x+1<table.nx && y+1<table.ny && (y*pitch+x)%79)continue;
+            unsigned expected=0;
+            if(block)for(unsigned r=0;r<table.refs;r++){
+                auto mv=MotionTable::vectorBits(block[r*85]);
+                int dx=int(mv&65535u),dy=int(mv>>16);
+                if(dx>=32768)dx-=65536;
+                if(dy>=32768)dy-=65536;
+                auto& plane=pic[r+1];
+                auto value=[&](int i,int j){
+                    return int(plane.data[std::clamp(j,0,int(h)-1)*plane.stride+std::clamp(i,0,int(w)-1)]);
+                };
+                unsigned best=UINT32_MAX,full=0;
+                for(int b=-1;b<=1;b++)for(int a=-1;a<=1;a++){
+                    unsigned sum=0;
+                    for(int j=2;j<64;j+=4)for(int i=2;i<64;i+=4){
+                        int px=int(x)*64+i,py=int(y)*64+j;
+                        int v=pic[0].data[py*pic[0].stride+px],u=px+dx,t=py+dy;
+                        int prediction=(value(u,t)+value(u+a,t)+value(u,t+b)+value(u+a,t+b)+2)/4;
+                        sum+=std::abs(v-prediction);
+                    }
+                    best=std::min(best,sum);
+                    if(!a&&!b)full=sum;
+                }
+                if(full<=1024 && full-best<=8+full/32)expected|=1u<<r;
+                if(full<=1792 && full-best<=16+full/16)expected|=1u<<(8+r);
+            }
+            ++probeChecks;
+            probeErrors+=masks[y*pitch+x]!=expected;
+        }
+    }
     void auditPairs(const MotionTable& table,const VkcfMePlane* pic,const uint32_t* masks,unsigned w,unsigned h){
         unsigned pitch=(w+63)/64;
         for(unsigned y=0;y<(h+63)/64;y++)for(unsigned x=0;x<pitch;x++){
@@ -222,7 +257,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe){
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
         auto copy=[&](uint8_t* out,const VkcfMePlane& in){
@@ -274,7 +309,7 @@ struct OpenMe {
             if(proposals){
                 // Both readers depend on the original search barrier. The
                 // disjoint output slices need no dependency on each other.
-                pc.tree=angular?5:4;
+                pc.tree=probe?6:angular?5:4;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
             }
@@ -286,7 +321,8 @@ struct OpenMe {
             std::memcpy(decisions,map,cells*4);
             if(proposals){
                 std::memcpy(proposals,map+cells,((w+63)/64)*((h+63)/64)*4);
-                if(angular)dirCosts+=uint64_t(table.nx)*table.ny*8;
+                if(probe)probeCosts+=uint64_t(table.nx)*table.ny*9*table.refs;
+                else if(angular)dirCosts+=uint64_t(table.nx)*table.ny*8;
                 else compoundCount+=uint64_t(table.nx)*table.ny*table.refs*(table.refs-1)/2;
             }
         }
@@ -295,7 +331,8 @@ struct OpenMe {
         if(check){
             audit(table,planes,int(w),int(h));
             if(tree)auditTree(table,decisions,w,h,tree,planes[0]);
-            if(angular)auditDirections(planes[0],proposals,w,h);
+            if(probe)auditPrecision(table,planes,proposals,w,h);
+            else if(angular)auditDirections(planes[0],proposals,w,h);
             else if(proposals)auditPairs(table,planes,proposals,w,h);
         }
     }

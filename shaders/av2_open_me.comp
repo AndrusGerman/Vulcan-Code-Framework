@@ -163,6 +163,52 @@ void directions(uvec2 tile,uint dest){
     }
     barrier();
 }
+// Estimate whether refining the full-pel vector is useful on PA luma.
+// Sixteen lanes cooperate per reference. Only a bitmask crosses to the CPU.
+// This proxy does not replace AV2 interpolation in the final prediction.
+shared uint phaseSad[7*9];
+void probeSubpel(ivec2 tile,uint start,uint dest){
+    uint lane=gl_LocalInvocationIndex;
+    if(lane<63)phaseSad[lane]=0;
+    barrier();
+    uint r=lane/16;
+    if(r<p.refs){
+        uint rec=outData[start+85*r];
+        ivec2 mv=ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6));
+        uint ref=p.base+((p.slots>>(4*r))&15)*p.plane;
+        uint sums[9];
+        for(int k=0;k<9;k++)sums[k]=0;
+        for(int y=2;y<64;y+=4){
+            ivec2 xy=tile*64+ivec2(2+int(lane%16)*4,y);
+            int v=load8(p.base,xy);
+            ivec2 srcxy=xy+mv;
+            int a=load8(ref,srcxy);
+            int w=load8(ref,srcxy+ivec2(-1,0)),e=load8(ref,srcxy+ivec2(1,0));
+            int n=load8(ref,srcxy+ivec2(0,-1)),s=load8(ref,srcxy+ivec2(0,1));
+            sums[0]+=uint(abs(a-v));
+            sums[1]+=uint(abs(((a+w+1)>>1)-v));
+            sums[2]+=uint(abs(((a+e+1)>>1)-v));
+            sums[3]+=uint(abs(((a+n+1)>>1)-v));
+            sums[4]+=uint(abs(((a+s+1)>>1)-v));
+            sums[5]+=uint(abs(((a+n+w+load8(ref,srcxy+ivec2(-1,-1))+2)>>2)-v));
+            sums[6]+=uint(abs(((a+n+e+load8(ref,srcxy+ivec2( 1,-1))+2)>>2)-v));
+            sums[7]+=uint(abs(((a+s+w+load8(ref,srcxy+ivec2(-1, 1))+2)>>2)-v));
+            sums[8]+=uint(abs(((a+s+e+load8(ref,srcxy+ivec2( 1, 1))+2)>>2)-v));
+        }
+        for(uint k=0;k<9;k++)atomicAdd(phaseSad[r*9+k],sums[k]);
+    }
+    barrier();
+    if(lane==0){
+        uint mask=0;
+        for(uint a=0;a<p.refs;a++){
+            uint full=phaseSad[a*9],best=full;
+            for(uint k=1;k<9;k++)best=min(best,phaseSad[a*9+k]);
+            if(full<=1024 && full-best<=8+full/32)mask|=1u<<a;
+            if(full<=1792 && full-best<=16+full/16)mask|=1u<<(8+a);
+        }
+        outData[dest]=mask;
+    }
+}
 void makePairs(){
     uint lane=gl_LocalInvocationIndex;
     uvec2 tile=gl_WorkGroupID.xy;
@@ -173,6 +219,7 @@ void makePairs(){
         return;
     }
     uint start=(tile.y*nx+tile.x)*p.refs*85;
+    if(p.tree==6){probeSubpel(ivec2(tile),start,dest);return;}
     for(uint i=lane;i<256;i+=128){
         ivec2 xy=ivec2(tile*64+uvec2(i%16,i/16)*4+2);
         pairPixels[7*256+i]=load8(p.base,xy);
@@ -219,7 +266,7 @@ void makePairs(){
     }
 }
 void main(){
-    if(p.tree==4||p.tree==5){makePairs();return;}
+    if(p.tree==4||p.tree==5||p.tree==6){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

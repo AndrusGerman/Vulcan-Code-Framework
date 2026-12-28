@@ -124,3 +124,13 @@ Desactiva las marcas con `Remove-Item Env:VKCF_AV2_TIMELINE` antes de medir el r
 ## 2.21 · Particiones de referencia
 
 `equilibrio` consulta las decisiones Vulkan de todas las regiones de 64 × 64 que cubren un superbloque de referencia. Si falta una máscara válida de referencias o una región tiene poca confianza en la predicción inter, SVT ejecuta su búsqueda inicial de particiones para todo el superbloque. `equilibrio-rapido` solo comprueba las máscaras. Los dos conservan el comportamiento de guiado-rapido en la capa temporal más alta. El contador `field.restored_trees` registra las búsquedas recuperadas. Son perfiles con pérdida, adecuados para medir la relación entre tiempo, tamaño y calidad.
+
+## 2.22 · Sondeo de precisión antes de la segunda pasada
+
+El shader vuelve a usar el vector entero de cada región de 64 × 64 y cada referencia del preanálisis. Compara 256 muestras de luma de 8 bits en el centro y en ocho desplazamientos de medio píxel por interpolación bilineal. Devuelve dos máscaras de siete bits con los casos donde la ganancia observada es pequeña. Los bloques incompletos de los bordes no autorizan descartes. La máscara aprovecha el mismo espacio que las propuestas de pares y de orientaciones. Esos perfiles son mutuamente excluyentes.
+
+- `precision` usa los criterios de partición de equilibrio. Solo propone conservar el coste entero en la capa temporal más alta.
+- `precision-rapida` usa equilibrio-rapido, relaja los umbrales y permite la propuesta en capas temporales desde la segunda.
+- `auditar-precision` mantiene las decisiones de CPU y compara las dos máscaras con un cálculo escalar independiente. Comprueba todas las regiones en entradas de hasta 262.144 píxeles. En imágenes mayores incluye el perímetro y una muestra del interior.
+
+En la búsqueda inmediata se limita el refinamiento a píxel entero. En la diferida se reutiliza el coste entero ya calculado cuando está disponible. Ambas rutas requieren un bloque de al menos 32 × 32 en PD1 y el acuerdo de todas las regiones solapadas para esa referencia. La interpolación final y la reconstrucción siguen a cargo de SVT. Las muestras del preanálisis pertenecen a las entradas originales. La clasificación puede diferir de una búsqueda sobre las referencias reconstruidas, por lo que la auditoría del cálculo no garantiza equivalencia del vídeo en los modos de producción. Compara `open_me.probe_costs`, `probe_checked`, `probe_errors` y `refinements_saved` en el JSON.
