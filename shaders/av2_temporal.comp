@@ -4,7 +4,7 @@ layout(local_size_x=64) in;
 layout(set=0,binding=0,std430) readonly buffer Src {uint src[];};
 layout(set=0,binding=1,std430) buffer Result {uint result[];};
 layout(push_constant) uniform Params {
-    uint base,width,height,samples,refs,chroma,stage,tiles;
+    uint base,width,height,samples,refs,chroma,stage,fine;
 } p;
 shared uint scores[64];
 shared int block[64];
@@ -24,13 +24,29 @@ int pixel(uint f,uint i){
     return 4*msb(f,i)+int((ext>>(((i/4)&3)*8+6-(i&3)*2))&3);
 }
 ivec2 delta(int id){return 2*(ivec2(id%8,id/8)-4);}
+// Motion in half-luma pixels. The same vector represents quarter samples
+// in 4:2:0 chroma. Clamp each source tap independently at picture edges.
+int interpolate(uint frame,ivec2 xy,ivec2 shift,uint c){
+    int bits=c==0?1:2,n=1<<bits;
+    ivec2 pos=xy+(shift>>bits);
+    ivec2 frac=shift&ivec2(n-1);
+    int a=pixel(frame,indexAt(pos,c));
+    if(frac==ivec2(0))return a;
+    int b=pixel(frame,indexAt(pos+ivec2(1,0),c));
+    int d=pixel(frame,indexAt(pos+ivec2(0,1),c));
+    int e=pixel(frame,indexAt(pos+ivec2(1),c));
+    int u=a*(n-frac.x)+b*frac.x,v=d*(n-frac.x)+e*frac.x;
+    return (u*(n-frac.y)+v*frac.y+n*n/2)>>(2*bits);
+}
 int filtered(ivec2 xy,uint c){
     int v=pixel(0,indexAt(xy,c)),acc=64*v,den=64;
     for(uint f=0;f<p.refs;f++){
         if(wt[f]==0)continue;
-        int pred=pixel(f+1,indexAt(xy+(mv[f]>>int(min(1u,c))),c));
+        int pred=p.fine!=0?interpolate(f+1,xy,mv[f],c):
+            pixel(f+1,indexAt(xy+(mv[f]>>int(min(1u,c))),c));
         int diff=abs(pred-v);
-        int weight=wt[f]*max(0,32-diff)/32;
+        int range=p.fine!=0?24:32;
+        int weight=wt[f]*max(0,range-diff)/range;
         acc+=weight*pred;den+=weight;
     }
     return (acc+den/2)/den;
@@ -57,13 +73,42 @@ void main(){
             if(lane<n)scores[lane]=min(scores[lane],scores[lane+n]);
             barrier();
         }
-        if(lane==0)result[offset+f]=scores[0];
+        if(p.fine!=0){
+            ivec2 center=2*delta(int(scores[0]&63)^36);
+            barrier();
+            uint value=0xffffffffu;
+            if(lane<25){
+                ivec2 cand=center+ivec2(lane%5,lane/5)-ivec2(2);
+                uint cost=uint(2*(abs(cand.x)+abs(cand.y)));
+                for(int j=0;j<16;j+=2)for(int i=0;i<16;i+=2){
+                    ivec2 pos=origin+ivec2(i,j);
+                    cost+=uint(abs(pixel(0,indexAt(pos,0))-interpolate(f+1,pos,cand,0)));
+                }
+                value=(cost<<5)|(lane^12u);
+            }
+            scores[lane]=value;
+            barrier();
+            for(uint n=16;n>0;n/=2){
+                if(lane<n)scores[lane]=min(scores[lane],scores[lane+n]);
+                barrier();
+            }
+            if(lane==0){
+                uint k=(scores[0]&31)^12u;
+                ivec2 best=center+ivec2(k%5,k/5)-ivec2(2);
+                result[offset+f]=((scores[0]>>5)<<12)|((uint(best.y)&63)<<6)|(uint(best.x)&63);
+            }
+        }else if(lane==0)result[offset+f]=scores[0];
         return;
     }
     if(lane<p.refs){
         uint val=result[offset+lane];
-        mv[lane]=delta(int(val&63)^36);
-        wt[lane]=clamp(48-int(val>>6)/8,0,48);
+        if(p.fine!=0){
+            mv[lane]=ivec2(bitfieldExtract(int(val),0,6),bitfieldExtract(int(val),6,6));
+            wt[lane]=max(0,40-int(val>>12)/32);
+        }else{
+            mv[lane]=delta(int(val&63)^36);
+            wt[lane]=clamp(48-int(val>>6)/8,0,48);
+        }
     }
     barrier();
     for(uint c=0;c<(p.chroma!=0?3:1);c++){

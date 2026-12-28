@@ -19,9 +19,9 @@ struct Temporal {
         ;
         pipeline=compute::kernel(*g.device,*g.layout,shader,sizeof(shader));
     }
-    uint64_t verified=0,differences=0;
+    uint64_t verified=0,differences=0,fractional=0;
     // Scalar oracle directly on SVT's split planes, independent of our packing.
-    void verify(const void* buffer,const VkcfTfPic* pic,unsigned refs,int w,int h,bool chroma){
+    void verify(const void* buffer,const VkcfTfPic* pic,unsigned refs,int w,int h,bool chroma,bool fine){
         auto data=static_cast<const uint16_t*>(buffer);
         auto vectors=static_cast<const uint32_t*>(buffer)+samples(w,h)/2;
         auto read=[&](unsigned f,int c,int x,int y){
@@ -29,6 +29,14 @@ struct Temporal {
             x=std::clamp(x,0,(w>>sub)-1);y=std::clamp(y,0,(h>>sub)-1);
             unsigned i=y*pic[f].stride[c]+x;
             return 4*pic[f].hi[c][i]+((pic[f].lo[c][i/4]>>(6-2*(x%4)))&3);
+        };
+        auto interp=[&](unsigned f,int c,int x,int y,int dx,int dy){
+            const int step=c?4:2;
+            int rx=(dx%step+step)%step,ry=(dy%step+step)%step;
+            x+=(dx-rx)/step;y+=(dy-ry)/step;
+            int sum=read(f,c,x,y)*(step-rx)*(step-ry)+read(f,c,x+1,y)*rx*(step-ry)
+                   +read(f,c,x,y+1)*(step-rx)*ry+read(f,c,x+1,y+1)*rx*ry;
+            return (sum+step*step/2)/(step*step);
         };
         for(int y=0;y<h;y+=16)for(int x=0;x<w;x+=16){
             const int tile=(y/16)*((w+15)/16)+x/16;
@@ -44,6 +52,19 @@ struct Temporal {
                     unsigned score=sad*64+(k^36);
                     if(score<best){best=score;dx[r]=a;dy[r]=b;wt[r]=std::max(0,48-sad/8);}
                 }
+                if(fine){
+                    int cx=2*dx[r],cy=2*dy[r];
+                    unsigned score=UINT32_MAX;
+                    for(int k=0;k<25;k++){
+                        int vx=cx+k%5-2,vy=cy+k/5-2;
+                        unsigned d=2*(std::abs(vx)+std::abs(vy));
+                        for(int j=0;j<16;j+=2)for(int i=0;i<16;i+=2)
+                            d+=std::abs(read(0,0,x+i,y+j)-interp(r+1,0,x+i,y+j,vx,vy));
+                        if((d*32+(k^12))<score){score=d*32+(k^12);dx[r]=vx;dy[r]=vy;}
+                    }
+                    wt[r]=std::max(0,40-int(score>>5)/32);
+                    best=((score>>5)<<12)|((dy[r]&63)<<6)|(dx[r]&63);
+                }
                 ++verified;differences+=best!=vectors[tile*refs+r];
             }
             for(int c=0;c<(chroma?3:1);c++){
@@ -53,8 +74,9 @@ struct Temporal {
                     for(int i=x>>sub;i<(std::min(x+16,w)>>sub);i++){
                         int v=read(0,c,i,j),sum=64*v,den=64;
                         for(unsigned r=0;r<refs;r++){
-                            int a=read(r+1,c,i+(dx[r]>>sub),j+(dy[r]>>sub));
-                            int weight=wt[r]*std::max(0,32-std::abs(v-a))/32;
+                            int a=fine?interp(r+1,c,i,j,dx[r],dy[r]):read(r+1,c,i+(dx[r]>>sub),j+(dy[r]>>sub));
+                            int range=fine?24:32;
+                            int weight=wt[r]*std::max(0,range-std::abs(v-a))/range;
                             sum+=a*weight;den+=weight;
                         }
                         ++verified;differences+=(sum+den/2)/den!=data[base+j*(w>>sub)+i];
@@ -63,9 +85,9 @@ struct Temporal {
         }
     }
     void run(compute::Search& g,unsigned offset,const VkcfTfPic* pic,unsigned refs,unsigned width,unsigned height,
-             bool chroma,unsigned* horz,unsigned* vert,bool audit){
+             bool chroma,unsigned* horz,unsigned* vert,bool audit,bool fine){
         const unsigned size=samples(width,height),nx=(width+15)/16,ny=(height+15)/16;
-        struct {uint32_t base,w,h,size,refs,chroma,stage,tiles;} pc{offset/4,width,height,size,refs,chroma,0,nx*ny};
+        struct {uint32_t base,w,h,size,refs,chroma,stage,fine;} pc{offset/4,width,height,size,refs,chroma,0,fine};
         for(unsigned i=0;i<=refs;i++){
             auto base=static_cast<uint8_t*>(g.input.ptr)+offset+i*(size/16*20);
             unsigned start=0;
@@ -94,7 +116,7 @@ struct Temporal {
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         cmd.dispatch(nx,ny,1);
         g.finish();
-        if(audit){verify(g.output.ptr,pic,refs,width,height,chroma);return;}
+        if(audit){verify(g.output.ptr,pic,refs,width,height,chroma,fine);return;}
         auto data=static_cast<const uint16_t*>(g.output.ptr);
         for(unsigned c=0;c<(chroma?3u:1u);c++){
             unsigned w=width>>unsigned(c!=0),h=height>>unsigned(c!=0);
@@ -105,6 +127,11 @@ struct Temporal {
         for(unsigned i=0;i<nx*ny*refs;i++){
             unsigned code=(scores[i]&63)^36;
             int x=std::abs(int(code%8)-4),y=std::abs(int(code/8)-4);
+            if(fine){
+                x=std::abs(int((scores[i]&63)^32)-32);
+                y=std::abs(int(((scores[i]>>6)&63)^32)-32);
+                fractional+=(x|y)&1u;
+            }
             *horz+=x>y;*vert+=x<y;
         }
     }

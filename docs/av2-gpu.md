@@ -73,11 +73,21 @@ SVT combina las máscaras de todas las regiones cubiertas por un bloque. Si una 
 
 En 2.16 cada segmento no vacío consulta la tabla de movimiento una sola vez. La CPU lee esa vista inmutable hasta terminar su región rectangular. El contador de bloques se actualiza bajo el mutex de SVT una vez por segmento en ambas rutas, incluida la de CPU. Cuando se han contabilizado todos los bloques, SVT libera la tabla y puede calcular el movimiento global. La ruta de filtro temporal recibe una vista nula. El contador `open_me.segments` cuenta las consultas con tabla disponible.
 
+### Filtrado temporal a medio píxel
+
+En 2.17, `flujo` combina la búsqueda de `macro-me` con filtrado temporal en GPU. `flujo-rapido` hace lo mismo con `guiado-rapido`. En ambos casos se usan hasta cuatro referencias. Tras la búsqueda inicial en pasos de dos píxeles, Vulkan evalúa 25 posiciones con precisión de medio píxel, sobre luma de 10 bits. El vector elegido se aplica con interpolación bilineal de medio píxel en luma y cuarto de muestra en croma 4:2:0. El peso disminuye al aumentar el error y las diferencias locales para limitar las mezclas entre regiones con movimiento distinto. El estimador es propio y puede cambiar la calidad y el tamaño respecto al filtro de SVT.
+
+La memoria de trabajo de GDF y del filtro temporal se reutiliza bajo la misma exclusión mutua. La caché de referencias comienza después del mayor de los dos espacios. `tf_gpu.half_pel_vectors` cuenta vectores seleccionados con alguna componente fraccionaria cuando se aplica el filtro. En `auditar-flujo` el valor es cero porque no se sustituyen los píxeles de SVT. Se contrasta con C++ cada vector y muestra filtrada de las regiones auditadas, además de auditar la guía de movimiento. Para imágenes mayores de 512×512 píxeles de área se verifica el perímetro y una muestra regular del interior. Se exige coincidencia del flujo de vídeo con CPU.
+
 ## Color en AV2
 
 La ruta de la CLI para PQ genera una unidad de interpretación de contenido con primarias BT.2020, transferencia PQ, matriz BT.2020 no constante y rango limitado. El adaptador de FFmpeg la inserta después de la cabecera de secuencia y antes de la imagen clave cerrada. Cuando existen datos de pista completos añade los valores estáticos de masterización y nivel de luz mediante unidades de metadatos cortas. Se utiliza el orden verde, azul y rojo y las escalas que define la [especificación AV2, sección 6.16.6](https://av2.aomedia.org/v1.0.0/index.html#metadata-high-dynamic-range-mastering-display-color-volume-semantics). No se transfieren Dolby Vision ni metadatos dinámicos. El soporte se limita a imágenes progresivas de una sola capa. Los clips de prueba solo contienen vídeo.
 
 Para validar la salida, compila `benchmarks/av2-color.cpp` con las cabeceras y la biblioteca estática del decodificador AVM. Ejecuta `av2-color.exe archivo.ivf [mdcv_hex]`. El valor opcional contiene los 24 bytes de la pantalla de masterización que se esperan de la fuente en hexadecimal minúsculo. El comprobador recorre las imágenes mostradas, valida la profundidad de bits, el rango y la terna CICP 9/16/9. Si se indica el valor de masterización, también exige su presencia y coincidencia. Compara el recuento de salida con el original y verifica los píxeles con `avmdec --rawvideo --md5 --output-bit-depth=10`.
+
+## Calibración de tamaño
+
+`benchmarks/av2-rate.ps1 -ControlDir ./build/ciclo -OutputDir ./build/tasa -Decoder ./avmdec.exe -Mode guiado-rapido -Crfs 132,134,136` reutiliza un control de dos o más rondas del mismo modo y las mismas versiones binarias. Verifica las huellas de la fuente y de los vídeos de control, conserva el preset 5 y el paralelismo, y mide el tamaño, PSNR y VMAF para cada CRF. El campo `withinSizeQuality` solo indica si el incremento de tamaño es como máximo del 5 % y la pérdida es inferior a un punto VMAF en ese clip. La calibración carece de mediciones de velocidad y se registra por separado. Elegir un ajuste con este fragmento exige validarlo en escenas independientes.
 
 ## Comparación entre escenas
 

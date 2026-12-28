@@ -45,7 +45,7 @@ struct alignas(64) Decisions {
 struct Session {
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
-    int mode;
+    int mode,route;
     std::string report;
     Profile stage[13],simd,wait,device;
     std::mutex fieldLock;
@@ -70,7 +70,14 @@ struct Session {
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
-    Session(int m,const char* path):mode(m),report(path?path:""){}
+    Session(int m,const char* path):mode(m),route(m==28?22:m==29?26:m==30?27:m),report(path?path:""){}
+    bool filter()const{return mode==14||mode==15||mode>=28;}
+    bool auditFilter()const{return mode==15||mode==30;}
+    // GDF and temporal filtering reuse sequential scratch. PA references
+    // survive both kernels and must start beyond the larger allocation.
+    unsigned scratchBytes(unsigned w,unsigned h)const{
+        return filter()?std::max(av2::Gdf::inBytes,av2::Temporal::inputBytes(w,h)):av2::Gdf::inBytes;
+    }
     bool submit(compute::Region& job){
         auto start=vkcf_me_clock();
         batch.run(job,[this](compute::Region** list,size_t n) noexcept {
@@ -124,6 +131,7 @@ struct Session {
             j["tf_gpu"]["pixels"]=tfPixels.load();
             j["tf_gpu"]["chroma_frames"]=tfChroma.load();
             j["tf_gpu"]["checked"]=temporal->verified;
+            j["tf_gpu"]["half_pel_vectors"]=temporal->fractional;
             j["tf_gpu"]["differences"]=temporal->differences;
         }
         if(field){
@@ -157,7 +165,7 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
-    return s&&s->mode>=20&&s->mode<=27&&!s->failures;
+    return s&&s->route>=20&&s->route<=27&&!s->failures;
 }
 void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* planes,
                            unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level){
@@ -172,21 +180,21 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto table=std::make_unique<av2::MotionTable>(w,h,n);
         uint64_t checks=s->open->verified,diff=s->open->differences;
         const unsigned cells=((w+15)/16)*((h+15)/16);
-        const unsigned tree=s->mode==20||s->mode==23?1:s->mode==24?2:s->mode>=25?3:0;
+        const unsigned tree=s->route==20||s->route==23?1:s->route==24?2:s->route>=25?3:0;
         if(tree&&(!map||!level||capacity<2*cells))throw std::invalid_argument("AV2 ME tree capacity");
         auto prior=s->open->treeChecks,errors=s->open->treeErrors;
-        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20||s->mode==27,
+        s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr);
         s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
-        if(s->mode>=23){
+        if(s->route>=23){
             s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->mode==27?0:s->mode;
+            *level=s->route==27?0:s->route;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
         s->checks+=s->open->verified-checks;s->errors+=s->open->differences-diff;
-        if(s->mode!=20&&s->mode!=27){
+        if(s->route!=20&&s->route!=27){
             std::unique_lock<std::shared_mutex> guard(s->tableLock);
             if(!s->tables.emplace(key,std::move(table)).second)++s->failures;
         }
@@ -196,7 +204,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
 // after the final read. Rehashing the map cannot move a heap-allocated table.
 const void* vkcf_av2_open_segment(void* opaque,const void* key){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<21||s->mode==27||s->failures)return nullptr;
+    if(!s||s->route<21||s->route==27||s->failures)return nullptr;
     try{
         std::shared_lock<std::shared_mutex> lock(s->tableLock);
         auto it=s->tables.find(key);
@@ -233,7 +241,7 @@ int vkcf_av2_open_read(void* opaque,const void* view,unsigned x,unsigned y,unsig
 }
 void vkcf_av2_open_release(void* opaque,const void* key){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<21)return;
+    if(!s||s->route<21)return;
     try{
         std::unique_lock<std::shared_mutex> guard(s->tableLock);
         s->tables.erase(key);
@@ -254,7 +262,7 @@ void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
 int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w,unsigned h,
                       int chroma,unsigned* horz,unsigned* vert){
     auto s=static_cast<Session*>(opaque);
-    if(!s||(s->mode!=14&&s->mode!=15)||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
+    if(!s||!s->filter()||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
     try{
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h)return 0;
@@ -266,16 +274,16 @@ int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w
         auto& g=s->field->engine;
         if(!s->temporal)s->temporal=std::make_unique<av2::Temporal>(g);
         auto before=s->temporal->verified,diff=s->temporal->differences;
-        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert,s->mode==15);
+        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert,s->auditFilter(),s->mode>=28);
         s->checks+=s->temporal->verified-before;s->errors+=s->temporal->differences-diff;
         s->tfExec.add(t);s->tfRefs+=refs;s->tfPixels+=uint64_t(w)*h;s->tfChroma+=chroma!=0;
-        return s->mode==15?0:1;
+        return s->auditFilter()?0:1;
     }catch(...){++s->failures;return 0;}
 }
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
                    uint64_t frame,uint32_t* out,uint32_t capacity){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<4||s->mode==9||s->mode==10||s->failures)return 0;
+    if(!s||s->route<4||s->route==9||s->route==10||s->failures)return 0;
     try{
         auto start=vkcf_me_clock();
         std::lock_guard<std::mutex> lock(s->fieldLock);
@@ -285,33 +293,32 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             throw std::invalid_argument("field dimensions");
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
-            const bool fused=s->mode>=11;
+            const bool fused=s->route>=11;
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
-            unsigned extra=fused?av2::Gdf::inBytes:0,minOut=fused?av2::Gdf::outBytes:0;
-            if(s->mode==14||s->mode==15){
-                extra=std::max(extra,av2::Temporal::inputBytes(w,h));
+            unsigned extra=fused?s->scratchBytes(w,h):0,minOut=fused?av2::Gdf::outBytes:0;
+            if(s->filter()){
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
             }
-            if(s->mode>=20){
+            if(s->route>=20){
                 extra+=av2::OpenMe::inBytes(w,h);
                 minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
             }
-            s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->mode!=21&&s->mode<23);
+            s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23);
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
-        if(s->mode==21||s->mode==27)return 0;
-        if(s->mode>=23){
+        if(s->route==21||s->route==27)return 0;
+        if(s->route>=23){
             // SVT configures loop filters before selecting ME references.
             // Zero is an invalid side, so skipped searches fall back to CPU PD0.
             std::fill_n(out+cells,cells,0u);
-            return s->mode;
+            return s->route;
         }
         bool pair=false;
-        unsigned pass=s->mode==22?2:s->mode>=20?1:s->mode>=18?3:s->mode>=16?2:1;
-        s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,pass);
+        unsigned pass=s->route==22?2:s->route>=20?1:s->route>=18?3:s->route>=16?2:1;
+        s->errors+=s->field->run(data,stride,frame,out,s->route==5,pair,pass);
         if(pair&&pass>1){
             unsigned large=0,steady=0,still=0;
             for(unsigned i=cells;i<cells*2;i++){
@@ -321,18 +328,18 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         }
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
-        if(s->mode==5){s->checks+=cells;return 0;}
-        if(s->mode==15||s->mode==20)return 0;
-        if(pair&&s->mode>=12){
+        if(s->route==5){s->checks+=cells;return 0;}
+        if(s->route==15||s->route==20)return 0;
+        if(pair&&s->route>=12){
             unsigned hard=0;
             for(unsigned i=0;i<cells;i++)
                 hard+=((out[i]>>6)&16383u)>640u || (out[i]>>20)>2048u;
-            if(hard*100>cells*(s->mode==12?20u:55u)){++s->highMotion;return 4;}
+            if(hard*100>cells*(s->route==12?20u:55u)){++s->highMotion;return 4;}
             ++s->adaptive;
         }
         if(!pair)return 0;
-        if(s->mode==11)return 6;
-        return s->mode==14?13:s->mode==22?16:s->mode;
+        if(s->route==11)return 6;
+        return s->route==14?13:s->route==22?16:s->route;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){

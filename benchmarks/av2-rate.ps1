@@ -1,0 +1,60 @@
+#requires -Version 7.0
+# Single-pass rate calibration only. A result does not count as a speed test.
+param(
+    [Parameter(Mandatory)][string]$ControlDir,
+    [Parameter(Mandatory)][string]$OutputDir,
+    [Parameter(Mandatory)][string]$Decoder,
+    [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]+$')][string]$Mode,
+    [Parameter(Mandatory)][ValidateRange(0,255)][int[]]$Crfs,
+    [string]$FFmpeg="$PSScriptRoot/../ffmpeg/bin/ffmpeg.exe",
+    [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe"
+)
+$ErrorActionPreference='Stop'
+$control=(Resolve-Path -LiteralPath $ControlDir).Path
+$files=@(Get-Content "$control/inputs.json" -Raw|ConvertFrom-Json)
+$exe=(Resolve-Path -LiteralPath $Encoder).Path
+$folder=Split-Path $exe
+if($files.Count -ne 4 -or $Mode -eq 'cpu'){throw 'Specify a completed control loop and a GPU mode'}
+$source=$files[3].Path
+$hashes=Get-FileHash -LiteralPath $exe,"$folder/vkcf.dll","$folder/vkcf-ffmpeg.exe",$source
+if(($hashes.Hash -join '/') -ne ($files.Hash -join '/')){throw 'Encoder or source changed since control loop'}
+$inputs=Import-Csv "$control/times.csv"
+$base=@($inputs|Where-Object mode -eq 'cpu')
+$prior=@($inputs|Where-Object mode -eq $Mode)
+if($base.Count -lt 2 -or $prior.Count -ne $base.Count){throw 'Need at least two paired rounds of the selected mode'}
+foreach($cases in @($base,$prior)){
+    if(@($cases.sha256|Sort-Object -Unique).Count -ne 1){throw 'Unstable control'}
+    foreach($case in $cases){
+        $video="$control/$($case.round)-$($case.mode).ivf"
+        if((Get-FileHash -LiteralPath $video).Hash -ne $case.sha256){throw "Changed control output $video"}
+    }
+}
+$cpu=Get-Content "$control/0-cpu.quality.json" -Raw|ConvertFrom-Json
+$gpu=Get-Content "$control/0-$Mode.json" -Raw|ConvertFrom-Json
+if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$base[0].frames -or
+    $cpu.bytes -ne [long]$base[0].bytes -or $null -eq $cpu.vmaf -or ![double]::IsFinite($cpu.vmaf)){
+    throw 'Control profile or quality is invalid'
+}
+$out=(New-Item -ItemType Directory -Path $OutputDir).FullName
+$hashes|Select-Object Path,Hash|ConvertTo-Json|Set-Content "$out/inputs.json"
+$rows=@()
+foreach($crf in ($Crfs|Sort-Object -Unique)){
+    $prefix=Join-Path $out "$Mode-$crf"
+    & $exe --codec av2 $source "$prefix.ivf" --modo $Mode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil *> "$prefix.log"
+    if($LASTEXITCODE){throw "Encoder failed at CRF $crf"}
+    $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
+    if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
+       ($gpu.open_me.accepted -and !$p.open_me.accepted) -or ($gpu.tf_gpu.calls -and !$p.tf_gpu.calls)){
+        throw "GPU pipeline failure at CRF $crf"
+    }
+    & "$PSScriptRoot/av2-quality.ps1" -Decoder $Decoder -FFmpeg $FFmpeg -Source $source -Video "$prefix.ivf" -Frames $cpu.frames -PQ:([bool]$cpu.tonemapped1080p)|Out-Null
+    $metric=Get-Content "$prefix.quality.json" -Raw|ConvertFrom-Json
+    if($metric.frames -ne $cpu.frames -or $null -eq $metric.vmaf -or ![double]::IsFinite($metric.vmaf)){throw 'Incomplete quality check'}
+    $ratio=$metric.bytes/$cpu.bytes
+    $loss=$cpu.vmaf-$metric.vmaf
+    $rows+=[pscustomobject]@{control=$control;cpuCrf=$base[0].crf;mode=$Mode;crf=$crf;frames=$metric.frames;
+        bytes=$metric.bytes;ratio=$ratio;vmaf=$metric.vmaf;loss=$loss;psnr=$metric.psnr;
+        withinSizeQuality=($loss -lt 1 -and $ratio -le 1.05);sha256=(Get-FileHash "$prefix.ivf").Hash}
+    $rows|Export-Csv "$out/calibration.csv"
+    $rows[-1]
+}

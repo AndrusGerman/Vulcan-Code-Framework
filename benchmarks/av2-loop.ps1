@@ -65,7 +65,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia'
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
@@ -78,10 +78,10 @@ for($round=0;$round -lt $Rounds;$round++){
         if(!$unified -and $p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
             throw "Unexpected number of consecutive frame pairs in $prefix ($($p.field.pairs) for $frames frames)"
         }
-        if($mode -in 'temporal','auditar-temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
+        if($mode -in 'temporal','auditar-temporal','flujo','flujo-rapido','auditar-flujo' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
-        if($unified -or $mode -in 'me','macro-me','auditar-me'){
+        if($unified -or $mode -in 'me','macro-me','flujo','auditar-me'){
             $me=$p.open_me
             if(!$me.frames -or !$me.regions -or $me.pending -or $me.differences -or
               $me.references -ne ($me.cache_hits+$me.uploads)){throw "Invalid full-frame ME $prefix"}
@@ -90,13 +90,13 @@ for($round=0;$round -lt $Rounds;$round++){
             if([long]$me.table_bytes*$me.frames -ne [long]$me.regions*$me.references*85*4){
                 throw "Unexpected packed motion table size $prefix"
             }
-            if($mode -in 'auditar-me','auditar-guia'){
+            if($mode -in 'auditar-me','auditar-guia','auditar-flujo'){
                 if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
             }elseif(!$me.accepted -or !$me.segments -or $me.segments -gt ($me.accepted+$me.fallback)){
                 throw "Invalid GPU segment accounting $prefix"
             }
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia','flujo-rapido','auditar-flujo' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -105,7 +105,7 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
@@ -115,7 +115,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
-            tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;
+            tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}
         $rows|Export-Csv "$dir/times.csv"
