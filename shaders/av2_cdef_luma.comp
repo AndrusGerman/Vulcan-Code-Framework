@@ -1,0 +1,78 @@
+#version 450
+// CDEF luma trial strengths for AV2's ten-candidate fast search.
+// Reuse a two-pixel halo and direction for every strength on a tile.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
+layout(set=0,binding=1,std430) buffer Dst { uint result[]; };
+layout(push_constant) uniform PC { uint base,width,total,shift,height,mask,damping; } p;
+shared int tile[144];
+shared uint partial[640];
+const int primary[5]=int[5](0,2,4,8,14);
+const int tap1[8]=int[8](-11,1,1,1,13,12,12,12);
+const int tap2[8]=int[8](-22,-10,2,14,26,25,24,23);
+
+int readPixel(uint i){
+    return int((pairs[p.base+i/2]>>(16*(i&1)))&65535u);
+}
+int diff(int offset,int pos,int strength,int damp,inout int lo,inout int hi){
+    int v=tile[pos+offset];
+    if(v<0)return 0;
+    lo=min(lo,v);hi=max(hi,v);
+    int d=v-tile[pos];
+    return sign(d)*min(abs(d),max(0,strength-(abs(d)>>damp)));
+}
+int both(int offset,int pos,int strength,int damp,inout int lo,inout int hi){
+    int first=diff(offset,pos,strength,damp,lo,hi);
+    return first+diff(-offset,pos,strength,damp,lo,hi);
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    ivec2 xy=ivec2(gl_WorkGroupID.xy)*8;
+    for(uint i=lane;i<144;i+=64){
+        ivec2 q=xy+ivec2(i%12,i/12)-2;
+        tile[i]=q.x>=0 && q.y>=0 && q.x<int(p.width) && q.y<int(p.height)?
+            readPixel(uint(q.y)*p.width+uint(q.x)):-1;
+    }
+    uint id=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint vote=result[id];
+    int direction=int(vote&7),variance=int(vote>>3);
+    int factor=4+clamp(findMSB(variance>>6),0,12);
+    ivec2 pix=xy+ivec2(gl_LocalInvocationID.xy);
+    int orig=readPixel(p.width*(p.height+uint(pix.y))+uint(pix.x));
+    int pos=26+int(lane/8)*12+int(lane%8);
+    int damping=int(p.damping+p.shift);
+    barrier();
+    int v=tile[pos];
+    for(uint g=0;g<10;g++){
+        if((p.mask&(1u<<g))==0)continue;
+        int level=primary[g/2]<<p.shift;
+        int pri=variance!=0?(level*factor+8)>>4:0;
+        int sec=int(g&1)<<(p.shift+1);
+        int d=level>0?direction:0;
+        int low=v,high=v,accum=0;
+        if(pri!=0){
+            int damp=max(0,damping-findMSB(pri));
+            int tap=(pri>>p.shift)&1;
+            accum+=(4-tap)*both(tap1[d],pos,pri,damp,low,high);
+            accum+=(2+tap)*both(tap2[d],pos,pri,damp,low,high);
+        }
+        if(sec!=0){
+            int damp=max(0,damping-findMSB(sec));
+            for(int i=2;i<=6;i+=4){
+                int s=(d+i)&7;
+                accum+=2*both(tap1[s],pos,sec,damp,low,high);
+                accum+=both(tap2[s],pos,sec,damp,low,high);
+            }
+        }
+        int outVal=v+((8+accum-int(accum<0))>>4);
+        if(pri!=0 && sec!=0)outVal=clamp(outVal,low,high);
+        int delta=outVal-orig;
+        partial[g*64+lane]=uint(delta*delta);
+    }
+    barrier();
+    if(lane<10 && (p.mask&(1u<<lane))!=0){
+        uint error=0;
+        for(uint i=0;i<64;i++)error+=partial[lane*64+i];
+        result[p.total+10*id+lane]=error;
+    }
+}

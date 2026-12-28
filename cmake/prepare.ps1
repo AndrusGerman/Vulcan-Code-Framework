@@ -17,6 +17,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c search.comp -o search.inc
 if($LASTEXITCODE){throw 'GLSL search'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_field.comp -o av2_field.inc
 if($LASTEXITCODE){throw 'GLSL AV2 field'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef_luma.comp -o av2_cdef_luma.inc
+if($LASTEXITCODE){throw 'GLSL AV2 CDEF luma'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef.comp -o av2_cdef.inc
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_gdf.comp -o av2_gdf.inc
