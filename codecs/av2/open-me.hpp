@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+8*((w+63)/64)*((h+63)/64))*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+9*((w+63)/64)*((h+63)/64))*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -282,6 +282,8 @@ struct OpenMe {
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
+        const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
+        if(warp==10&&!dualSpace)warp=9;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
         auto copy=[&](uint8_t* out,const VkcfMePlane& in){
@@ -344,7 +346,9 @@ struct OpenMe {
             unsigned cells=((w+15)/16)*((h+15)/16);
             std::memcpy(decisions,map,cells*4);
             if(proposals){
-                std::memcpy(proposals,map+cells,tiles*(vectors?8:1)*4);
+                std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
+                // A recycled picture must not expose another profile's masks.
+                if(vectors&&dualSpace&&warp!=10)proposals[8*tiles]=0;
                 if(vectors)anchors+=uint64_t(table.nx)*table.ny*table.refs;
                 if(probe)probeCosts+=uint64_t(table.nx)*table.ny*9*table.refs;
                 else if(angular)dirCosts+=uint64_t(table.nx)*table.ny*8;

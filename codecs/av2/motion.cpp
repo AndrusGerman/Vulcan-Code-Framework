@@ -72,6 +72,8 @@ struct Session {
     Counter angularBlocks{0},angularRejected{0};
     Counter pairBlocks{0},pairRejected{0},singleRejected{0};
     Counter warpTiles{0},warpChecks{0},warpErrors{0},warpProposed{0},warpSkipped{0},warpPixels{0};
+    Counter refTiles{0},refChecked{0},refErrors{0},refSuggested{0},refSkipped{0},refPixels{0};
+    Counter refRoute[3]{};
     Counter farRejected{0};
     Counter rankGroups{0},weakRejected{0},stationaryRejected{0},rankPixels{0};
     Counter refinementsSaved{0},restoredTrees{0},guidedBlocks{0},refDrops{0},intraDrops{0};
@@ -102,7 +104,7 @@ struct Session {
     static int fieldRoute(int m){
         switch(m){
         case 44:case 45:case 47:case 48:case 50:case 51:return 0;
-        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 60:case 61:case 62:case 63:case 64:case 65:case 66:case 67:case 68:case 29:return 26;
+        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 60:case 61:case 62:case 63:case 64:case 65:case 66:case 67:case 68:case 69:case 70:case 71:case 29:return 26;
         case 28:return 22;
         case 30:case 33:case 36:case 41:return 27;
         default:return m>=31&&m<=43?26:m;
@@ -113,7 +115,7 @@ struct Session {
     }
     bool combinedCdef()const{return mode>=44&&route==26;}
     bool auditCdef()const{return mode==45||mode==48||mode==51;}
-    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57||mode==64||mode==66;}
+    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57||mode==64||mode==66||mode==71;}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
@@ -156,6 +158,9 @@ struct Session {
             {"half_pixels",halfPixels.load()},{"half_errors",halfErrors.load()},
             {"pixels",centerPixels.load()},{"audit",mode==59||mode==61},{"errors",centerErrors.load()}};
         if(mode>=65)j["warp"]={{"tiles",warpTiles.load()},{"checked",warpChecks.load()},{"errors",warpErrors.load()},
+            {"ref_tiles",refTiles.load()},{"ref_checked",refChecked.load()},{"ref_errors",refErrors.load()},
+            {"ref_suggested",refSuggested.load()},{"ref_skipped",refSkipped.load()},{"ref_pixels",refPixels.load()},
+            {"stack",refRoute[0].load()},{"refined",refRoute[1].load()},{"compound",refRoute[2].load()},
             {"suggested",warpProposed.load()},{"skipped",warpSkipped.load()},{"pixels",warpPixels.load()}};
         if(mode>=62&&mode<=64)j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
             {"rejected",screenRejected.load()},{"skipped_pixels",mode==63?0:avoided.load()},
@@ -258,11 +263,19 @@ int vkcf_center_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return !s?0:(s->mode>=62&&s->mode<=64)?3:(s->mode==60||s->mode==61)?2:(s->mode==58||s->mode==59)?1:0;
 }
+int vkcf_warp_ref_skip(void* opaque,unsigned route,unsigned pixels){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode<69||s->mode>71||route>=3)return 0;
+    ++s->refSuggested;++s->refRoute[route];
+    if(s->mode==70)return 0;
+    ++s->refSkipped;s->refPixels+=pixels;
+    return 1;
+}
 int vkcf_warp_skip(void* opaque,unsigned pixels){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<65||s->mode>68)return 0;
+    if(!s||s->mode<65||s->mode>71)return 0;
     ++s->warpProposed;
-    if(s->mode==67)return 0;
+    if(s->mode==67||s->mode==70)return 0;
     ++s->warpSkipped;s->warpPixels+=pixels;
     return 1;
 }
@@ -378,7 +391,7 @@ void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,un
 }
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>68)return 0;
+    if(!s||s->mode<44||s->mode>71)return 0;
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
@@ -518,15 +531,18 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto probes=s->open->probeChecks,probeErrors=s->open->probeErrors;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
-                     s->mode==41||s->mode>=56,s->mode==68?9u:s->mode>=65?8u:0u);
+                     s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u);
         if(s->mode>=65){
             const unsigned pitch=(w+63)/64,rows=(h+63)/64;
             if(8*pitch*rows<=cells){
                 s->warpTiles+=pitch*rows;
-                if(s->mode==67){
-                    unsigned wrong=0;
+                const bool dual=s->mode>=69&&9*pitch*rows<=cells;
+                if(dual)s->refTiles+=pitch*rows;
+                if(s->mode==67||s->mode==70){
+                    unsigned wrong=0,badRefs=0;
+                    const bool broad=s->mode==70;
                     for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<pitch;x++){
-                        unsigned expected=0;
+                        unsigned expected=0,refs=0;
                         if(x<table->nx&&y<table->ny){
                             const auto base=table->words.data()+(y*table->nx+x)*table->refs*85;
                             const uint32_t* best=base;
@@ -536,11 +552,31 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                             for(unsigned i=1;i<=4;i++)q+=best[i]&0xfffffu;
                             for(unsigned i=5;i<=20;i++)t+=best[i]&0xfffffu;
                             if(t<=q&&q<=cost){
-                                if(cost<=32768u && (cost-t)*100u<=6u*cost+51200u)expected|=128u;
-                                if(cost<=16384u && (cost-t)*100u<=2u*cost+12800u)expected|=32768u;
+                                if(cost<=(broad?65536u:32768u) && (cost-t)*100u<=(broad?14u:6u)*cost+51200u)expected|=128u;
+                                if(cost<=(broad?32768u:16384u) && (cost-t)*100u<=(broad?6u:2u)*cost+12800u)expected|=32768u;
+                                if(dual){
+                                    refs=0x80000000u;
+                                    for(unsigned r=0;r<table->refs;r++){
+                                        auto rec=base+85*r;
+                                        unsigned parent=rec[0]&0xfffffu,parts=0;
+                                        for(unsigned child=0;child<16;child++)parts+=rec[5+child]&0xfffffu;
+                                        if(parts>parent)continue;
+                                        const unsigned saving=parent-parts;
+                                        const bool low=parent<=49152u&&saving<=(parent*10+38400)/100;
+                                        const bool strict=parent<=24576u&&saving<=(parent*5+12800)/100;
+                                        if(low || parts>(5*cost)/4+2048)refs|=1u<<r;
+                                        if(strict || parts>(3*cost)/2+4096)refs|=256u<<r;
+                                        if(low)refs|=65536u<<r;
+                                    }
+                                }
                             }
                         }
                         wrong+=(map[y*pitch+x]&0x8080u)!=expected;
+                        if(dual)badRefs+=map[8*pitch*rows+y*pitch+x]!=refs;
+                    }
+                    if(dual){
+                        s->refChecked+=pitch*rows;s->checks+=pitch*rows;
+                        s->refErrors+=badRefs;s->errors+=badRefs;
                     }
                     s->warpChecks+=pitch*rows;s->checks+=pitch*rows;
                     s->warpErrors+=wrong;s->errors+=wrong;

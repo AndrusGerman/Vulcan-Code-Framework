@@ -246,11 +246,29 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
             // Highest layer tolerates a larger gain than reference pictures.
             if(split16<=split32 && split32<=cost){
                 uint gain=cost-split16;
-                bool broad=p.tree==9;
+                bool broad=p.tree>=9;
                 if(cost<=(broad?65536u:32768u) && gain*100<=(broad?14u:6u)*cost+51200u)
                     mask|=128u;
                 if(cost<=(broad?32768u:16384u) && gain*100<=(broad?6u:2u)*cost+12800u)
                     mask|=32768u;
+                if(p.tree==10){
+                    // Reference-specific decisions. Require spatial coherence
+                    // separately for both predictors of a compound candidate.
+                    uint marks=0x80000000u;
+                    for(uint a=0;a<p.refs;a++){
+                        uint pos=start+85*a;
+                        uint err=outData[pos]&0xfffffu,sub=0;
+                        for(uint k=5;k<=20;k++)sub+=outData[pos+k]&0xfffffu;
+                        if(sub>err)continue;
+                        uint gap=100u*(err-sub);
+                        bool coherentFit=err<=49152u && gap<=10u*err+38400u;
+                        bool firm=err<=24576u && gap<=5u*err+12800u;
+                        if(coherentFit || sub>cost+cost/4u+2048u)marks|=1u<<a;
+                        if(firm || sub>cost+cost/2u+4096u)marks|=1u<<(8u+a);
+                        if(coherentFit)marks|=1u<<(16u+a);
+                    }
+                    outData[dest+8u*gl_NumWorkGroups.x*gl_NumWorkGroups.y]=marks;
+                }
             }
         }
         outData[dest]=mask;
@@ -266,6 +284,7 @@ void makePairs(){
         // edge tiles invalid before publishing the table to SVT.
         uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
         uint tileId=tile.y*gl_NumWorkGroups.x+tile.x;
+        if(p.tree==10 && lane==0)outData[dest+8u*tiles]=0u;
         if(lane==0)for(uint a=(tile.x>=nx||tile.y>=ny)?0u:p.refs;a<7;a++)
             outData[dest+tiles+6*tileId+a]=0xffffffffu;
     }

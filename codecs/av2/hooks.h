@@ -42,6 +42,7 @@ typedef struct VkcfCenterQuery {
 VKCF_ME void vkcf_half_used(void*,unsigned,unsigned,unsigned,unsigned);
 typedef struct VkcfCenterPlane {const uint16_t* data;unsigned stride,view;uint64_t poc;} VkcfCenterPlane;
 VKCF_ME void vkcf_center_request(void*,unsigned,unsigned,unsigned,unsigned);
+VKCF_ME int vkcf_warp_ref_skip(void*,unsigned,unsigned);
 VKCF_ME int vkcf_warp_skip(void*,unsigned);
 VKCF_ME void vkcf_screen_check(void*,unsigned);
 VKCF_ME void vkcf_screen_result(void*,unsigned,unsigned);
