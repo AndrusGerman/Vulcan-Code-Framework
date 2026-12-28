@@ -16,9 +16,10 @@ static void vkcf_publish_center(PictureControlSet* pcs){
     const PictureBufferDesc* in=pcs->input_frame16bit;
     unsigned w=p->enhanced_pic->width,h=p->enhanced_pic->height;
     if(in->width<w || in->height<h || (w+15)/16!=p->vkcf_pitch || (h+15)/16!=p->vkcf_h)return;
-    VkcfCenterPlane planes[3]={{(const uint16_t*)in->y_buffer,in->y_stride}};
+    const unsigned max_refs=vkcf_center_enabled(session)==3?6:2;
+    VkcfCenterPlane planes[7]={{(const uint16_t*)in->y_buffer,in->y_stride}};
     unsigned n=0;
-    for(;n<2 && n<p->av2_cm->ref_frames_info.num_total_refs;n++){
+    for(;n<max_refs && n<p->av2_cm->ref_frames_info.num_total_refs;n++){
         if(!pcs->ref_pic_ptr_array[n] || !pcs->ref_pic_ptr_array[n]->object_ptr)break;
         const ReferenceObject* ref=(const ReferenceObject*)pcs->ref_pic_ptr_array[n]->object_ptr;
         const PictureBufferDesc* rec=ref->reference_picture16b;

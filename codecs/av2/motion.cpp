@@ -89,6 +89,7 @@ struct Session {
     Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
     std::unique_ptr<av2::ReconWindow> recon;
     const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
+    Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
     vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe;
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
@@ -100,18 +101,18 @@ struct Session {
     static int fieldRoute(int m){
         switch(m){
         case 44:case 45:case 47:case 48:case 50:case 51:return 0;
-        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 60:case 61:case 29:return 26;
+        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 60:case 61:case 62:case 63:case 64:case 29:return 26;
         case 28:return 22;
         case 30:case 33:case 36:case 41:return 27;
         default:return m>=31&&m<=43?26:m;
         }
     }
     Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){
-        if(m==60||m==61)recon=std::make_unique<av2::ReconWindow>();
+        if(m>=60&&m<=64)recon=std::make_unique<av2::ReconWindow>();
     }
     bool combinedCdef()const{return mode>=44&&route==26;}
     bool auditCdef()const{return mode==45||mode==48||mode==51;}
-    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57;}
+    bool filter()const{return mode==14||mode==15||(mode>=28&&mode<=30)||mode==53||mode==55||mode==57||mode==64;}
     bool auditFilter()const{return mode==15||mode==30;}
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
@@ -153,6 +154,9 @@ struct Session {
             {"half_four",halfFour.load()},{"half_eight",halfEight.load()},{"half_diag",halfDiag.load()},
             {"half_pixels",halfPixels.load()},{"half_errors",halfErrors.load()},
             {"pixels",centerPixels.load()},{"audit",mode==59||mode==61},{"errors",centerErrors.load()}};
+        if(mode>=62)j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
+            {"rejected",screenRejected.load()},{"skipped_pixels",mode==63?0:avoided.load()},
+            {"checked",screenChecks.load()},{"errors",screenErrors.load()}};
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
@@ -244,7 +248,17 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_center_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    return !s?0:(s->mode==60||s->mode==61)?2:(s->mode==58||s->mode==59)?1:0;
+    return !s?0:s->mode>=62?3:(s->mode==60||s->mode==61)?2:(s->mode==58||s->mode==59)?1:0;
+}
+void vkcf_screen_check(void* opaque,unsigned error){
+    auto s=static_cast<Session*>(opaque);
+    ++s->checks;++s->screenChecks;
+    if(error){++s->screenErrors;++s->errors;}
+}
+void vkcf_screen_result(void* opaque,unsigned pixels,unsigned rejected){
+    auto s=static_cast<Session*>(opaque);
+    ++s->screened;s->screenPixels+=pixels;
+    if(rejected){++s->screenRejected;s->avoided+=pixels;}
 }
 void vkcf_center_request(void* opaque,unsigned first,unsigned pitch,unsigned nx,unsigned ny){
     auto s=static_cast<Session*>(opaque);
@@ -253,14 +267,15 @@ void vkcf_center_request(void* opaque,unsigned first,unsigned pitch,unsigned nx,
 unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigned n,
                               unsigned w,unsigned h,uint32_t* map,unsigned capacity){
     auto s=static_cast<Session*>(opaque);
-    const unsigned nx=w/32,ny=h/32;
+    const bool screen=vkcf_center_enabled(s)==3;
+    const unsigned side=screen?16:32,nx=w/side,ny=h/side;
     const unsigned phases=vkcf_center_enabled(s)==2?17u:1u;
-    if(!vkcf_center_enabled(s)||!map||!planes||!n||n>2||w>8192||h>8192||
-       !nx||!ny||w%2||nx*ny*n*(2*phases+(s->recon?1u:0u))>capacity)return 0;
+    if(!vkcf_center_enabled(s)||!map||!planes||!n||n>(screen?6u:2u)||w>8192||h>8192||
+       !nx||!ny||w%2||nx*ny*n*(2*phases+(phases>1?1u:0u))>capacity)return 0;
     try{
         std::lock_guard<std::mutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h||
-           (1+n)*2*w*h>s->scratchBytes(w,h))return 0;
+           (screen?1:1+n)*2*w*h>s->scratchBytes(w,h))return 0;
         auto& g=s->field->engine;
         if(!s->centerPipe){
             static const uint32_t code[]=
@@ -269,18 +284,33 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
             static const uint32_t fractional[]=
 #include "av2_half.inc"
             ;
-            s->centerPipe=phases==1?compute::kernel(*g.device,*g.layout,code,sizeof(code)):
+            static const uint32_t screening[]=
+#include "av2_screen.inc"
+            ;
+            s->centerPipe=screen?compute::kernel(*g.device,*g.layout,screening,sizeof(screening)):
+                phases==1?compute::kernel(*g.device,*g.layout,code,sizeof(code)):
                 compute::kernel(*g.device,*g.layout,fractional,sizeof(fractional));
         }
         const auto start=vkcf_me_clock();
         const unsigned offset=2*s->field->plane;
-        const unsigned flags=n|((s->mode==59||s->mode==61)?4u:0u)|(phases>1?8u:0u);
+        const unsigned flags=screen?((n<<8)|(s->mode==63?4u:0u)):n|((s->mode==59||s->mode==61)?4u:0u)|(phases>1?8u:0u);
         auto input=static_cast<uint8_t*>(g.input.ptr);
         auto dst=reinterpret_cast<uint16_t*>(input+offset);
         for(unsigned i=0;i<=n;i++)if(!planes[i].data||planes[i].stride<w)return 0;
         unsigned total=nx*ny*n;
-        uint32_t args[]={offset/4,w,w*h/2,0,0,0,0};
-        if(s->recon){
+        uint32_t args[]={offset/4,w,w*h/2,0,0,0,0,0};
+        if(screen){
+            auto& cache=*s->recon;
+            ++cache.clock;
+            cache.potential+=total;
+            const unsigned base=(offset+s->scratchBytes(w,h)+av2::OpenMe::inBytes(w,h)+3u)&~3u;
+            auto pool=reinterpret_cast<uint16_t*>(input+base);
+            av2::ReconWindow::copy(dst,planes[0],w,h);
+            for(unsigned i=0;i<n;i++){
+                const unsigned slot=cache.upload(pool,planes[i+1],w,h);
+                args[2+i]=base/4+slot*(w*h/2);
+            }
+        }else if(s->recon){
             auto& cache=*s->recon;
             total=cache.plan(nx,ny,n,map,s->dense);
             if(!total)return flags;
@@ -305,7 +335,7 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
         cmd.bindPipeline(point,*s->centerPipe);
         cmd.bindDescriptorSets(point,*g.layout,0,1,&g.ds,0,nullptr);
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
-        if(s->recon){
+        if(phases>1){
             const unsigned row=std::min(total,32768u);
             cmd.dispatch(row,(total+row-1)/row,1);
         }else cmd.dispatch(nx,ny,n);
@@ -332,7 +362,7 @@ void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,un
 }
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>61)return 0;
+    if(!s||s->mode<44||s->mode>64)return 0;
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
@@ -609,7 +639,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
                 s->recon->reset();
                 s->recon->resident=av2::ReconWindow::bytes(w,h);
                 extra=((extra+3u)&~3u)+unsigned(s->recon->resident);
-                minOut=std::max(minOut,8u*17*2*(w/32)*(h/32));
+                minOut=std::max(minOut,s->mode>=62?8u*6*(w/16)*(h/16):8u*17*2*(w/32)*(h/32));
             }
             s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23);
             char timing[2]{};

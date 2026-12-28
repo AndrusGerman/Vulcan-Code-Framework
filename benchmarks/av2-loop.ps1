@@ -25,6 +25,7 @@ $metrics=@{}
 $cpuDigest=$null
 $precisionDigest=$null
 $anchorDigest=$null
+$flowDigest=$null
 if($Nvidia){$smi=(Get-Command nvidia-smi.exe -ErrorAction Stop).Source}
 Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),(Join-Path (Split-Path $Encoder) 'vkcf-ffmpeg.exe'),$Source |
     Select-Object Hash,Path|ConvertTo-Json|Set-Content "$dir/inputs.json"
@@ -81,22 +82,22 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.used -or $p.cdef_gpu.errors)){
+        if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.used -or $p.cdef_gpu.errors)){
             throw "Missing CDEF directions $prefix"
         }
-        if($mode -in 'cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.luma_scores -or $p.cdef_gpu.luma_errors)){
+        if($mode -in 'cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.luma_scores -or $p.cdef_gpu.luma_errors)){
             throw "Missing CDEF luma costs $prefix"
         }
         if($mode -eq 'auditar-luma' -and $p.audited -ne ($p.cdef_gpu.used+$p.cdef_gpu.luma_scores)){
             throw "Incomplete CDEF luma audit $prefix"
         }
-        if($mode -in 'cdef-yuv','auditar-yuv','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.chroma_scores -or $p.cdef_gpu.chroma_errors)){
+        if($mode -in 'cdef-yuv','auditar-yuv','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.chroma_scores -or $p.cdef_gpu.chroma_errors)){
             throw "Missing CDEF chroma scores $prefix"
         }
         if($mode -eq 'auditar-yuv' -and $p.audited -ne ($p.cdef_gpu.used+$p.cdef_gpu.luma_scores+$p.cdef_gpu.chroma_scores)){
             throw "Incomplete CDEF chroma audit $prefix"
         }
-        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
@@ -109,7 +110,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if(!$unified -and $p.field.cells -and ($p.field.pairs -ne ($frames-1) -or $p.submit.calls -ne $frames)){
             throw "Unexpected number of consecutive frame pairs in $prefix ($($p.field.pairs) for $frames frames)"
         }
-        if($mode -in 'temporal','auditar-temporal','flujo','flujo-rapido','auditar-flujo','flujo-yuv','ranking-flujo','anclas-flujo' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
+        if($mode -in 'temporal','auditar-temporal','flujo','flujo-rapido','auditar-flujo','flujo-yuv','ranking-flujo','anclas-flujo','criba-flujo' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
         if($unified -or $mode -in 'me','macro-me','flujo','auditar-me'){
@@ -121,9 +122,9 @@ for($round=0;$round -lt $Rounds;$round++){
                 if($mode -eq 'auditar-pares' -and (!$me.pairs_checked -or $me.guided_pair_blocks)){throw "Invalid pair audit $prefix"}
                 if($mode -ne 'auditar-pares' -and !$me.guided_pair_blocks){throw "Missing pair decisions $prefix"}
             }
-            if($mode -in 'precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision'){
+            if($mode -in 'precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision'){
                 if(!$me.probe_costs -or $me.probe_errors){throw "Invalid precision mask $prefix"}
-                if($mode -in 'ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio'){
+                if($mode -in 'ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio'){
                     $removed=[long]$me.rank_weak+[long]$me.rank_stationary+[long]$me.rank_far
                     if($mode -like 'anclas*' -and (!$me.anchors -or $me.anchor_errors -or !$me.rank_far)){throw "Missing fractional vectors $prefix"}
                     if(!$me.rank_groups -or !$removed -or $me.rank_pixels -lt 256*$removed){
@@ -150,7 +151,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Invalid GPU segment accounting $prefix"
             }
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','flujo','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','equilibrio','equilibrio-rapido','precision','precision-rapida','hojas','hojas-rapido','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio','auditar-precision','auditar-guia','flujo-rapido','auditar-flujo','pares','pares-rapido','auditar-pares','angulos','angulos-rapido','auditar-angulos' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -159,10 +160,26 @@ for($round=0;$round -lt $Rounds;$round++){
             if($precisionDigest -and $precisionDigest -ne $hash){throw "CDEF changed precision output $prefix"}
             $precisionDigest=$hash
         }
-        if($mode -in 'anclas','centro','auditar-centro','medio','auditar-medio'){
+        if($mode -in 'criba','auditar-criba','criba-flujo'){
+            $screen=$p.screen
+            $cache=$p.recon_cache
+            $center=$p.center_gpu
+            if(!$screen.queries -or $screen.errors -or !$center.compute.calls -or !$cache.reserved_bytes -or
+               $cache.uploads+$cache.hits -ne $center.references -or $center.tiles -ne $cache.potential -or
+               $screen.rejected -gt $screen.queries -or $screen.pixels -lt 256*$screen.queries -or
+               $screen.skipped_pixels -gt $screen.pixels){throw "MDS0 accounting $prefix"}
+            if($mode -eq 'auditar-criba'){
+                if($screen.checked -ne $screen.queries -or $screen.skipped_pixels){throw "MDS0 audit $prefix"}
+            }elseif($screen.checked -or $screen.skipped_pixels -lt 256*$screen.rejected){throw "MDS0 savings $prefix"}
+        }
+        if($mode -in 'anclas-flujo','criba-flujo'){
+            if($flowDigest -and $flowDigest -ne $hash){throw "Temporal screen parity $prefix"}
+            $flowDigest=$hash
+        }
+        if($mode -in 'anclas','criba','auditar-criba','centro','auditar-centro','medio','auditar-medio'){
             if($anchorDigest -and $anchorDigest -ne $hash){throw "Reconstructed center parity $prefix"}
             $anchorDigest=$hash
-            if($mode -ne 'anclas'){
+            if($mode -notin 'anclas','criba','auditar-criba'){
                 $center=$p.center_gpu
                 if($mode -in 'medio','auditar-medio'){
                     $cache=$p.recon_cache
@@ -199,6 +216,8 @@ for($round=0;$round -lt $Rounds;$round++){
             half_diag=$p.center_gpu.half_diag;half_pixels=$p.center_gpu.half_pixels;
             center_used=$p.center_gpu.used;center_pixels=$p.center_gpu.pixels;center_refs=$p.center_gpu.references;
             center_ms=$p.center_gpu.compute.ms;center_pack_ms=$p.center_gpu.pack.ms;
+            screen_queries=$p.screen.queries;screen_pixels=$p.screen.pixels;screen_rejected=$p.screen.rejected;
+            screen_saved=$p.screen.skipped_pixels;screen_checked=$p.screen.checked;
             center_tiles=$p.center_gpu.tiles;recon_potential=$p.recon_cache.potential;recon_dense=$p.recon_cache.dense;
             recon_hits=$p.recon_cache.hits;recon_uploads=$p.recon_cache.uploads;recon_queries=$p.recon_cache.queries;
             recon_reserved=$p.recon_cache.reserved_bytes;recon_empty=$p.recon_cache.empty;

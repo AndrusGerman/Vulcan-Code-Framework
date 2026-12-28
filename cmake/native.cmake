@@ -47,7 +47,7 @@ set_property(SOURCE compute/transforms/blocks.cpp codecs/av2/motion.cpp APPEND P
     "${GEN}/search.inc;${PROJECT_SOURCE_DIR}/compute/motion/search.hpp;${PROJECT_SOURCE_DIR}/compute/kernel.hpp;${PROJECT_SOURCE_DIR}/core/memory/vram.hpp")
 set_property(SOURCE compute/transforms/blocks.cpp APPEND PROPERTY OBJECT_DEPENDS "${GEN}/blocks.inc")
 set_property(SOURCE codecs/av2/motion.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${GEN}/av2_half.inc;${GEN}/av2_center.inc;${GEN}/av2_cdef_uv.inc;${GEN}/av2_cdef_luma.inc;${GEN}/av2_cdef.inc;${GEN}/av2_field.inc;${GEN}/av2_gdf.inc;${GEN}/av2_temporal.inc;${GEN}/av2_open_me.inc;${PROJECT_SOURCE_DIR}/codecs/av2/open-me.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/temporal.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/field.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/gdf.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/hooks.h")
+    "${GEN}/av2_screen.inc;${GEN}/av2_half.inc;${GEN}/av2_center.inc;${GEN}/av2_cdef_uv.inc;${GEN}/av2_cdef_luma.inc;${GEN}/av2_cdef.inc;${GEN}/av2_field.inc;${GEN}/av2_gdf.inc;${GEN}/av2_temporal.inc;${GEN}/av2_open_me.inc;${PROJECT_SOURCE_DIR}/codecs/av2/recon-window.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/open-me.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/temporal.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/field.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/gdf.hpp;${PROJECT_SOURCE_DIR}/codecs/av2/hooks.h")
 set_target_properties(vkcf_runtime PROPERTIES OUTPUT_NAME vkcf ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 target_compile_definitions(vkcf_runtime PRIVATE VKCF_BUILD)
 target_include_directories(vkcf_runtime PUBLIC include PRIVATE ${INTERNAL_DIRS} ffmpeg/include "${GEN}/src/thirdparty/nlohmann_json/single_include")

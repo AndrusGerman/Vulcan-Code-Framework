@@ -1,0 +1,34 @@
+#version 450
+// One pass over the original and up to six decoded references. Produce
+// unnormalised 10-bit moments for simple translation at zero displacement.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint pixels[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec2 stats[];};
+layout(push_constant) uniform Params {uint base,width,refs[6];} pc;
+shared ivec2 partial[64];
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint pos=(gl_WorkGroupID.y*16+lane/8)*(pc.width/2)+gl_WorkGroupID.x*8+(lane%8);
+    uint ref=pc.refs[gl_WorkGroupID.z];
+    ivec2 v=ivec2(0);
+    for(int i=0;i<2;i++){
+        uint a=pixels[ref+pos],b=pixels[pc.base+pos];
+        int x=int(a&65535)-int(b&65535),y=int(a>>16)-int(b>>16);
+        v+=ivec2(x+y,x*x+y*y);
+        pos+=pc.width*4;
+    }
+    partial[lane]=v;
+    barrier();
+    if(lane<8){
+        ivec2 s=partial[lane];
+        for(uint i=8;i<64;i+=8)s+=partial[i+lane];
+        partial[lane]=s;
+    }
+    barrier();
+    if(lane==0){
+        ivec2 s=partial[0];
+        for(int i=1;i<8;i++)s+=partial[i];
+        uint index=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+        stats[index]=uvec2(s);
+    }
+}

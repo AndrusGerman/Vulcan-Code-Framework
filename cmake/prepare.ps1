@@ -21,6 +21,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c -DVKCF_CHROMA=1 av2_cdef_luma.comp -o av
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF UV'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef_luma.comp -o av2_cdef_luma.inc
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF luma'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_screen.comp -o av2_screen.inc
+if($LASTEXITCODE){throw 'GLSL AV2 screen'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_half.comp -o av2_half.inc
 if($LASTEXITCODE){throw 'GLSL AV2 half-pel'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_center.comp -o av2_center.inc
