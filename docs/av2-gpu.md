@@ -1,4 +1,4 @@
-# AV2 en Vulkan · rama experimental 2.11
+# AV2 en Vulkan · rama experimental 2.12
 
 El ejecutable de la CLI, la DLL, la biblioteca SVT y la compilación personalizada de FFmpeg se versionan juntos. Recompila con `build.ps1` y `build-ffmpeg.ps1` antes de usar estos perfiles. Los primeros cuatro modos y los controles actuales de Studio siguen disponibles.
 
@@ -42,6 +42,14 @@ Usa un clip de duración conocida y una carpeta de resultados nueva por ejecuci�
 Con `-PQ` el PSNR se mide a resolución nativa. Para VMAF el banco convierte ambos vídeos a SDR 1080p con la misma curva. Este resultado es una aproximación a la calidad perceptual y no valida la reproducción HDR. El registro de NVIDIA corresponde al dispositivo 0 completo, incluidas otras aplicaciones. La velocidad se calcula con el total de fotogramas entre el total de segundos. Una mejora del 100 % requiere un cociente de al menos 2.
 
 La CLI admite vídeo SDR o PQ BT.2020 de rango limitado. La salida IVF contiene solo vídeo. La integración de FFmpeg añade los metadatos estáticos de color a la salida PQ de SVT. Conserva el original hasta verificar el contenedor, las pistas, los metadatos y la reproducción.
+
+## Búsqueda de movimiento sobre referencias de SVT
+
+La versión 2.12 añade una búsqueda de píxel entero por fotograma, preparada durante la decisión de imágenes de SVT antes de repartir los segmentos de movimiento. Se utilizan las referencias originales de preanálisis que SVT ha seleccionado, hasta siete por imagen. La caché de ocho planos compara la identidad y los bytes de luma antes de reutilizar una entrada. El plano de trabajo de la imagen actual es independiente. El dispositivo y la cola se comparten con GDF.
+
+* `auditar-me` contrasta el algoritmo Vulkan con un cálculo escalar y mantiene la selección de movimiento de SVT. El IVF debe coincidir con el de CPU. Se contrastan las 85 parejas de coste y vector por referencia en cada región completa para imágenes de hasta 262.144 píxeles. En imágenes mayores se toma una muestra regular que incluye bordes.
+* `me` sustituye la búsqueda jerárquica y entera con la tabla calculada en GPU cuando la mejor referencia presenta un error absoluto medio de hasta cuatro niveles de luma de 8 bits. Los bloques de borde incompletos y las regiones de mayor error conservan la búsqueda original. SVT sigue haciendo el refinamiento fraccionario y la decisión final. El algoritmo de búsqueda es distinto al de CPU.
+* `macro-me` combina esta ruta con las predicciones de Macro. La información de `open_me` incluye el coste de copiar, buscar y leer la tabla. `accepted` y `fallback` cuentan regiones de 64×64 solicitadas por los trabajadores de SVT. `regions` cuenta solo las regiones completas evaluadas en GPU. `pending` debe ser cero al cerrar la sesión.
 
 ## Color en AV2
 

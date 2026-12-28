@@ -21,6 +21,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c av2_gdf.comp -o av2_gdf.inc
 if($LASTEXITCODE){throw 'GLSL AV2 GDF'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_temporal.comp -o av2_temporal.inc
 if($LASTEXITCODE){throw 'GLSL AV2 temporal'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_open_me.comp -o av2_open_me.inc
+if($LASTEXITCODE){throw 'GLSL AV2 open loop'}
 glslc --target-env=vulkan1.1 -O -mfmt=c unpack.comp -o unpack.inc
 if($LASTEXITCODE){throw 'GLSL unpack'}
 glslc --target-env=vulkan1.1 -O -DBW -mfmt=c field.comp -o field_bw.inc

@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 19, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 22, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     & "$PSScriptRoot/color-patch.ps1"
@@ -54,3 +54,5 @@ foreach($index in 0,1){
     $call=@('hme_b64(pcs, b64_origin_x, b64_origin_y, me_ctx, input_ptr);','integer_search_b64(pcs, me_ctx, b64_origin_x, b64_origin_y, input_ptr);')[$index]
     Update-Source $m $call "{ uint64_t tick = vkcf_me_clock(); $call vkcf_me_time(me_ctx->vkcf_session,$index,tick); }"
 }
+
+& "$PSScriptRoot/open-me-patch.ps1" -AV2 $AV2

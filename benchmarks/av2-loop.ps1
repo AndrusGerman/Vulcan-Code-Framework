@@ -74,7 +74,15 @@ for($round=0;$round -lt $Rounds;$round++){
         if($mode -in 'temporal','auditar-temporal' -and (!$p.tf_gpu.calls -or !$p.tf_gpu.references -or !$p.tf_gpu.pixels)){
             throw "Missing Vulkan temporal filter $prefix"
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'me','macro-me','auditar-me'){
+            $me=$p.open_me
+            if(!$me.frames -or !$me.regions -or $me.pending -or $me.differences -or
+              $me.references -ne ($me.cache_hits+$me.uploads)){throw "Invalid full-frame ME $prefix"}
+            if($mode -eq 'auditar-me'){
+                if(!$me.checked -or $me.accepted){throw "Invalid ME audit $prefix"}
+            }elseif(!$me.accepted){throw "No GPU vectors consumed $prefix"}
+        }
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -83,10 +91,13 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;
+            me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
+            me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}

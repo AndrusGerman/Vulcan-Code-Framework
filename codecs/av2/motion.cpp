@@ -4,6 +4,9 @@
 #include "field.hpp"
 #include "gdf.hpp"
 #include "temporal.hpp"
+#include "open-me.hpp"
+#include <unordered_map>
+#include <shared_mutex>
 #include <mutex>
 #include "../../compute/motion/search.hpp"
 #include "../../core/scheduler/batch.hpp"
@@ -47,6 +50,11 @@ struct Session {
     Profile stage[13],simd,wait,device;
     std::mutex fieldLock;
     std::unique_ptr<av2::Field> field;
+    std::unique_ptr<av2::OpenMe> open;
+    std::shared_mutex tableLock;
+    std::unordered_map<const void*,std::unique_ptr<av2::MotionTable>> tables;
+    Profile openExec;
+    Counter meBlocks{0},meRefs{0},accepted{0},rejected{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
@@ -100,6 +108,14 @@ struct Session {
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned a=0;a<5;a++)
                 j["decisions"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][areas[a]]=decisions[p][i][a].dump();
         }
+        if(open){
+            j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
+                {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},
+                {"fallback",rejected.load()},{"uploads",open->uploads},{"cache_hits",open->hits},
+                {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
+                {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
+                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h)}};
+        }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
             j["tf_gpu"]["references"]=tfRefs.load();
@@ -136,6 +152,62 @@ int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
+int vkcf_av2_open_enabled(void* opaque){
+    const auto* s=static_cast<const Session*>(opaque);
+    return s&&s->mode>=20&&s->mode<=22&&!s->failures;
+}
+void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* planes,
+                           unsigned n,unsigned w,unsigned h){
+    auto s=static_cast<Session*>(opaque);
+    if(!vkcf_av2_open_enabled(s)||!n||n>av2::OpenMe::maxRefs||w%4||w<64||h<64)return;
+    try{
+        std::lock_guard<std::mutex> lock(s->fieldLock);
+        if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return;
+        auto t=vkcf_me_clock();
+        auto& g=s->field->engine;
+        if(!s->open)s->open=std::make_unique<av2::OpenMe>(g);
+        auto table=std::make_unique<av2::MotionTable>(w,h,n);
+        uint64_t checks=s->open->verified,diff=s->open->differences;
+        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20);
+        s->openExec.add(t);
+        s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
+        s->checks+=s->open->verified-checks;s->errors+=s->open->differences-diff;
+        if(s->mode!=20){
+            std::unique_lock<std::shared_mutex> guard(s->tableLock);
+            if(!s->tables.emplace(key,std::move(table)).second)++s->failures;
+        }
+    }catch(...){++s->failures;}
+}
+int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,unsigned n,unsigned stride,
+                          void* dstSad,void* dstMv){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode==20||!n||stride!=85)return 0;
+    try{
+        std::shared_lock<std::shared_mutex> lock(s->tableLock);
+        auto it=s->tables.find(key);
+        if(it==s->tables.end()||it->second->refs!=n)return 0;
+        auto data=it->second->block(x,y);
+        if(!data){++s->rejected;return 0;}
+        uint32_t best=UINT32_MAX;
+        for(unsigned i=0;i<n;i++)best=std::min(best,data[170*i]);
+        // Large unresolved displacement and occlusion retain SVT's wider search.
+        if(best>4*4096){++s->rejected;return 0;}
+        auto sad=static_cast<uint8_t*>(dstSad),mv=static_cast<uint8_t*>(dstMv);
+        for(unsigned i=0;i<n;i++){
+            std::memcpy(sad+i*340,data+i*170,340);
+            std::memcpy(mv+i*340,data+i*170+85,340);
+        }
+        ++s->accepted;return 1;
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_av2_open_release(void* opaque,const void* key){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode<21)return;
+    try{
+        std::unique_lock<std::shared_mutex> guard(s->tableLock);
+        s->tables.erase(key);
+    }catch(...){++s->failures;}
+}
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
 void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,unsigned first,unsigned last,
                         const uint64_t* ticks){
@@ -185,17 +257,22 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             const bool fused=s->mode>=11;
             s->gdf.reset();
             s->temporal.reset();
+            s->open.reset();
             unsigned extra=fused?av2::Gdf::inBytes:0,minOut=fused?av2::Gdf::outBytes:0;
             if(s->mode==14||s->mode==15){
                 extra=std::max(extra,av2::Temporal::inputBytes(w,h));
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
+            }
+            if(s->mode>=20){
+                extra+=av2::OpenMe::inBytes(w,h);
+                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
             }
             s->field=std::make_unique<av2::Field>(w,h,extra,minOut);
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
         bool pair=false;
-        unsigned pass=s->mode>=18?3:s->mode>=16?2:1;
+        unsigned pass=s->mode==22?2:s->mode>=20?1:s->mode>=18?3:s->mode>=16?2:1;
         s->errors+=s->field->run(data,stride,frame,out,s->mode==5,pair,pass);
         if(pair&&pass>1){
             unsigned large=0,steady=0,still=0;
@@ -207,7 +284,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
-        if(s->mode==15)return 0;
+        if(s->mode==15||s->mode==20||s->mode==21)return 0;
         if(pair&&s->mode>=12){
             unsigned hard=0;
             for(unsigned i=0;i<cells;i++)
@@ -217,7 +294,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         }
         if(!pair)return 0;
         if(s->mode==11)return 6;
-        return s->mode==14?13:s->mode;
+        return s->mode==14?13:s->mode==22?16:s->mode;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){

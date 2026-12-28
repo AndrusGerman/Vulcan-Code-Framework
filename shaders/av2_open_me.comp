@@ -1,0 +1,72 @@
+#version 450
+// One CTA owns one complete 64x64 region and one actual PA reference.
+// All 85 (64,32,16,8) costs and full-pel vectors are reduced on device.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
+layout(set=0,binding=1,std430) writeonly buffer Out { uint outData[]; };
+layout(push_constant) uniform PC {uint base,w,h,plane,slots;} p;
+shared uint winner;
+shared uint sad8[10*64];
+
+int load8(uint offset,ivec2 xy){
+    ivec2 coord=clamp(xy,ivec2(0),ivec2(p.w,p.h)-1);
+    uint idx=uint(coord.y)*p.w+uint(coord.x);
+    return int(src[offset+(idx>>2)]>>((idx&3)*8))&255;
+}
+ivec2 offsetXY(uint i,int n){return ivec2(int(i)%n,int(i)/n)-n/2;}
+uint test(uint ref,ivec2 origin,ivec2 mv,int step){
+    uint sum=uint(2*(abs(mv.x)+abs(mv.y)));
+    for(int y=0;y<64;y+=step)for(int x=0;x<64;x+=step){
+        ivec2 xy=origin+ivec2(x,y);
+        sum+=uint(abs(load8(p.base,xy)-load8(ref,xy+mv)));
+    }
+    return sum;
+}
+ivec2 morton(uint i){
+    uint x=(i&1)|((i>>1)&2)|((i>>2)&4);
+    i>>=1;
+    return ivec2(x,(i&1)|((i>>1)&2)|((i>>2)&4));
+}
+ivec2 candidate(ivec2 center,uint k){return k==0?ivec2(0):center+offsetXY(k-1,3);}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;
+    uint ref=p.base+((p.slots>>(4*gl_WorkGroupID.z))&15)*p.plane;
+    if(lane==0)winner=0xffffffffu;
+    barrier();
+    if(lane<64)atomicMin(winner,(test(ref,origin,4*offsetXY(lane,8),8)<<6)|(lane^36));
+    barrier();
+    ivec2 coarse=4*offsetXY((winner&63)^36,8);
+    barrier();
+    if(lane==0)winner=0xffffffffu;
+    barrier();
+    if(lane<25)atomicMin(winner,(test(ref,origin,coarse+offsetXY(lane,5),4)<<5)|(lane^12));
+    barrier();
+    ivec2 center=coarse+offsetXY((winner&31)^12,5);
+    // Morton order makes all 8x8 children of any square contiguous.
+    ivec2 corner=origin+8*morton(lane&63);
+    for(uint k=lane/64;k<10;k+=2){
+        ivec2 mv=candidate(center,k);
+        uint value=0;
+        for(int y=0;y<8;y++)for(int x=0;x<8;x++){
+            ivec2 xy=corner+ivec2(x,y);
+            value+=uint(abs(load8(p.base,xy)-load8(ref,xy+mv)));
+        }
+        sad8[64*k+(lane&63)]=value;
+    }
+    barrier();
+    if(lane>=85)return;
+    uint count=lane==0?64:lane<5?16:lane<21?4:1;
+    uint first=lane==0?0:lane<5?lane-1:lane<21?lane-5:lane-21;
+    uint score=0xffffffffu;
+    for(uint k=0;k<10;k++){
+        uint cost=0;
+        for(uint j=0;j<count;j++)cost+=sad8[64*k+first*count+j];
+        score=min(score,(cost<<4)|k);
+    }
+    ivec2 mv=candidate(center,score&15);
+    uint tile=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;
+    uint at=(tile*gl_NumWorkGroups.z+gl_WorkGroupID.z)*170;
+    outData[at+lane]=score>>4;
+    outData[at+85+lane]=(uint(mv.x)&65535)|(uint(mv.y)<<16);
+}
