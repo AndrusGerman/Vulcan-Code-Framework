@@ -62,6 +62,14 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
+        if($env:VKCF_AV2_TIMELINE -eq '1' -and $p.field){
+            $t=$p.queue_timing
+            if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
+               $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne [int]$p.gdf.compute.calls -or
+               $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls){
+                throw "Incomplete Vulkan timestamps $prefix"
+            }
+        }
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
@@ -123,6 +131,9 @@ for($round=0;$round -lt $Rounds;$round++){
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
             me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
             direction_costs=$p.open_me.direction_costs;angular_blocks=$p.open_me.angular_blocks;angular_rejected=$p.open_me.angular_rejected;
+            child_cores=$p.host_timing.child_cores;child_cpu_ms=$p.host_timing.child_cpu_ms;decode_ms=$p.host_timing.decode_ms;
+            feed_ms=$p.host_timing.feed_ms;drain_ms=$p.host_timing.drain_ms;span_ms=$p.host_timing.span_ms;
+            gpu_ms=$p.queue_timing.gpu_ms;submit_to_fence_ms=$p.queue_timing.submit_to_fence_ms;
             pair_costs=$p.open_me.pair_costs;pair_blocks=$p.open_me.guided_pair_blocks;
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;

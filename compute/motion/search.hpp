@@ -2,6 +2,7 @@
 #include "../../core/memory/vram.hpp"
 #include "../kernel.hpp"
 #include <array>
+#include <chrono>
 #include <string>
 
 namespace vkcf::compute {
@@ -31,6 +32,27 @@ struct Search {
     vk::UniqueCommandPool commands;
     vk::CommandBuffer cb;
     vk::UniqueFence fence;
+    // Optional queue timestamps for the frame engines. A single command
+    // buffer is in flight here, so the pool is reusable after its fence.
+    vk::UniqueQueryPool timestamps;
+    unsigned timestampBits=0,activeTimer=4;
+    double nsPerTick=0;
+    struct Measurement {
+        uint64_t samples=0;
+        double gpuMs=0,submitMs=0,maxMs=0;
+    };
+    enum Stage : unsigned { Adjacent, OpenME, Filter, Detail };
+    std::array<Measurement,4> times{};
+    void enableTiming(){
+        if(!timestampBits||timestampBits>64||nsPerTick<=0||timestamps)return;
+        timestamps=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
+    }
+    void startTiming(Stage kind){
+        if(!timestamps)return;
+        cb.resetQueryPool(*timestamps,0,2);
+        cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
+        activeTimer=kind;
+    }
     std::string name;
     uint32_t vendor=0;
     explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0){
@@ -55,6 +77,8 @@ struct Search {
         device=phys.createDeviceUnique({{},1,&qi});
         auto dev=*device;
         queue=dev.getQueue(family,0);
+        timestampBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
+        nsPerTick=phys.getProperties().limits.timestampPeriod;
         const unsigned ins=inputBytes?inputBytes:(blocks?256*1024:bytes*capacity);
         const unsigned outs=outputBytes?outputBytes:(blocks?1024*1024:unsigned(sizeof(Minimum))*groups*capacity);
         if(ins>phys.getProperties().limits.maxStorageBufferRange||outs>phys.getProperties().limits.maxStorageBufferRange)
@@ -110,14 +134,31 @@ struct Search {
         collect(regions,count);
     }
     void finish(){
+        const bool timing=activeTimer<times.size();
+        if(timing)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
         vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&read,0,nullptr,0,nullptr);
         cb.end();
         device->resetFences(*fence);
         vk::SubmitInfo submit(0,nullptr,nullptr,1,&cb);
+        using Clock=std::chrono::steady_clock;
+        auto started=timing?Clock::now():Clock::time_point{};
         queue.submit(submit,*fence);
         if(device->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
             throw std::runtime_error("search fence");
+        if(timing){
+            const double waited=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+            uint64_t values[2]{};
+            auto result=device->getQueryPoolResults(*timestamps,0,2,sizeof(values),values,sizeof(uint64_t),
+                                                     vk::QueryResultFlagBits::e64);
+            if(result!=vk::Result::eSuccess)throw std::runtime_error("Vulkan timestamp read");
+            const uint64_t mask=timestampBits==64 ? UINT64_MAX : (uint64_t(1)<<timestampBits)-1;
+            const double ms=double((values[1]-values[0])&mask)*nsPerTick/1e6;
+            auto& item=times[activeTimer];
+            ++item.samples;item.gpuMs+=ms;item.submitMs+=waited;
+            if(ms>item.maxMs)item.maxMs=ms;
+            activeTimer=4;
+        }
     }
     void collect(Region** regions,size_t count){
         for(unsigned i=0;i<count;i++){

@@ -71,6 +71,7 @@ struct Gdf {
         g.device->resetCommandPool(*g.commands);
         auto cmd=g.cb;
         cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::Detail);
         auto cp=vk::PipelineBindPoint::eCompute;
         cmd.bindPipeline(cp,*pipeline);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);

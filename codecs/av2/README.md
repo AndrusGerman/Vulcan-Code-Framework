@@ -1,6 +1,6 @@
 # SVT-AV2 · Windows x64
 
-La rama experimental incorpora [los perfiles Vulkan 2.1 a 2.5](../../docs/av2-gpu.md) por línea de comandos. Para conservar la salida binaria de SVT con entradas de diez bits y preset 5, prueba `--modo auditar-gdf` y después `--modo gdf`.
+La rama experimental incorpora [los perfiles Vulkan y las mediciones de rendimiento](../../docs/av2-gpu.md) por línea de comandos. Para conservar la salida binaria de SVT con entradas de diez bits y preset 5, prueba `--modo auditar-gdf` y después `--modo gdf`.
 
 La compilación personalizada de FFmpeg contiene el codificador libsvtav2. El adaptador de archivos usa las bibliotecas compartidas de FFmpeg para decodificar y entrega vídeo planar a diez bits al proceso de SVT-AV2 por una tubería. No escribe archivos YUV temporales. Mueve el IVF al nombre de destino sólo si la entrada se procesó por completo, el proceso terminó correctamente y la cabecera es DKIF/AV02.
 

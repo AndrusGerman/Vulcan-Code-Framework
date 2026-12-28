@@ -258,6 +258,7 @@ struct OpenMe {
         struct {uint32_t base,w,h,plane,slots,refs,tree;} pc{offset/4,w,h,size/4,slots,table.refs,0};
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::OpenME);
         auto stage=vk::PipelineBindPoint::eCompute;
         g.cb.bindPipeline(stage,*pipe);
         g.cb.bindDescriptorSets(stage,*g.layout,0,1,&g.ds,0,nullptr);

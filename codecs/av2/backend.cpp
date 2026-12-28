@@ -3,6 +3,7 @@
 #include "media.hpp"
 #include <windows.h>
 #include <sstream>
+#include <chrono>
 #include <vkcf/vkcf.h>
 #include <nlohmann/json.hpp>
 namespace {
@@ -174,7 +175,12 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
         color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+stats.wstring()+L"\" -f ivf \""+tmp.wstring()+L"\"";
     Pipe pipe;
+    using Timer=std::chrono::steady_clock;
+    auto elapsed=[](Timer::time_point t){return std::chrono::duration<double,std::milli>(Timer::now()-t).count();};
+    const auto started=Timer::now();
     pipe.launch(exe,cmd);
+    const double launchMs=elapsed(started);
+    double decodeMs=0,feedMs=0;
     vector<int16_t> pixels(size_t(w)*h*3/2);
     vvencYUVBuffer frame{};
     size_t pos=0;
@@ -186,11 +192,19 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     const auto goal=llround(av_q2d(d.in.fps)*o.seconds);
     auto cancel=_wgetenv(L"VULKANVVC_CANCEL");
     auto check=[&]{require(!cancel||!*cancel||!fs::exists(cancel),"Cancelado");};
-    while((!goal||d.n<goal)&&d.next(&frame)){
+    while(!goal||d.n<goal){
+        auto t=Timer::now();
+        bool ready=d.next(&frame);
+        decodeMs+=elapsed(t);
+        if(!ready)break;
         check();
+        t=Timer::now();
         pipe.write(pixels.data(),pixels.size()*2);
+        feedMs+=elapsed(t);
     }
+    const auto drain=Timer::now();
     pipe.finish();
+    const double drainMs=elapsed(drain),spanMs=elapsed(started);
     DWORD rc=1;
     require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n,"SVT-AV2 incomplete");
     require(!goal||goal==d.n,"Input shorter than requested duration. Use --segundos 0 for the whole input.");
@@ -236,7 +250,23 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
         cout<<"AV2 field | "<<j.at("field").dump()<<endl;
     }
-    if(profile)fs::rename(stats,result);
+    if(profile){
+        auto& h=j["host_timing"];
+        h={{"launch_ms",launchMs},{"decode_ms",decodeMs},{"feed_ms",feedMs},
+           {"drain_ms",drainMs},{"span_ms",spanMs}};
+        FILETIME birth{},exitTime{},kernel{},user{};
+        if(GetProcessTimes(pipe.process,&birth,&exitTime,&kernel,&user)){
+            auto ticks=[](FILETIME v){return (uint64_t(v.dwHighDateTime)<<32)|v.dwLowDateTime;};
+            auto cpu=ticks(kernel)+ticks(user);
+            h["child_cpu_ms"]=cpu/1e4;
+            if(ticks(exitTime)>ticks(birth))h["child_cores"]=double(cpu)/(ticks(exitTime)-ticks(birth));
+        }
+        ofstream report(stats,ios::trunc);
+        report<<j.dump(2)<<'\n';
+        report.close();
+        require(report.good(),"AV2 profile write");
+        fs::rename(stats,result);
+    }
     fs::rename(tmp,o.dst);
     cout<<"SVT-AV2 | "<<d.n<<" frames | direct_vk_frames="<<d.directFrames<<" | IVF video only\n";
     return VKCF_OK;

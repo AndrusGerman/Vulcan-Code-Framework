@@ -52,6 +52,7 @@ struct Field {
         g.device->resetCommandPool(*g.commands);
         auto cmd=g.cb;
         cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::Adjacent);
         auto cp=vk::PipelineBindPoint::eCompute;
         cmd.bindPipeline(cp,*g.pipeline);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);

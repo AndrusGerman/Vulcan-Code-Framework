@@ -143,6 +143,22 @@ struct Session {
         }
         if(field){
             j["gpu"]=field->engine.name;
+            auto& g=field->engine;
+            if(g.timestamps){
+                auto& profile=j["queue_timing"];
+                profile["tick_ns"]=g.nsPerTick;
+                profile["valid_bits"]=g.timestampBits;
+                const char* engines[]={"adjacent","open_me","temporal","gdf"};
+                double gpuMs=0,waitMs=0;
+                for(unsigned i=0;i<g.times.size();i++){
+                    auto& t=g.times[i];
+                    profile[engines[i]]={{"samples",t.samples},{"gpu_ms",t.gpuMs},
+                                         {"peak_ms",t.maxMs},{"submit_to_fence_ms",t.submitMs}};
+                    gpuMs+=t.gpuMs;waitMs+=t.submitMs;
+                }
+                profile["gpu_ms"]=gpuMs;
+                profile["submit_to_fence_ms"]=waitMs;
+            }
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
                 {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},{"regions128",largeRegions.load()},
                 {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
@@ -317,6 +333,9 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
                 minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
             }
             s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23);
+            char timing[2]{};
+            if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",timing,2)==1 && timing[0]=='1')
+                s->field->engine.enableTiming();
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
