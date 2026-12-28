@@ -35,14 +35,14 @@ struct Search {
     // Optional queue timestamps for the frame engines. A single command
     // buffer is in flight here, so the pool is reusable after its fence.
     vk::UniqueQueryPool timestamps;
-    unsigned timestampBits=0,activeTimer=5;
+    unsigned timestampBits=0,activeTimer=6;
     double nsPerTick=0;
     struct Measurement {
         uint64_t samples=0;
         double gpuMs=0,submitMs=0,maxMs=0;
     };
-    enum Stage : unsigned { Adjacent, OpenME, Filter, Detail, Cdef };
-    std::array<Measurement,5> times{};
+    enum Stage : unsigned { Adjacent, OpenME, Filter, Detail, Cdef, Center };
+    std::array<Measurement,6> times{};
     void enableTiming(){
         if(!timestampBits||timestampBits>64||nsPerTick<=0||timestamps)return;
         timestamps=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
@@ -157,7 +157,7 @@ struct Search {
             auto& item=times[activeTimer];
             ++item.samples;item.gpuMs+=ms;item.submitMs+=waited;
             if(ms>item.maxMs)item.maxMs=ms;
-            activeTimer=5;
+            activeTimer=6;
         }
     }
     void collect(Region** regions,size_t count){

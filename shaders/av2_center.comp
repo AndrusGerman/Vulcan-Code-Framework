@@ -1,0 +1,32 @@
+#version 450
+// Exact unnormalised sums for a 32x32, zero-displacement 10-bit predictor.
+// Every partial fits 32 bits. Normalization happens once per queried block.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint samples[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec2 moments[];};
+layout(push_constant) uniform Params {uint base,width,plane;} pc;
+shared ivec2 partial[128];
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint idx=pc.base+(gl_WorkGroupID.y*32+lane/16)*(pc.width/2)+gl_WorkGroupID.x*16+(lane%16);
+    uint offset=(1+gl_WorkGroupID.z)*pc.plane;
+    int sum=0,sse=0;
+    for(uint i=0;i<4;i++){
+        uint a=samples[idx+offset],b=samples[idx];
+        int d=int(a&65535)-int(b&65535);
+        int e=int(a>>16)-int(b>>16);
+        sum+=d+e;
+        sse+=d*d+e*e;
+        idx+=pc.width*4;
+    }
+    partial[lane]=ivec2(sum,sse);
+    barrier();
+    for(uint n=64;n>0;n>>=1){
+        if(lane<n)partial[lane]+=partial[lane+n];
+        barrier();
+    }
+    if(lane==0){
+        uint index=(gl_WorkGroupID.z*gl_NumWorkGroups.y+gl_WorkGroupID.y)*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+        moments[index]=uvec2(partial[0]);
+    }
+}

@@ -84,7 +84,9 @@ struct Session {
     std::unique_ptr<av2::Gdf> gdf;
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
     Profile gdfExec,tfExec,cdefExec;
-    vk::UniquePipeline cdefPipe,lumaPipe,chromaPipe;
+    Profile centerExec,centerPack;
+    Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
+    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe;
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
@@ -94,7 +96,7 @@ struct Session {
     static int fieldRoute(int m){
         switch(m){
         case 44:case 45:case 47:case 48:case 50:case 51:return 0;
-        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 29:return 26;
+        case 46:case 49:case 52:case 53:case 54:case 55:case 56:case 57:case 58:case 59:case 29:return 26;
         case 28:return 22;
         case 30:case 33:case 36:case 41:return 27;
         default:return m>=31&&m<=43?26:m;
@@ -140,6 +142,9 @@ struct Session {
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
+        if(centerPipe)j["center_gpu"]={{"compute",centerExec.dump()},{"pack",centerPack.dump()},
+            {"references",centerRefs.load()},{"tiles",centerTiles.load()},{"used",centerUsed.load()},
+            {"pixels",centerPixels.load()},{"audit",mode==59},{"errors",centerErrors.load()}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
@@ -188,7 +193,7 @@ struct Session {
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;
                 profile["valid_bits"]=g.timestampBits;
-                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef"};
+                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef","center"};
                 double gpuMs=0,waitMs=0;
                 for(unsigned i=0;i<g.times.size();i++){
                     auto& t=g.times[i];
@@ -226,9 +231,65 @@ int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
     return s && (!s->save()||s->errors||s->failures);
 }catch(...){return 1;}
+int vkcf_center_enabled(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&(s->mode==58||s->mode==59);
+}
+unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigned n,
+                              unsigned w,unsigned h,uint32_t* map,unsigned capacity){
+    auto s=static_cast<Session*>(opaque);
+    const unsigned nx=w/32,ny=h/32;
+    if(!vkcf_center_enabled(s)||!map||!planes||!n||n>2||w>8192||h>8192||
+       !nx||!ny||w%2||2*nx*ny*n>capacity)return 0;
+    try{
+        std::lock_guard<std::mutex> lock(s->fieldLock);
+        if(s->failures||!s->field||w!=s->field->w||h!=s->field->h||
+           (1+n)*2*w*h>s->scratchBytes(w,h))return 0;
+        auto& g=s->field->engine;
+        if(!s->centerPipe){
+            static const uint32_t code[]=
+#include "av2_center.inc"
+            ;
+            s->centerPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        }
+        const auto start=vkcf_me_clock();
+        const unsigned offset=2*s->field->plane;
+        auto dst=reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(g.input.ptr)+offset);
+        for(unsigned i=0;i<=n;i++){
+            const auto& src=planes[i];
+            if(!src.data||src.stride<w)return 0;
+            if(src.stride==w)std::memcpy(dst,src.data,2*w*h);
+            else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src.data+y*src.stride,2*w);
+            dst+=w*h;
+        }
+        s->centerPack.add(start);
+        auto cmd=g.cb;
+        g.device->resetCommandPool(*g.commands);
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::Center);
+        const auto point=vk::PipelineBindPoint::eCompute;
+        cmd.bindPipeline(point,*s->centerPipe);
+        cmd.bindDescriptorSets(point,*g.layout,0,1,&g.ds,0,nullptr);
+        const uint32_t args[]={offset/4,w,w*h/2};
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+        cmd.dispatch(nx,ny,n);
+        g.finish();
+        std::memcpy(map,g.output.ptr,8*n*nx*ny);
+        s->centerRefs+=n;
+        s->centerTiles+=nx*ny*n;
+        s->centerExec.add(start);
+        return n|(s->mode==59?4u:0u);
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_center_used(void* opaque,unsigned errors,unsigned pixels){
+    auto s=static_cast<Session*>(opaque);
+    ++s->centerUsed;
+    s->centerPixels+=pixels;
+    if(s->mode==59){++s->checks;s->errors+=errors;s->centerErrors+=errors;}
+}
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<44||s->mode>57)return 0;
+    if(!s||s->mode<44||s->mode>59)return 0;
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
@@ -250,7 +311,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -377,7 +438,8 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         if(s->route>=23){
             s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->route==27?0:s->mode>=54?s->mode:s->combinedCdef()?39:s->mode>=31?s->mode:s->route;
+            if(capacity>2*cells)map[2*cells]=0;
+            *level=s->route==27?0:s->mode>=58?56:s->mode>=54?s->mode:s->combinedCdef()?39:s->mode>=31?s->mode:s->route;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
@@ -487,7 +549,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();

@@ -10,7 +10,7 @@ Update-Source "$f/pcs.c" 'object_ptr->dctor = picture_parent_control_set_dctor;'
 object_ptr->dctor = picture_parent_control_set_dctor;
     object_ptr->vkcf_map = NULL;
     object_ptr->vkcf_level = 0;
-    object_ptr->vkcf_capacity = 2*((init_data_ptr->picture_width+15)/16)*((init_data_ptr->picture_height+15)/16);
+    object_ptr->vkcf_capacity = 1+3*((init_data_ptr->picture_width+15)/16)*((init_data_ptr->picture_height+15)/16);
     if (object_ptr->vkcf_capacity) {
         SVT_MALLOC(object_ptr->vkcf_map, object_ptr->vkcf_capacity * sizeof(uint32_t));
     }

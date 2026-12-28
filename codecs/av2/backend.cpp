@@ -87,6 +87,10 @@ void validateAv2(const nlohmann::json& j,unsigned mode){
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
     const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48||mode==50||mode==51;
+    if(mode>=58){
+        require(j.contains("center_gpu")&&j.at("center_gpu").at("used")>0&&j.at("center_gpu").at("errors")==0,
+                "No verified reconstructed centers");
+    }
     if(mode>=44){
         require(j.contains("cdef_gpu")&&j.at("cdef_gpu").at("used")>0&&j.at("cdef_gpu").at("errors")==0,"Missing or invalid CDEF results");
         if(mode>=47)require(j.at("cdef_gpu").at("luma_scores")>0&&j.at("cdef_gpu").at("luma_errors")==0,"No reliable CDEF luma scores");
@@ -136,7 +140,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo|centro|auditar-centro] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -217,6 +221,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"ranking-flujo")mode=55;
             else if(value==L"anclas")mode=56;
             else if(value==L"anclas-flujo")mode=57;
+            else if(value==L"centro")mode=58;
+            else if(value==L"auditar-centro")mode=59;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
