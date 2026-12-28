@@ -30,7 +30,7 @@ if (vkcf_me_close(svt_enc->vkcf_session))
 '@
     Update-Source $f 'static const AVOption options[] = {' @'
 static const AVOption options[] = {
-    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 24, VE },
+    { "vkcf_me", "0 SIMD, 1 auto, 2 Vulkan HME, 3 audit HME, 4 field, 5 audit field, 6 sprint, 7 tree, 8 fast tree, 9 GDF, 10 audit GDF, 11 fusion, 12 adaptive, 13 turbo, 14 temporal, 15 audit temporal, 16 macro, 17 macro inter, 18 vector, 19 vector fast, 20 audit open ME, 21 open ME, 22 macro ME, 23 unified, 24 unified fast, 25 guided, 26 guided fast, 27 audit guided", OFFSET(vkcf_mode), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 27, VE },
     { "vkcf_report", "New JSON file for HME statistics", OFFSET(vkcf_report), AV_OPT_TYPE_STRING, { 0 }, 0, 0, VE },
 '@
     & "$PSScriptRoot/color-patch.ps1"

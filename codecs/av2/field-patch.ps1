@@ -47,9 +47,12 @@ Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx-
         if(vkcf_vector_class)ctx->updated_enable_pme = false;
 '@
 Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
-    unsigned vkcf_vector_class=0;
-    if(pcs->ppcs->vkcf_level>=18 && ctx->pd_pass==PD_PASS_1 && !skip_me &&
-       pcs->slice_type!=I_SLICE && !intra_region_blk && pcs->ppcs->is_highest_layer &&
+    unsigned vkcf_vector_class=0, vkcf_keep_refs=0;
+    const unsigned vkcf_profile=pcs->ppcs->vkcf_level;
+    const bool vkcf_guided=vkcf_profile==25 || vkcf_profile==26;
+    const bool vkcf_fast_layer=pcs->ppcs->is_highest_layer || (vkcf_profile==26 && pcs->ppcs->temporal_layer_index>=2);
+    if((vkcf_profile==18 || vkcf_profile==19 || vkcf_guided) && ctx->pd_pass==PD_PASS_1 && !skip_me &&
+       pcs->slice_type!=I_SLICE && !intra_region_blk && vkcf_fast_layer &&
        pc_tree->tree_type!=CHROMA_PART){
         const PictureParentControlSet* owner=pcs->ppcs;
         const unsigned x=(unsigned)ctx->blk_org_x,y=(unsigned)ctx->blk_org_y;
@@ -57,13 +60,42 @@ Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && 
         const unsigned pitch=owner->vkcf_pitch, rows=owner->vkcf_h;
         if(w>=16 && h>=16 && x/16<pitch && y/16<rows && x+w<=pitch*16 && y+h<=rows*16){
             unsigned flags=3;
-            for(unsigned j=y/64;j<=(y+h-1)/64 && flags;j++)
-                for(unsigned i=x/64;i<=(x+w-1)/64 && flags;i++)
-                    flags &= owner->vkcf_map[rows*pitch+j*4*pitch+i*4]>>8;
-            vkcf_vector_class=owner->vkcf_level==18 ? (flags&2) : flags;
+            // All covered regions must agree on confidence. Retain the union
+            // of their references. An unclassified tile cancels pruning.
+            for(unsigned j=y/64;j<=(y+h-1)/64;j++)
+                for(unsigned i=x/64;i<=(x+w-1)/64;i++){
+                    unsigned info=owner->vkcf_map[rows*pitch+j*4*pitch+i*4];
+                    flags &= info>>8;
+                    if(vkcf_guided)vkcf_keep_refs |= (info>>16)?(info>>16):127;
+                }
+            if(vkcf_keep_refs==127)vkcf_keep_refs=0;
+            vkcf_vector_class=vkcf_profile==18 ? (flags&2) : vkcf_profile==25 ? (flags&1) : flags;
+            if(vkcf_guided && (vkcf_keep_refs || vkcf_vector_class))
+                vkcf_av2_tree(owner->scs->static_config.vkcf_session,2);
         }
     }
     if (pcs->slice_type != I_SLICE && !skip_me) {
+'@
+Update-Source "$f/product_coding_loop.c" '            perform_md_reference_pruning(pcs, ctx);' @'
+            perform_md_reference_pruning(pcs, ctx);
+            if(vkcf_keep_refs && ctx->num_total_refs_md<=7){
+                unsigned dropped=0;
+                for(unsigned group=0;group<TOT_INTER_GROUP;group++){
+                    unsigned active=0;
+                    for(int r=0;r<ctx->num_total_refs_md;r++)
+                        if(ctx->ref_filtering_res[group][r].do_ref)active|=1u<<r;
+                    if(!(active & vkcf_keep_refs))continue;
+                    for(int r=2;r<ctx->num_total_refs_md;r++){
+                        if((active & ~vkcf_keep_refs) & (1u<<r)){
+                            ctx->ref_filtering_res[group][r].do_ref=0;
+                            dropped|=1u<<r;
+                        }
+                    }
+                }
+                unsigned n=0;
+                for(;dropped;dropped&=dropped-1)++n;
+                if(n)vkcf_av2_tree(pcs->scs->static_config.vkcf_session,4+n);
+            }
 '@
 Update-Source "$f/product_coding_loop.c" '        read_refine_me_mvs(pcs, ctx);' @'
         const MdSubPelSearchCtrls original_search=ctx->md_subpel_me_ctrls;
@@ -78,7 +110,7 @@ Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
     set_md_stage_counts(pcs, ctx);
     const PictureParentControlSet* owner_vkcf=pcs->ppcs;
     bool vkcf_inter_only=false;
-    if((owner_vkcf->vkcf_level==17 || vkcf_vector_class) && owner_vkcf->is_highest_layer && ctx->pd_pass==PD_PASS_1 &&
+    if((owner_vkcf->vkcf_level==17 || vkcf_vector_class) && vkcf_fast_layer && ctx->pd_pass==PD_PASS_1 &&
        pcs->slice_type!=I_SLICE && pc_tree->tree_type!=CHROMA_PART &&
        ((ctx->md_stage_0_count[CAND_CLASS_1] && ctx->md_stage_1_count[CAND_CLASS_1]) ||
         (ctx->md_stage_0_count[CAND_CLASS_2] && ctx->md_stage_1_count[CAND_CLASS_2]))){
@@ -89,6 +121,8 @@ Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
            x/128==(x+w-1)/128 && y/128==(y+h-1)/128 &&
            (vkcf_vector_class || owner_vkcf->vkcf_map[pitch*rows+(y/16)*pitch+x/16]==128)){
             vkcf_inter_only=true;
+            if(vkcf_guided && ctx->md_stage_1_count[CAND_CLASS_0] && ctx->md_stage_0_count[CAND_CLASS_0])
+                vkcf_av2_tree(owner_vkcf->scs->static_config.vkcf_session,3);
             ctx->md_stage_1_count[CAND_CLASS_0]=0;
             ctx->md_stage_1_count[CAND_CLASS_5]=0;
         }
@@ -227,7 +261,7 @@ Add-StageClock ec_process entropy_coding 11
 Add-StageClock src_ops_process source_based_operations 12
 Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CDEF is off on the highest temporal layer' @'
     const bool vkcf_light = (pcs->vkcf_level >= 12 && !is_islice && !is_base &&
-        (pcs->is_highest_layer || (pcs->vkcf_level >= 13 && pcs->temporal_layer_index >= 2)));
+        (pcs->is_highest_layer || (pcs->vkcf_level >= 13 && pcs->vkcf_level != 25 && pcs->temporal_layer_index >= 2)));
     if (vkcf_light && scs->static_config.cdef_level == DEFAULT)
         cdef_search_level = pcs->is_highest_layer ? 0 : (cdef_search_level ? 7 : 0);
     // TUNE_VMAF: CDEF is off on the highest temporal layer

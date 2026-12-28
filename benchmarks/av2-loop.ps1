@@ -65,7 +65,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        $unified=$mode -in 'unificado','unificado-rapido'
+        $unified=$mode -in 'unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia'
         if($unified -and ($p.submit.calls -or !$p.field.cells -or $p.field.adaptive -ne $p.open_me.frames)){
             throw "Unexpected unified preanalysis $prefix"
         }
@@ -90,11 +90,11 @@ for($round=0;$round -lt $Rounds;$round++){
             if([long]$me.table_bytes*$me.frames -ne [long]$me.regions*$me.references*85*4){
                 throw "Unexpected packed motion table size $prefix"
             }
-            if($mode -eq 'auditar-me'){
+            if($mode -in 'auditar-me','auditar-guia'){
                 if(!$me.checked -or !$me.tree_checked -or $me.tree_differences -or $me.accepted){throw "Invalid ME audit $prefix"}
             }elseif(!$me.accepted){throw "No GPU vectors consumed $prefix"}
         }
-        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me','unificado','unificado-rapido' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+        if($mode -in 'gdf','auditar-gdf','fusion','ritmo','turbo','temporal','macro','macro-inter','vector','vector-rapido','me','macro-me','auditar-me','unificado','unificado-rapido','guiado','guiado-rapido','auditar-guia' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
             throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
@@ -103,13 +103,14 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
-        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
+        if($mode -in 'gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
             me_frames=$p.open_me.frames;me_refs=$p.open_me.references;me_regions=$p.open_me.regions;
             me_accepted=$p.open_me.accepted;me_fallback=$p.open_me.fallback;me_cache_hits=$p.open_me.cache_hits;
             me_ms=$p.open_me.ms;me_verified=$p.open_me.checked;me_table_bytes=$p.open_me.table_bytes;
+            guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;

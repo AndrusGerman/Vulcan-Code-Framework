@@ -55,6 +55,7 @@ struct Session {
     std::unordered_map<const void*,std::unique_ptr<av2::MotionTable>> tables;
     Profile openExec;
     Counter meBlocks{0},meRefs{0},accepted{0},rejected{0};
+    Counter guidedBlocks{0},refDrops{0},intraDrops{0};
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
@@ -131,6 +132,7 @@ struct Session {
                 {"leaf_pixels",leafPixels.load()},{"resident_bytes",2*field->plane},{"regions128",largeRegions.load()},
                 {"device_local",field->engine.input.local},{"pd0_replaced",trees.load()},
                 {"coherent64",coherent.load()},{"stationary64",stationary.load()},
+                {"guided_blocks",guidedBlocks.load()},{"refs_pruned",refDrops.load()},{"intra_skipped",intraDrops.load()},
                 {"shortlists",fastModes.load()},{"adaptive",adaptive.load()},{"complex",highMotion.load()}};
         }
         for(unsigned i=0;i<=64;i++)if(widths[i])j["widths"][std::to_string(i)]=widths[i].load();
@@ -155,7 +157,7 @@ int vkcf_me_close(void* opaque)try{
 }catch(...){return 1;}
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
-    return s&&s->mode>=20&&s->mode<=24&&!s->failures;
+    return s&&s->mode>=20&&s->mode<=27&&!s->failures;
 }
 void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* planes,
                            unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level){
@@ -170,21 +172,21 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto table=std::make_unique<av2::MotionTable>(w,h,n);
         uint64_t checks=s->open->verified,diff=s->open->differences;
         const unsigned cells=((w+15)/16)*((h+15)/16);
-        const unsigned tree=s->mode==20||s->mode==23?1:s->mode==24?2:0;
+        const unsigned tree=s->mode==20||s->mode==23?1:s->mode==24?2:s->mode>=25?3:0;
         if(tree&&(!map||!level||capacity<2*cells))throw std::invalid_argument("AV2 ME tree capacity");
         auto prior=s->open->treeChecks,errors=s->open->treeErrors;
-        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20,
+        s->open->run(g,2*s->field->plane+av2::Gdf::inBytes,*table,planes,w,h,s->mode==20||s->mode==27,
                      tree,tree?map+cells:nullptr);
         s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
         if(s->mode>=23){
-            s->largeRegions+=std::count(map+cells,map+cells*2,128u)/64;
+            s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
-            *level=s->mode;
+            *level=s->mode==27?0:s->mode;
         }
         s->openExec.add(t);
         s->meRefs+=n;s->meBlocks+=table->nx*table->ny;
         s->checks+=s->open->verified-checks;s->errors+=s->open->differences-diff;
-        if(s->mode!=20){
+        if(s->mode!=20&&s->mode!=27){
             std::unique_lock<std::shared_mutex> guard(s->tableLock);
             if(!s->tables.emplace(key,std::move(table)).second)++s->failures;
         }
@@ -193,7 +195,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
 int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,unsigned n,unsigned stride,
                           void* dstSad,void* dstMv){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode==20||!n||stride!=85)return 0;
+    if(!s||s->mode==20||s->mode==27||!n||stride!=85)return 0;
     try{
         std::shared_lock<std::shared_mutex> lock(s->tableLock);
         auto it=s->tables.find(key);
@@ -284,7 +286,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
-        if(s->mode==21)return 0;
+        if(s->mode==21||s->mode==27)return 0;
         if(s->mode>=23){
             // SVT configures loop filters before selecting ME references.
             // Zero is an invalid side, so skipped searches fall back to CPU PD0.
@@ -323,7 +325,12 @@ void vkcf_av2_leaf(void* opaque,unsigned side){
 }
 void vkcf_av2_tree(void* opaque,unsigned md){
     auto s=static_cast<Session*>(opaque);
-    if(s){if(md)++s->fastModes;else ++s->trees;}
+    if(!s)return;
+    if(md==0)++s->trees;
+    else if(md==1)++s->fastModes;
+    else if(md==2)++s->guidedBlocks;
+    else if(md==3)++s->intraDrops;
+    else if(md>=4)s->refDrops+=md-4;
 }
 void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,
                      const int8_t* lut,const int (*coords)[2]){

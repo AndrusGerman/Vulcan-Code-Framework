@@ -89,7 +89,25 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
-    void auditTree(const MotionTable& table,const uint32_t* out,unsigned w,unsigned h){
+    static unsigned spatialCost(const VkcfMePlane& pic,unsigned x,unsigned y){
+        auto get=[&](int u,int v){return int(pic.data[std::max(0,v)*pic.stride+std::max(0,u)]);};
+        unsigned cost=0;
+        for(int sy=y;sy<int(y)+64;sy+=16)for(int sx=x;sx<int(x)+64;sx+=16){
+            int dc=4;
+            for(int k=0;k<16;k+=4)dc+=get(sx+k,sy-1)+get(sx-1,sy+k);
+            int flat=0,horiz=0,vert=0;
+            for(int j=0;j<16;j+=4)for(int i=0;i<16;i+=4){
+                int v=get(sx+i,sy+j);
+                flat+=std::abs(v-dc/8);
+                horiz+=std::abs(v-get(sx-1,sy+j));
+                vert+=std::abs(v-get(sx+i,sy-1));
+            }
+            cost+=16*std::min({flat,horiz,vert});
+        }
+        return cost;
+    }
+    void auditTree(const MotionTable& table,const uint32_t* out,unsigned w,unsigned h,
+                   unsigned tree,const VkcfMePlane& pic){
         unsigned pitch=(w+15)/16,rows=(h+15)/16;
         for(unsigned y=0;y<rows;y+=8)for(unsigned x=0;x<pitch;x+=8){
             uint32_t expected[64];
@@ -109,15 +127,29 @@ struct OpenMe {
                     for(unsigned r=0;r<table.refs;r++)err[k]=std::min(err[k],MotionTable::cost(block[r*85+5+k]));
                     sum+=err[k];peak=std::max(peak,err[k]);
                 }
-                merge&=best<=11264&&best<=sum+1536&&peak<=1536&&bestMv==mv;
+                uint32_t guide=0;
+                if(tree==3){
+                    merge&=best<=14336&&best<=sum+3584&&peak<=1920;
+                    if(best<=16384&&best<=sum+4096&&peak<=2048){
+                        unsigned spatial=spatialCost(pic,x*16+(q%2)*64,y*16+(q/2)*64);
+                        unsigned mask=3,flags=best<=6144||best*4<=spatial*3?1:0;
+                        if(best<=4096&&peak<=640&&!bestMv)flags=3;
+                        for(unsigned r=2;r<table.refs;r++)
+                            if(MotionTable::cost(block[r*85])<=best+best/5+512)mask|=1u<<r;
+                        guide=mask<<16|flags<<8;
+                    }
+                }else merge&=best<=11264&&best<=sum+1536&&peak<=1536&&bestMv==mv;
                 for(unsigned k=0;k<16;k++){
                     unsigned idx=(q/2*4+mortonX(k>>1))*8+q%2*4+mortonX(k);
-                    expected[idx]=err[k]>2048?16:best>sum+2800||peak>2048?32:64;
+                    expected[idx]=tree==3?(guide|(peak>2560||best>sum+6144?32u:64u)):
+                        err[k]>2048?16:best>sum+2800||peak>2048?32:64;
                 }
             }
             for(unsigned j=0;j<8&&y+j<rows;j++)for(unsigned i=0;i<8&&x+i<pitch;i++){
                 ++treeChecks;
-                treeErrors+=out[(y+j)*pitch+x+i]!=(merge?128:expected[j*8+i]);
+                uint32_t value=expected[j*8+i];
+                if(merge)value=(value&~255u)|128u;
+                treeErrors+=out[(y+j)*pitch+x+i]!=value;
             }
         }
     }
@@ -180,7 +212,7 @@ struct OpenMe {
         std::memcpy(table.words.data(),g.output.ptr,table.words.size()*4);
         if(check){
             audit(table,planes,int(w),int(h));
-            if(tree)auditTree(table,decisions,w,h);
+            if(tree)auditTree(table,decisions,w,h,tree,planes[0]);
         }
     }
 };
