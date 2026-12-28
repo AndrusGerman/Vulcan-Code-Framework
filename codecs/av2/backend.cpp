@@ -77,6 +77,9 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
             else if(value==L"sprint")mode=6;
             else if(value==L"arbol")mode=7;
             else if(value==L"arbol-rapido")mode=8;
+            else if(value==L"gdf")mode=9;
+            else if(value==L"auditar-gdf")mode=10;
+            else if(value==L"fusion")mode=11;
             else return VKCF_INVALID;
         }
         else return VKCF_UNSUPPORTED;
@@ -143,7 +146,12 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
-    if(mode>=4){
+    if(mode>=9){
+        require(j.contains("gdf")&&j.at("gdf").at("units")>0,"No GPU GDF results");
+        if(mode==10)require(j.at("audited")==j.at("gdf").at("units"),"Incomplete GDF audit");
+        cout<<"GDF | "<<j.at("gdf").dump()<<endl;
+    }
+    if((mode>=4&&mode<=8)||mode==11){
         require(j.contains("field")&&j.at("field").at("cells")>0,"No GPU field results");
         if(mode==5)require(j.at("audited")==j.at("field").at("cells"),"Incomplete field audit");
         cout<<"AV2 field | "<<j.at("field").dump()<<endl;

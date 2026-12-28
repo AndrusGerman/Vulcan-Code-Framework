@@ -17,6 +17,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c search.comp -o search.inc
 if($LASTEXITCODE){throw 'GLSL search'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_field.comp -o av2_field.inc
 if($LASTEXITCODE){throw 'GLSL AV2 field'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_gdf.comp -o av2_gdf.inc
+if($LASTEXITCODE){throw 'GLSL AV2 GDF'}
 glslc --target-env=vulkan1.1 -O -mfmt=c unpack.comp -o unpack.inc
 if($LASTEXITCODE){throw 'GLSL unpack'}
 glslc --target-env=vulkan1.1 -O -DBW -mfmt=c field.comp -o field_bw.inc

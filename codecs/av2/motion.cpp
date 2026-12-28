@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "hooks.h"
 #include "field.hpp"
+#include "gdf.hpp"
 #include <mutex>
 #include "../../compute/motion/search.hpp"
 #include "../../core/scheduler/batch.hpp"
@@ -42,6 +43,9 @@ struct Session {
     std::array<Counter,65> widths{};
     uint64_t setup=0;
     std::unique_ptr<compute::Search> gpu;
+    std::unique_ptr<av2::Gdf> gdf;
+    Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
+    Profile gdfExec;
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
     Session(int m,const char* path):mode(m),report(path?path:""){}
     bool submit(compute::Region& job){
@@ -74,6 +78,9 @@ struct Session {
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
+        if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
+            {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
+            {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
         if(field){
             j["gpu"]=field->engine.name;
             j["field"]={{"cells",cells.load()},{"pairs",pairs.load()},{"leaves",leaves.load()},
@@ -107,7 +114,7 @@ void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
                    uint64_t frame,uint32_t* out,uint32_t capacity){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<4||s->failures)return 0;
+    if(!s||s->mode<4||s->mode==9||s->mode==10||s->failures)return 0;
     try{
         auto start=vkcf_me_clock();
         std::lock_guard<std::mutex> lock(s->fieldLock);
@@ -117,7 +124,9 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             throw std::invalid_argument("field dimensions");
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
-            s->field=std::make_unique<av2::Field>(w,h);
+            const bool fused=s->mode==11;
+            s->gdf.reset();
+            s->field=std::make_unique<av2::Field>(w,h,fused?av2::Gdf::inBytes:0,fused?av2::Gdf::outBytes:0);
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
@@ -126,7 +135,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         s->device.add(t);s->wait.add(start);s->cells+=cells;
         if(pair){++s->pairs;s->gpuCandidates+=uint64_t(cells)*64;}
         if(s->mode==5){s->checks+=cells;return 0;}
-        return pair?s->mode:0;
+        return pair?(s->mode==11?6:s->mode):0;
     }catch(...){++s->failures;return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){
@@ -136,6 +145,65 @@ void vkcf_av2_leaf(void* opaque,unsigned side){
 void vkcf_av2_tree(void* opaque,unsigned md){
     auto s=static_cast<Session*>(opaque);
     if(s){if(md)++s->fastModes;else ++s->trees;}
+}
+void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,
+                     const int8_t* lut,const int (*coords)[2]){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->mode<9||s->failures)return nullptr;
+    try{
+        std::unique_lock<std::mutex> guard(s->fieldLock);
+        if(s->failures)return nullptr;
+        if(!s->gdf){
+            auto t=vkcf_me_clock();
+            if(s->mode==11){
+                if(!s->field)return nullptr;
+                s->gdf=std::make_unique<av2::Gdf>(s->field->engine,2*s->field->plane);
+            }else{
+                s->gpu=std::make_unique<compute::Search>(true,av2::Gdf::inBytes,av2::Gdf::outBytes);
+                s->gdf=std::make_unique<av2::Gdf>(*s->gpu,0);
+            }
+            s->setup+=vkcf_me_clock()-t;
+        }
+        s->gdf->begin(intra!=0,alpha,weight,bias,lut,coords);
+        ++s->gdfFrames;
+        guard.release(); // same optimizing thread releases at vkcf_gdf_end
+        return s;
+    }catch(...){++s->failures;return nullptr;}
+}
+void vkcf_gdf_flush(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->failures||!s->gdf->count)return;
+    try{
+        auto t=vkcf_me_clock();
+        auto n=s->gdf->count;
+        auto diff=s->gdf->execute(s->mode==10);
+        s->gdfExec.add(t);
+        s->gdfUnits+=n;
+        if(s->mode==10){s->checks+=n;s->gdfChecks+=n;s->gdfErrors+=diff;s->errors+=diff;}
+    }catch(...){++s->failures;}
+}
+int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,const uint16_t* rec,unsigned rs,
+                  const uint16_t* src,unsigned ss,uint16_t*const* lap,unsigned ls,const uint32_t* cls,unsigned cs,
+                  int64_t* orig,int64_t* a,int64_t* b,int64_t* c,int64_t* d){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->failures)return 0;
+    try{
+        if(s->gdf->count==av2::Gdf::capacity)vkcf_gdf_flush(opaque);
+        if(s->failures)return 0;
+        auto t=vkcf_me_clock();
+        s->gdf->pack(w,h,guide,gs,rec,rs,src,ss,lap,ls,cls,cs,{orig,a,b,c,d});
+        s->gdfNs+=vkcf_me_clock()-t;
+        s->gdfPixels+=uint64_t(w)*h;
+        return s->mode==10?0:1;
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_gdf_check(void* opaque,int64_t orig,const int64_t* flg){
+    auto s=static_cast<Session*>(opaque);
+    if(s&&s->mode==10&&!s->failures&&s->gdf->count)
+        s->gdf->units[s->gdf->count-1].expected={orig,flg[0],flg[1],flg[2],flg[3]};
+}
+void vkcf_gdf_end(void* opaque){
+    if(opaque){vkcf_gdf_flush(opaque);static_cast<Session*>(opaque)->fieldLock.unlock();}
 }
 void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_t* ref,uint32_t rs,
                     uint32_t h,uint32_t w,uint64_t* sad,int16_t* x,int16_t* y,

@@ -1,0 +1,66 @@
+#version 450
+// Guided detail filter. Model coefficients and lookup table are supplied
+// by the linked encoder for this frame and its selected reference distance.
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0,std430) readonly buffer Data { uint data[]; };
+layout(set=0,binding=1,std430) writeonly buffer Scores { uint scores[]; };
+layout(push_constant) uniform Params { uint start,stride,levels; } p;
+shared uint diff[5][256];
+int read16(uint off){
+    return int((data[off>>1]>>((off&1u)*16u))&65535u);
+}
+int roundSigned(int v,int shift){
+    int n=(abs(v)+(1<<(shift-1)))>>shift;
+    return v<0?-n:n;
+}
+void main(){
+    uint unit=gl_WorkGroupID.z;
+    uint lane=gl_LocalInvocationIndex;
+    uint x=gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
+    uint block=p.start+4608+unit*p.stride;
+    uint width=data[block],height=data[block+1];
+    uint at=(block+2)*2;
+    uint centre=at+(y+6)*76+x+6;
+    uint reco=at+76*76;
+    uint lap=reco+8192;
+    uint cls=(lap+8192)/2;
+    uint coord=y*64+x;
+    uint s[5]=uint[5](0,0,0,0,0);
+    if(x<width&&y<height){
+        uint c=data[cls+(y/2)*32+x/2]&3u;
+        int pixel=read16(centre);
+        ivec3 feature=ivec3(0);
+        for(uint k=0;k<22;k++){
+            uint i=k*4+c;
+            int a=int(data[p.start+i]);
+            int value;
+            if(k<18){
+                int d=int(data[p.start+364+k]);
+                value=clamp(read16(uint(int(centre)+d))-pixel,-a,a)+clamp(read16(uint(int(centre)-d))-pixel,-a,a);
+            }else{
+                value=clamp(read16(lap+(k-18)*2048+(y/2)*64+x)>>4,-a,a);
+            }
+            uint w=p.start+88+i;
+            feature+=clamp(value,-512,511)*ivec3(data[w],data[w+88],data[w+176]);
+        }
+        int idx=0;
+        for(uint j=0;j<3;j++){
+            int v=feature[j]+int(data[p.start+352+c+j*4]);
+            int r=int(p.levels)/2;
+            idx=idx*int(p.levels)+clamp(roundSigned(v*r,15)+r,0,int(p.levels)-1);
+        }
+        int err=int(data[p.start+384+idx]);
+        int a=read16(reco+coord),b=read16(reco+4096+coord);
+        for(int m=0;m<=4;m++){
+            int v=clamp(a+roundSigned(m*err,2),0,1023)-b;
+            s[m]=uint(v*v);
+        }
+    }
+    for(int m=0;m<5;m++)diff[m][lane]=s[m];
+    barrier();
+    for(uint step=128;step>0;step>>=1){
+        if(lane<step)for(int m=0;m<5;m++)diff[m][lane]+=diff[m][lane+step];
+        barrier();
+    }
+    if(lane<5)scores[(unit*16+gl_WorkGroupID.y*4+gl_WorkGroupID.x)*5+lane]=diff[lane][0];
+}

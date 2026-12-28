@@ -35,8 +35,11 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
-        if($mode -ne 'cpu' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
+        if($mode -notin 'cpu','gdf','auditar-gdf' -and (!$p.field.cells -or !$p.field.pairs -or !$p.submit.calls)){
             throw "Missing Vulkan work $prefix"
+        }
+        if($mode -in 'gdf','auditar-gdf','fusion' -and (!$p.gdf.units -or !$p.gdf.compute.calls -or $p.gdf.differences)){
+            throw "Missing or incorrect GDF $prefix"
         }
         if($mode -eq 'cpu' -and ($p.gpu -or $p.submit.calls)){throw 'Unexpected GPU on CPU control'}
         $hash=(Get-FileHash "$prefix.ivf").Hash
@@ -44,11 +47,13 @@ for($round=0;$round -lt $Rounds;$round++){
             if($cpuDigest -and $cpuDigest -ne $hash){throw 'CPU parity'}
             $cpuDigest=$hash
         }
+        if($mode -in 'gdf','auditar-gdf','auditar-campo' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$Crf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=$p.submit.calls;cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            submits=($p.submit.calls+$p.gdf.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;
+            gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             sha256=$hash;video="$prefix.ivf"}
-        $rows|Export-Csv "$dir/times.csv" -NoTypeInformation
+        $rows|Export-Csv "$dir/times.csv"
     }
 }
 if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame count mismatch'}
@@ -68,7 +73,7 @@ $summary=foreach($mode in $test){
     $largest=($samples|Measure-Object bytes -Maximum).Maximum
     [pscustomobject]@{mode=$mode;rounds=$Rounds;fps=($samples|Measure-Object frames -Sum).Sum/$seconds;
         speedup=$cpuTime/$seconds;maxSizeRatio=$largest/$baseline.bytes;minVmafDelta=$worstVmaf-$baseline.vmaf;
-        stableBitstream=(@($samples.sha256|Sort-Object -Unique).Count -eq 1)}
+        stableBitstream=if($Rounds -gt 1){@($samples.sha256|Sort-Object -Unique).Count -eq 1}else{$null}}
 }
-$summary|Export-Csv "$dir/summary.csv" -NoTypeInformation
+$summary|Export-Csv "$dir/summary.csv"
 $summary
