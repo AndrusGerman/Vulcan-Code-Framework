@@ -31,3 +31,52 @@ Add-Clock '    blk_ptr->recon_id = ++ctx->recon_id_last;' @'
     }
 '@
 Update-Source $path $body $next
+# The normal shortlist is the only timed site. An emergency fallback
+# outside md_stage_0 keeps the stock path and contributes to total MD time.
+Update-Source $path 'static bool fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlSet* pcs, ModeDecisionContext* ctx,
+                           PictureBufferDesc* input_pic, BlockLocation* loc) {' @'
+#include "vkcf_hooks.h"
+static bool fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlSet* pcs, ModeDecisionContext* ctx,
+                           PictureBufferDesc* input_pic, BlockLocation* loc, uint64_t* profile) {
+    if(profile)profile[0]=vkcf_me_clock();
+'@
+Update-Source $path '    //if (ctx->mds0_use_hadamard_blk) {' @'
+    if(profile)profile[1]=vkcf_me_clock();
+    //if (ctx->mds0_use_hadamard_blk) {
+'@
+Update-Source $path '    // Extended SDP: the best luma prediction of the intra and of the inter candidates' @'
+    if(profile)profile[2]=vkcf_me_clock();
+    // Extended SDP: the best luma prediction of the intra and of the inter candidates
+'@
+Update-Source $path '    // Set MD Staging fast_loop_core settings' @'
+    void* profile_owner=pcs->scs->static_config.vkcf_session;
+    const bool measure=vkcf_av2_md_enabled(profile_owner)!=0;
+    uint64_t totals[6][7];
+    if(measure)memset(totals,0,sizeof(totals));
+    // Set MD Staging fast_loop_core settings
+'@
+Update-Source $path '            if (fast_loop_core(cand_bf, pcs, ctx, input_pic, loc)) {' @'
+            uint64_t samples[3];
+            const bool rejected=fast_loop_core(cand_bf, pcs, ctx, input_pic, loc, measure?samples:NULL);
+            if(measure){
+                uint64_t end=vkcf_me_clock();
+                unsigned group=is_inter_mode(cand->mbmi.mode)?(has_second_ref(&cand->mbmi)?4:3):
+                    is_intrabc_block(&cand->mbmi,ctx->av2x->e_mbd.tree_type)?5:
+                    cand->cand_class==CAND_CLASS_5?2:av2_is_directional_mode(cand->mbmi.mode)?1:0;
+                uint64_t* t=totals[group];
+                t[0]++;
+                t[1]+=rejected;
+                t[2]+=samples[1]-samples[0];
+                t[3]+=samples[2]-samples[1];
+                t[4]+=end-samples[2];
+                if(rejected)t[5]+=end-samples[0];
+                t[6]+=(uint64_t)ctx->blk_geom->bwidth*ctx->blk_geom->bheight;
+            }
+            if (rejected) {
+'@
+Update-Source $path '            fast_loop_core(cand_bf, pcs, ctx, input_pic, loc);' '            fast_loop_core(cand_bf, pcs, ctx, input_pic, loc, NULL);'
+Update-Source $path '    //if pruning happened, update MDS1 count accordingly to not process invalid candidates in subsequent MD stages' @'
+    if(measure)for(unsigned group=0;group<6;group++)if(totals[group][0])
+        vkcf_av2_fast_record(profile_owner,ctx->pd_pass==PD_PASS_1,pcs->slice_type==I_SLICE,group,totals[group]);
+    //if pruning happened, update MDS1 count accordingly to not process invalid candidates in subsequent MD stages
+'@

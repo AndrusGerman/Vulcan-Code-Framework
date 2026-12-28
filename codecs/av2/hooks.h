@@ -35,6 +35,7 @@ VKCF_ME int vkcf_av2_open_read(void*,const void*,unsigned,unsigned,unsigned,unsi
 VKCF_ME int vkcf_av2_open_consume(void*,const void*,unsigned,unsigned,unsigned,unsigned,void*,void*);
 VKCF_ME void vkcf_av2_open_release(void*,const void*);
 VKCF_ME int vkcf_av2_md_enabled(void*);
+VKCF_ME void vkcf_av2_fast_record(void*,unsigned,unsigned,unsigned,const uint64_t*);
 VKCF_ME void vkcf_av2_md_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,const uint64_t*);
 typedef struct VkcfTfPic {
     const uint8_t *hi[3], *lo[3];

@@ -45,7 +45,17 @@ struct alignas(64) Decisions {
             {"refine_ms",ns[2].load()/1e6},{"final_rd_ms",ns[3].load()/1e6},{"winner_ms",ns[4].load()/1e6}};
     }
 };
+struct alignas(64) CandidateProfile {
+    Counter values[7]{};
+    Json dump()const{
+        return {{"tested",values[0].load()},{"pruned",values[1].load()},
+                {"prediction_ms",values[2].load()/1e6},{"distortion_ms",values[3].load()/1e6},
+                {"decision_ms",values[4].load()/1e6},{"pruned_ms",values[5].load()/1e6},
+                {"pixels",values[6].load()}};
+    }
+};
 struct Session {
+    CandidateProfile fast[2][2][6];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
     int mode,route;
@@ -139,6 +149,9 @@ struct Session {
             const char* areas[]={"le_8x8","le_16x16","le_32x32","le_64x64","larger"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned a=0;a<5;a++)
                 j["decisions"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][areas[a]]=decisions[p][i][a].dump();
+            const char* groups[]={"intra_other","intra_directional","intra_mrl","inter_single","inter_compound","intrabc"};
+            for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<6;g++)
+                j["shortlist"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][groups[g]]=fast[p][i][g].dump();
         }
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
@@ -416,6 +429,11 @@ void vkcf_av2_open_release(void* opaque,const void* key){
     }catch(...){++s->failures;}
 }
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
+void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned group,const uint64_t* totals){
+    if(!opaque||group>=6||!totals)return;
+    auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
+    for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
+}
 void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,unsigned first,unsigned last,
                         const uint64_t* ticks){
     auto& d=static_cast<Session*>(opaque)->decisions[!!pass][!!intra][area<=64?0:area<=256?1:area<=1024?2:area<=4096?3:4];
