@@ -2613,3 +2613,18 @@ Las cuatro rutas híbridas sustituyeron 28.560 de 33.150 búsquedas iniciales. r
 root23 perdió 1,0918 puntos VMAF frente a CPU y excedió en 79.994 bytes el máximo admitido. Las capas intermedias 1 a 4 sumaron 168.848 bytes de exceso. En la última capa, 83 de las 112 imágenes perdieron al menos un punto. Queda pendiente recuperar calidad y tamaño antes de la prueba repetida en dos escenas.
 
 AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Las cinco conservaron los 10 bits, el rango limitado, CICP 9/16/9 y los metadatos MDCV esperados.
+
+## 3.33.1 · Comparación de formas en dos escenas
+
+El selector `-Rectangles` de `benchmarks/av2-root-sizes.ps1` limita el recuento a las celdas donde se sustituyeron cuatro cuadrados de 32×32. Calcula la diferencia de coincidencias respecto a mantener esos cuadrados o conservar un único bloque de 64×64. Solo acepta histogramas de auditoría con desglose de orientaciones. Se comprobaron agrupaciones por textura, formas opuestas y rechazo de perfiles sin desglose.
+
+En probe333-action24 se verificaron otros 121.380 árboles de 238 imágenes inter. El lote más largo de la RTX duró 37,62 ms. La secuencia coincidió por SHA-256 con su control margin7. Las dos auditorías suman 242.760 árboles sin diferencias entre C++ y Vulkan.
+
+| Muestra 4K | Propuesta | Celdas | Coincidencias con SVT | Si se mantiene 32×32 | Si se elige 64×64 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Acción | 64×32 | 52.976 | 17.872 | 15.248 | 10.080 |
+| Acción | 32×64 | 61.200 | 448 | 20.640 | 15.232 |
+| Segunda escena | 64×32 | 241.152 | 50.608 | 24.868 | 82.368 |
+| Segunda escena | 32×64 | 213.872 | 4.720 | 26.688 | 84.240 |
+
+Con las propuestas verticales se perdieron coincidencias frente a los cuadrados de 32 en todas las capas de ambas muestras. En la capa base, las horizontales también perdieron 1.836 coincidencias en acción y 608 en la segunda escena. En las capas 2 a 4 las horizontales ganaron en ambas. La siguiente comparación puede aislar el efecto de conservar solo horizontales fuera de la capa base. El recuento mide coincidencias con el análisis de SVT. El efecto en bitrate y calidad exige codificar.

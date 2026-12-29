@@ -38,6 +38,9 @@ try{
             continue
         }
         if($case -ne 'ok'){throw "Accepted $case"}
+        try{& $tool -Profile $path -Rectangles|Out-Null;throw 'Accepted a square-only histogram'}catch{
+            if($_.Exception.Message -ne 'A rectangular audit is required'){throw}
+        }
         if($rows.Count -ne 3 -or $rows[2].rect -ne 12 -or $rows[2].gpu -ne 128 -or
            $rows[0].s32 -ne 16 -or $rows[1].up -ne 15){throw 'Incorrect PD0 summary'}
     }
@@ -61,8 +64,10 @@ try{
     $l.sizes[32][4]=192
     $l.sizes[48][5]=16
     $l.sizes[48][9]=12
+    $l.sizes[48][10]=1
     $l.sizes[79][5]=16
     $l.sizes[79][10]=8
+    $l.sizes[79][9]=3
     $l.matches=100
     foreach($case in 'ok','overlap','axis','tally','absent'){
         $copy=$p|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
@@ -82,6 +87,10 @@ try{
         if($case -ne 'ok'){throw "Accepted rectangle $case"}
         if($rows.Count -ne 5 -or $rows[3].gpu -ne '64x32' -or $rows[3].wide -ne 12 -or
            $rows[4].gpu -ne '32x64' -or $rows[4].tall -ne 8){throw 'Incorrect orientation counts'}
+        $cmp=@(& $tool -Profile $path -Group texture -Rectangles)
+        if($cmp.Count -ne 2 -or $cmp[0].group -ne 0 -or $cmp[1].group -ne 3 -or
+           $cmp[0].cells -ne 16 -or $cmp[1].gainVs32 -ne 8 -or $cmp[0].samePercent -ne 75 -or
+           $cmp[0].flipped -ne 1 -or $cmp[1].flipped -ne 3){throw 'Incorrect rectangle alternatives'}
     }
     "PD0 size test rejected $bad altered histograms"
 }finally{Remove-Item -LiteralPath $path}
