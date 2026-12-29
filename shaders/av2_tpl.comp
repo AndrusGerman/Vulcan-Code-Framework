@@ -6,7 +6,13 @@ layout(set=0,binding=0,std430) readonly buffer Input { uint samples[]; };
 layout(set=0,binding=1,std430) writeonly buffer Output { uvec2 result[]; };
 layout(push_constant) uniform Params { uint source,reference,vectors,width,height,dest; } p;
 shared int src[256];
-shared int patchY[18*18];
+#ifdef VKCF_TPL_FINAL
+const int margin=3;
+#else
+const int margin=1;
+#endif
+const int side=16+2*margin;
+shared int patchY[side*side];
 shared ivec2 partial[100];
 shared uint cost[25];
 
@@ -15,17 +21,63 @@ int load10(uint base,ivec2 xy){
     return int((samples[base+(index>>1)]>>((index&1u)*16u))&1023u);
 }
 int pred(int x,int y){
-    int i=(y>>1)*18+(x>>1);
+    int i=((y>>1)+margin-1)*side+(x>>1)+margin-1;
     int a=patchY[i];
     if((x&1)!=0)a=(a+patchY[i+1]+1)>>1;
     if((y&1)==0)return a;
-    int b=patchY[i+18];
-    if((x&1)!=0)b=(b+patchY[i+19]+1)>>1;
+    int b=patchY[i+side];
+    if((x&1)!=0)b=(b+patchY[i+side+1]+1)>>1;
     return (a+b+1)>>1;
 }
 void testCost(inout int best,int i){
     if(cost[i]<cost[best])best=i;
 }
+#ifdef VKCF_TPL_FINAL
+shared int chosen;
+shared int horizontal[16*21];
+shared uint sadParts[128];
+int regular6(int index,int stepSize){
+    return 2*(patchY[index-2*stepSize]+patchY[index+3*stepSize])
+          -14*(patchY[index-stepSize]+patchY[index+2*stepSize])
+          +76*(patchY[index]+patchY[index+stepSize]);
+}
+// AV2 EIGHTTAP_REGULAR at half-pel has only six nonzero coefficients.
+// Preserve the separate rounding of horizontal and vertical stages.
+void finalScore(int lane,uint cell){
+    int dx=chosen%5-2,dy=chosen/5-2;
+    int sx=3+(dx>>1),sy=3+(dy>>1);
+    bool fx=(dx&1)!=0,fy=(dy&1)!=0;
+    int rows=fy?21:16;
+    for(int i=lane;i<16*rows;i+=128){
+        int pos=(sy+(i/16)-(fy?2:0))*22+sx+i%16;
+        horizontal[i]=fx?(regular6(pos,1)+4)>>3:patchY[pos]*16;
+    }
+    barrier();
+    uint sad=0u;
+    for(int i=lane;i<256;i+=128){
+        int v;
+        if(fy){
+            int t=2*(horizontal[i]+horizontal[i+80])-14*(horizontal[i+16]+horizontal[i+64])
+                 +76*(horizontal[i+32]+horizontal[i+48]);
+            v=(t+1024)>>11;
+        }else v=(horizontal[i]+8)>>4;
+        sad+=uint(abs(src[i]-clamp(v,0,1023)));
+    }
+    sadParts[lane]=sad;
+    barrier();
+    if(lane<16){
+        uint groupSum=0;
+        for(int i=lane;i<128;i+=16)groupSum+=sadParts[i];
+        sadParts[lane]=groupSum;
+    }
+    barrier();
+    if(lane==0){
+        uint total=0;
+        for(int i=0;i<16;i++)total+=sadParts[i];
+        result[p.dest+cell]=uvec2(cost[chosen],0x80000000u|((total>>2)<<8)|uint(chosen));
+    }
+}
+#endif
 void main(){
     int lane=int(gl_LocalInvocationIndex);
     uint cell=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
@@ -38,8 +90,8 @@ void main(){
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
     ivec2 mv=ivec2(int(packedMv<<16)>>16,int(packedMv)>>16);
     for(int i=lane;i<256;i+=128)src[i]=load10(p.source,origin+ivec2(i%16,i/16));
-    for(int i=lane;i<324;i+=128){
-        ivec2 xy=origin+mv+ivec2(i%18,i/18)-1;
+    for(int i=lane;i<side*side;i+=128){
+        ivec2 xy=origin+mv+ivec2(i%side,i/side)-margin;
         patchY[i]=load10(p.reference,clamp(xy,ivec2(0),ivec2(p.width,p.height)-1));
     }
     barrier();
@@ -62,7 +114,7 @@ void main(){
         cost[lane]=uint(max(variance,0));
     }
     barrier();
-    if(lane!=0)return;
+    if(lane==0){
     // Replay the exact strict tie order used by the 2-tap TPL search.
     int best=12;
     testCost(best,11);testCost(best,13);testCost(best,7);testCost(best,17);
@@ -77,5 +129,14 @@ void main(){
         if(best!=before)testCost(best,before+dy+dx);
     }
     // Index in row-major 5x5 half-pel grid, center at 12.
+#ifdef VKCF_TPL_FINAL
+    chosen=best;
+#else
     result[p.dest+cell]=uvec2(cost[best],uint(best));
+#endif
+    }
+#ifdef VKCF_TPL_FINAL
+    barrier();
+    finalScore(lane,cell);
+#endif
 }

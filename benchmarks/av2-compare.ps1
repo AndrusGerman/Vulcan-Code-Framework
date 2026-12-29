@@ -81,11 +81,14 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutTpl=$Mode -replace '-tpl[1-4]$',''
+            $withoutTpl=$Mode -replace '-tpl[1-6]$',''
             $tpl=[int]$row.tplMode
-            if($tpl -ne [int]$p.tpl_gpu.mode -or $tpl -notin 0,1,3 -or
+            if($tpl -ne [int]$p.tpl_gpu.mode -or $tpl -notin 0,1,3,5 -or
                ($tpl -and ($Mode -ne "$withoutTpl-tpl$tpl" -or $p.tpl_gpu.differences -or $p.tpl_gpu.checked -or
-                ($tpl -eq 3 -and (!$p.tpl_gpu.slots -or !$p.tpl_gpu.cache_bytes -or !$p.tpl_gpu.plane_uploads -or
+                $p.tpl_gpu.sad_errors -or ($tpl -eq 5 -and (!$p.tpl_gpu.sad -or $p.tpl_gpu.sad -gt $p.tpl_gpu.consumed -or
+                 $p.tpl_gpu.winners -gt $p.tpl_gpu.sad -or [long]$row.tplSad -ne $p.tpl_gpu.sad -or
+                 [long]$row.tplWinners -ne $p.tpl_gpu.winners)) -or
+                ($tpl -ge 3 -and (!$p.tpl_gpu.slots -or !$p.tpl_gpu.cache_bytes -or !$p.tpl_gpu.plane_uploads -or
                  [long]$row.tplSlots -ne $p.tpl_gpu.slots -or [long]$row.tplReserved -ne $p.tpl_gpu.cache_bytes -or
                  [long]$row.tplHits -ne $p.tpl_gpu.cache_hits)) -or
                 !$p.tpl_gpu.consumed -or !$p.tpl_gpu.submits -or !$p.tpl_gpu.uploaded_bytes -or

@@ -43,7 +43,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorTpl=$env:VKCF_AV2_TPL
         $tplMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tpl([1-4])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tpl([1-6])$'){
             $mode=$Matches[1]
             $tplMode=[int]$Matches[2]
         }
@@ -228,8 +228,9 @@ for($round=0;$round -lt $Rounds;$round++){
         if([int]$tpl.mode -ne $tplMode -or ($tplMode -and (
            !$tpl.consumed -or !$tpl.compute.calls -or !$tpl.uploaded_bytes -or
            $tpl.compute.calls -gt $tpl.submits -or $tpl.submits -gt $tpl.references -or
-           $tpl.differences -or ($tplMode -in 2,4 -and $tpl.checked -ne $tpl.consumed) -or
-           ($tplMode -in 1,3 -and $tpl.checked) -or
+           $tpl.differences -or ($tplMode -in 2,4,6 -and $tpl.checked -ne $tpl.consumed) -or
+           ($tplMode -in 1,3,5 -and $tpl.checked) -or $tpl.sad_errors -or
+           ($tplMode -ge 5 -and (!$tpl.sad -or $tpl.sad -gt $tpl.consumed -or $tpl.winners -gt $tpl.sad)) -or
            ($tplMode -ge 3 -and (!$tpl.slots -or !$tpl.cache_bytes -or !$tpl.plane_uploads))))){
             throw "Invalid Vulkan TPL search $label"
         }
@@ -542,6 +543,7 @@ for($round=0;$round -lt $Rounds;$round++){
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
+            tplSad=$tpl.sad;tplWinners=$tpl.winners;
             tplHits=$tpl.cache_hits;tplSlots=$tpl.slots;tplReserved=$tpl.cache_bytes;
             splitMode=$splitMode;splitBlocks=$split.accepted;splitPixels=$split.pixels;
             planMode=$planMode;planBlocks=$planBlocks;planPixels=$plan.pixels;
@@ -574,10 +576,11 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-tpl[1-4]$'){
+    if($row.mode -match '^(.+)-tpl[1-6]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
         if(!$peer){$peer=$rows|Where-Object {$_.mode -eq "$target-tpl1" -and $_.round -eq $row.round}}
+        if(!$peer){$peer=$rows|Where-Object {$_.mode -eq "$target-tpl3" -and $_.round -eq $row.round}}
         if($peer -and $row.sha256 -ne $peer.sha256){throw "TPL search changed output for $target"}
         continue
     }

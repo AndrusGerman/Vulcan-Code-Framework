@@ -267,6 +267,25 @@ static VkcfTplScore scalarTpl(const uint16_t* src,const uint16_t* ref,unsigned s
     }
     return {best,unsigned(5*(y+2)+x+2)};
 }
+static unsigned scalarTplSad(const uint16_t* src,const uint16_t* ref,int stride,unsigned index){
+    const int dx=int(index%5)-2,dy=int(index/5)-2;
+    ref+=(dx<0?-1:dx/2)+(dy<0?-1:dy/2)*stride;
+    const int kernel[8]={0,2,-14,76,76,-14,2,0};
+    unsigned sad=0;
+    for(int y=0;y<16;y++)for(int x=0;x<16;x++){
+        int sum=0;
+        for(int j=0;j<8;j++){
+            const auto row=ref+(y+j-3)*stride+x;
+            int h=0;
+            for(int k=0;k<8;k++)h+=row[k-3]*((dx%2)?kernel[k]:(k==3?128:0));
+            sum+=((h+4)>>3)*((dy%2)?kernel[j]:(j==3?128:0));
+        }
+        int pred=(sum+1024)>>11;
+        int diff=int(src[y*stride+x])-(pred<0?0:pred>1023?1023:pred);
+        sad+=unsigned(diff<0?-diff:diff);
+    }
+    return sad>>2;
+}
 static bool tplTest(unsigned mode){
     char opt[]={char('0'+mode),0};
     SetEnvironmentVariableA("VKCF_AV2_TPL",opt);
@@ -304,18 +323,23 @@ static bool tplTest(unsigned mode){
         if(mv[f*n+i]==0x80008000u){ok&=gpu.err==UINT32_MAX;continue;}
         const int p=int((i/(w/16)*stride+i%(w/16))*16);
         const auto cpu=scalarTpl(src.data()+p,planes[1+f].pixels+p+(f?-2*int(stride)+1:int(stride)-3),stride);
-        ok&=gpu.err==cpu.err&&gpu.index==cpu.index;
+        unsigned packed=cpu.index;
+        if(mode>=5){
+            auto ref=planes[1+f].pixels+p+(f?-2*int(stride)+1:int(stride)-3);
+            packed|=0x80000000u|(scalarTplSad(src.data()+p,ref,stride,cpu.index)<<8);
+        }
+        ok&=gpu.err==cpu.err&&gpu.index==packed;
     }
     // Recycle all three buffers under new picture numbers past the LRU capacity.
     src.fill(0);a.fill(1023);b.fill(0);
     for(unsigned turn=1;turn<=8;turn++){
         for(auto& plane:planes)plane.poc=turn;
         ok&=run()==mode;
-        for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==12;
+        for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==(mode>=5?(0x8000000cu|(i<n?(1023u*64u<<8):0u)):12u);
     }
     for(auto& plane:planes)plane.poc=9;
     ok&=run()==mode;
-    for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==12;
+    for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==(mode>=5?(0x8000000cu|(i<n?(1023u*64u<<8):0u)):12u);
     planes[0].stride=w-1;
     ok&=!run();
     return !vkcf_me_close(s)&&ok;
@@ -374,7 +398,7 @@ static bool planTest(unsigned mode){
     return !vkcf_me_close(s)&&ok;
 }
 int main(){
-    if(!tplTest(1)||!tplTest(3)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
+    if(!tplTest(1)||!tplTest(3)||!tplTest(5)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}

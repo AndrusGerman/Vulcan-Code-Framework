@@ -194,6 +194,7 @@ struct Session {
         return v[0]=='1'?1:v[0]=='2'?2:0;
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
+    Counter tplSad{0},tplSadWrong{0},tplWinners{0};
     Profile tplExec;
     struct TplSlot { VkcfTplPlane v{};uint64_t stamp=0; };
     std::array<TplSlot,17> tplCache{};
@@ -201,7 +202,7 @@ struct Session {
     Counter tplUsed{0},tplNative{0},tplChecked{0},tplWrong{0},tplSubmits{0},tplRefs{0},tplUploaded{0};
     const unsigned tplMode=[](){
         char v[2]{};
-        if(GetEnvironmentVariableA("VKCF_AV2_TPL",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        if(GetEnvironmentVariableA("VKCF_AV2_TPL",v,2)!=1||v[0]<'1'||v[0]>'6')return 0u;
         return unsigned(v[0]-'0');
     }();
     Profile jointExec,jointWide,tipExec;
@@ -400,6 +401,7 @@ struct Session {
             {"satd_blocks",satdBlocks.load()},{"satd_votes",satdVotes.load()},
             {"satd_queries",reconUsed[3].load()},{"satd_shortcuts",reconUsed[4].load()}};
         if(tplMode&&(mode==69||mode==71))j["tpl_gpu"]={{"mode",tplMode},{"compute",tplExec.dump()},
+            {"sad",tplSad.load()},{"sad_errors",tplSadWrong.load()},{"winners",tplWinners.load()},
             {"cache_hits",tplHits},{"plane_uploads",tplCopies},{"slots",field?field->engine.residentSlots:0u},
             {"cache_bytes",field?uint64_t(field->engine.residentSlots)*field->w*field->h*2:0ull},
             {"references",tplRefs.load()},{"submits",tplSubmits.load()},{"uploaded_bytes",tplUploaded.load()},
@@ -788,6 +790,13 @@ unsigned vkcf_tpl_mode(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return s&&(s->mode==69||s->mode==71)&&!s->failures?s->tplMode:0u;
 }
+void vkcf_tpl_sad_count(void* opaque,unsigned scores,unsigned different,unsigned winners){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->tplMode<5)return;
+    s->tplSad+=scores;s->tplWinners+=winners;
+    if(s->tplMode==6)s->checks+=scores;
+    if(different){s->tplSadWrong+=different;s->errors+=different;}
+}
 void vkcf_tpl_count(void* opaque,unsigned consumed,unsigned different,unsigned native){
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->tplMode)return;
@@ -817,7 +826,11 @@ unsigned vkcf_tpl_search(void* opaque,unsigned w,unsigned h,const VkcfTplPlane* 
             static const uint32_t code[]=
 #include "av2_tpl.inc"
             ;
-            s->tplPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+            static const uint32_t finalCode[]=
+#include "av2_tpl_final.inc"
+            ;
+            s->tplPipe=s->tplMode>=5?compute::kernel(*g.device,*g.layout,finalCode,sizeof(finalCode)):
+                                    compute::kernel(*g.device,*g.layout,code,sizeof(code));
         }
         const unsigned offset=2*s->field->plane/4;
         auto dst=static_cast<uint32_t*>(g.input.ptr);

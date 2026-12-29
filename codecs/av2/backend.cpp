@@ -46,16 +46,44 @@ wstring pqOptions(const AVCodecParameters& v){
 }
 struct Pipe {
     HANDLE input=nullptr,output=nullptr,process=nullptr;
+    uint64_t startCommit=0,lowCommit=UINT64_MAX,peakCommit=0,filled=0;
+    void sampleChild(){
+        PROCESS_MEMORY_COUNTERS m{};
+        if(process&&K32GetProcessMemoryInfo(process,&m,sizeof(m)))
+            peakCommit=std::max<uint64_t>(peakCommit,m.PeakPagefileUsage);
+    }
+    void sampleMemory(){
+        sampleChild();
+        MEMORYSTATUSEX m{};m.dwLength=sizeof(m);
+        if(GlobalMemoryStatusEx(&m)){
+            if(lowCommit==UINT64_MAX)startCommit=m.ullAvailPageFile;
+            lowCommit=std::min<uint64_t>(lowCommit,m.ullAvailPageFile);
+        }
+    }
+    [[noreturn]] void childError(const char* reason,DWORD winerr){
+        sampleMemory();finish();
+        DWORD code=0;GetExitCodeProcess(process,&code);
+        ostringstream text;
+        text<<reason<<" | exit=0x"<<hex<<code<<dec<<" | win32="<<winerr
+            <<" | input_bytes="<<filled<<" | child_peak_commit_MiB="<<(peakCommit>>20);
+        if(lowCommit!=UINT64_MAX)text<<" | free_commit_start_MiB="<<(startCommit>>20)
+                                      <<" | free_commit_min_sample_MiB="<<(lowCommit>>20);
+        throw runtime_error(text.str());
+    }
     void seal(){
         if(output){CloseHandle(output);output=nullptr;}
         if(input){CloseHandle(input);input=nullptr;}
     }
     void finish(){
         seal();
-        if(process)WaitForSingleObject(process,INFINITE);
+        if(process){
+            WaitForSingleObject(process,INFINITE);
+            sampleChild();
+        }
     }
     ~Pipe(){finish();if(process)CloseHandle(process);}
     void launch(const fs::path& exe,wstring cmd){
+        sampleMemory();
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         require(CreatePipe(&input,&output,&sa,1<<20)&&SetHandleInformation(output,HANDLE_FLAG_INHERIT,0),"AV2 pipe");
         STARTUPINFOEXW startup{};startup.StartupInfo.cb=sizeof(startup);
@@ -66,18 +94,29 @@ struct Pipe {
         startup.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr.data());
         require(InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&size)!=0,"AV2 handles");
         PROCESS_INFORMATION pi{};
+        // Preserve diagnostics when the caller redirects stderr to a log or
+        // pipe. Do not inherit any other parent handles.
+        HANDLE err=GetStdHandle(STD_ERROR_HANDLE),redirect=nullptr;
+        if(err&&err!=INVALID_HANDLE_VALUE&&(GetFileType(err)==FILE_TYPE_PIPE||GetFileType(err)==FILE_TYPE_DISK))
+            DuplicateHandle(GetCurrentProcess(),err,GetCurrentProcess(),&redirect,0,TRUE,DUPLICATE_SAME_ACCESS);
+        HANDLE handles[]={input,redirect};
+        startup.StartupInfo.hStdError=redirect;
         bool ok=UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-               &input,sizeof(input),nullptr,nullptr)&&CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,
+               handles,redirect?sizeof(handles):sizeof(input),nullptr,nullptr)&&CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,
                CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&startup.StartupInfo,&pi);
+        if(redirect)CloseHandle(redirect);
         DeleteProcThreadAttributeList(startup.lpAttributeList);
         require(ok,"AV2 companion vkcf-ffmpeg.exe");
         process=pi.hProcess;CloseHandle(pi.hThread);CloseHandle(input);input=nullptr;
     }
     void write(const void* buf,size_t n){
+        sampleMemory();
         auto b=static_cast<const uint8_t*>(buf);
         while(n){
             DWORD count=0;
-            require(WriteFile(output,b,DWORD(n),&count,nullptr)&&count,"SVT-AV2 input");
+            if(!WriteFile(output,b,DWORD(n),&count,nullptr))childError("SVT-AV2 input",GetLastError());
+            if(!count)childError("SVT-AV2 input",ERROR_WRITE_FAULT);
+            filled+=count;
             b+=count;n-=count;
         }
     }
@@ -336,7 +375,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     pipe.finish();
     const double drainMs=elapsed(drain),spanMs=elapsed(started);
     DWORD rc=1;
-    require(GetExitCodeProcess(pipe.process,&rc)&&!rc&&d.n,"SVT-AV2 incomplete");
+    if(!GetExitCodeProcess(pipe.process,&rc))pipe.childError("SVT-AV2 status",GetLastError());
+    if(rc||!d.n)pipe.childError("SVT-AV2 incomplete",0);
     require(!goal||goal==d.n,"Input shorter than requested duration. Use --segundos 0 for the whole input.");
     ifstream file(tmp,ios::binary);char header[32]{};
     require(file.read(header,32)&&!memcmp(header,"DKIF",4)&&!memcmp(header+8,"AV02",4)&&fs::file_size(tmp)>44,"Invalid AV2 IVF");
@@ -349,6 +389,11 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         auto& h=j["host_timing"];
         h={{"launch_ms",launchMs},{"decode_ms",decodeMs},{"feed_ms",feedMs},
            {"drain_ms",drainMs},{"span_ms",spanMs}};
+        h["child_peak_commit"]=pipe.peakCommit;
+        if(pipe.lowCommit!=UINT64_MAX){
+            h["free_commit_start"]=pipe.startCommit;
+            h["free_commit_min_feed"]=pipe.lowCommit;
+        }
         FILETIME birth{},exitTime{},kernel{},user{};
         if(GetProcessTimes(pipe.process,&birth,&exitTime,&kernel,&user)){
             auto ticks=[](FILETIME v){return (uint64_t(v.dwHighDateTime)<<32)|v.dwLowDateTime;};

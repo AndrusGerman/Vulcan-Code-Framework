@@ -38,7 +38,7 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
-if($runMode -match '^(.+)-tpl([13])$'){
+if($runMode -match '^(.+)-tpl([135])$'){
     $runMode=$Matches[1]
     if([int]$gpu.tpl_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched Vulkan TPL search'}
 }elseif($gpu.tpl_gpu.mode){throw 'Missing Vulkan TPL search'}
@@ -132,7 +132,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
-       [int]$p.tpl_gpu.mode -ne $settings.VKCF_AV2_TPL -or $p.tpl_gpu.differences -or
+       [int]$p.tpl_gpu.mode -ne $settings.VKCF_AV2_TPL -or $p.tpl_gpu.differences -or $p.tpl_gpu.sad_errors -or
        [int]$p.split_gpu.mode -ne $settings.VKCF_AV2_SPLIT -or $p.split_gpu.differences -or
        [int]$p.plan_gpu.mode -ne $settings.VKCF_AV2_PLAN -or $p.plan_gpu.differences -or
        [int]$p.rd_distortion.mode -ne $settings.VKCF_AV2_RD -or $p.rd_distortion.differences -or

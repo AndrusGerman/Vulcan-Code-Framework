@@ -87,6 +87,7 @@ static void tpl_mc_flow_dispenser_sb_generic(EncodeContext* enc_ctx, SequenceCon
 Update-Source $src '    uint32_t size      = size_array[dispenser_search_level];' @'
     const VkcfTplFrame* const gpu_tpl=(const VkcfTplFrame*)pcs->vkcf_tpl;
     unsigned tpl_used=0,tpl_diff=0,tpl_native=0;
+    unsigned tpl_sad=0,tpl_winners=0,tpl_sad_diff=0;
     uint32_t size      = size_array[dispenser_search_level];
 '@
 Update-Source $src '                    unsigned int err;
@@ -106,14 +107,17 @@ Update-Source $src '                    unsigned int err;
                         const uint32_t key=(uint16_t)(cand_x[i]>>3)|((uint32_t)(uint16_t)(cand_y[i]>>3)<<16);
                         const VkcfTplScore* score=gpu_tpl->scores+slot;
                         if(key!=0x80008000u && gpu_tpl->starts[slot]==key &&
-                           score->index<25 && score->err<=16777216u)match=score;
+                           (score->index&255u)<25 && score->err<=16777216u)match=score;
                     }
                     if(!match || !(gpu_tpl->mode&1u)){
                         rel=tpl_av2_subpel_search(pcs->av2_cm,tpl_xd,&pcs->tpl_ctrls,vfp,
                                                   ref_patch,ref_stride,src16,size,&limits,&err);
                     }
                     if(match){
-                        const int row=((int)match->index/5-2)*4,col=((int)match->index%5-2)*4;
+                        const int idx=(int)(match->index&255u);
+                        const int row=(idx/5-2)*4,col=(idx%5-2)*4;
+                        if(gpu_tpl->mode>=5 && (match->index&0x80000000u) &&
+                           pcs->tpl_ctrls.use_sad_in_src_search)gpu_final=match;
                         ++tpl_used;
                         if(!(gpu_tpl->mode&1u))tpl_diff+=err!=match->err||rel.row!=row||rel.col!=col;
                         else {err=match->err;rel.row=(int16_t)row;rel.col=(int16_t)col;}
@@ -123,7 +127,55 @@ Update-Source $src '        result_model_store(pcs, &tpl_stats, ref_idx, ref_mvs
     }' @'
         result_model_store(pcs, &tpl_stats, ref_idx, ref_mvs, mb_origin_x, mb_origin_y, size);
     }
+    if(tpl_sad)vkcf_tpl_sad_count(scs->static_config.vkcf_session,tpl_sad,tpl_sad_diff,tpl_winners);
     if((tpl_used||tpl_native) && vkcf_tpl_mode(scs->static_config.vkcf_session))vkcf_tpl_count(scs->static_config.vkcf_session,tpl_used,tpl_diff,tpl_native);
+'@
+Update-Source $src '            int64_t inter_cost;' @'
+            int64_t inter_cost;
+            bool gpu_winner=false;
+'@
+Update-Source $src '                unsigned int         best_err  = UINT32_MAX;' @'
+                unsigned int         best_err  = UINT32_MAX;
+                const VkcfTplScore* gpu_final=NULL;
+'@
+Update-Source $src '                // Prediction: AVM filter for sub-pel, else straight from the patch' @'
+                // Keep the motion vectors for TPL dependency propagation. Delay
+                // construction of the winning predictor until every cost is known.
+                if(gpu_final){
+                    ++tpl_sad;
+                    if(gpu_tpl->mode==5){
+                        inter_cost=(gpu_final->index>>8)&65535u;
+                        if(inter_cost<best_inter_cost){
+                            best_ref_poc=pcs->tpl_data.tpl_ref_ds_ptr_array[ref].picture_number;
+                            best_rf_idx=ref;
+                            best_inter_cost=inter_cost;
+                            final_best_mv=best_mv;
+                            gpu_winner=true;
+                        }
+                        continue;
+                    }
+                }
+                // Prediction: AVM filter for sub-pel, else straight from the patch
+'@
+Update-Source $src '                    inter_cost = vfp->sdf(src16, size, pred, pred_stride);' @'
+                    inter_cost = vfp->sdf(src16, size, pred, pred_stride);
+                    if(gpu_final)tpl_sad_diff+=inter_cost!=((gpu_final->index>>8)&65535u);
+'@
+Update-Source $src '                    best_ref_poc    = pcs->tpl_data.tpl_ref_ds_ptr_array[ref].picture_number;' @'
+                    gpu_winner=gpu_final!=NULL;
+                    best_ref_poc    = pcs->tpl_data.tpl_ref_ds_ptr_array[ref].picture_number;
+'@
+Update-Source $src '            if (best_rf_idx != -1) {
+                uint16_t eob = 0;' @'
+            if (best_rf_idx != -1) {
+                uint16_t eob = 0;
+                if(gpu_winner){
+                    const PictureBufferDesc* selected=(const PictureBufferDesc*)pcs->tpl_data.tpl_ref_ds_ptr_array[best_rf_idx].picture_ptr;
+                    ++tpl_winners;
+                    uint16_t* dest=gpu_tpl->mode==6?pred16:best_pred16;
+                    tpl_inter_pred_from_ref(selected,&sf,mb_origin_x,mb_origin_y,size,final_best_mv,bd,patch,dest);
+                    if(gpu_tpl->mode==6)tpl_sad_diff+=memcmp(best_pred16,dest,size*size*sizeof(*dest))!=0;
+                }
 '@
 Update-Source $src '        pcs->tpl_disp_coded_sb_count = 0;' @'
         pcs->tpl_disp_coded_sb_count = 0;

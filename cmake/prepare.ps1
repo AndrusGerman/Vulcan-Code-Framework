@@ -25,6 +25,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c av2_lr.comp -o av2_lr.inc
 if($LASTEXITCODE){throw 'GLSL AV2 LR probe'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_tpl.comp -o av2_tpl.inc
 if($LASTEXITCODE){throw 'GLSL AV2 TPL'}
+glslc --target-env=vulkan1.1 -O -mfmt=c -DVKCF_TPL_FINAL=1 av2_tpl.comp -o av2_tpl_final.inc
+if($LASTEXITCODE){throw 'GLSL AV2 TPL prediction'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_tip.comp -o av2_tip.inc
 if($LASTEXITCODE){throw 'GLSL AV2 TIP'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_joint.comp -o av2_joint.inc
