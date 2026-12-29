@@ -57,7 +57,7 @@ $cases=foreach($directory in $Directories){
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
         $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
-        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)"
+        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -65,6 +65,14 @@ $cases=foreach($directory in $Directories){
         if((Get-FileHash -LiteralPath "$base.ivf").Hash -ne $row.sha256){throw "Changed file $base"}
         if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
+        if([int]$row.poolRemoved -ne [int]$p.pools.removed.count -or
+           [int]$row.poolParents -ne [int]$p.pools.parents.count -or
+           [int]$row.poolWorkers -ne [int]$p.pools.workers.count -or
+           [long]$row.poolReady -ne [long]$p.pools.ready.commit -or
+           ($p.pools -and ([long]$row.childPeak -ne [long]$p.host_timing.child_peak_commit -or
+            [long]$row.freeCommitMinFeed -ne [long]$p.host_timing.free_commit_min_feed))){
+            throw "Invalid memory profile $base"
+        }
         if($p.failures -or $p.mismatches -or ![double]::IsFinite([double]$row.seconds) -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
         if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
            $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}

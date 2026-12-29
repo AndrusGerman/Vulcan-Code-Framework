@@ -14,6 +14,7 @@
 #include "../../compute/motion/search.hpp"
 #include "../../core/scheduler/batch.hpp"
 #include <windows.h>
+#include <psapi.h>
 #ifdef MemoryBarrier
 #undef MemoryBarrier
 #endif
@@ -60,6 +61,9 @@ struct alignas(64) CandidateProfile {
     }
 };
 struct Session {
+    const bool compactPools=[](){char b[2]{};return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]=='1';}();
+    struct Pool { unsigned count=0; uint64_t commit=0; };
+    Pool pool[11]{};
     CandidateProfile fast[2][2][25];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
@@ -336,6 +340,13 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(pool[1].count){
+            static constexpr const char* names[]={"removed","parents","motion","encdec","children",
+                "references","analysis","inputs","outputs","workers","ready"};
+            static_assert(std::size(names)==std::size(pool));
+            for(unsigned i=0;i<std::size(pool);i++)
+                j["pools"][names[i]]={{"count",pool[i].count},{"commit",pool[i].commit}};
+        }
         if(failures)j["first_failure"]=firstFailure;
         if(activity)j["activity"]=activity->report();
         if(rate)j["rate_trace"]=rate->report();
@@ -503,6 +514,17 @@ struct Session {
 };
 }
 void* vkcf_me_open(int mode,const char* report)try{return new Session(mode,report);}catch(...){return nullptr;}
+int vkcf_compact_pools(void* opaque){
+    return opaque && static_cast<Session*>(opaque)->compactPools;
+}
+void vkcf_pool_sample(void* opaque,unsigned stage,unsigned count){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||stage>=std::size(s->pool)||s->report.empty())return;
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    auto& p=s->pool[stage];p.count=count;
+    if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m),sizeof(m)))
+        p.commit=m.PrivateUsage;
+}
 int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
     return s && (!s->save()||s->errors||s->failures);
