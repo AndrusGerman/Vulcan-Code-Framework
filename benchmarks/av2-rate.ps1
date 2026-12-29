@@ -37,7 +37,17 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 }
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
+$gop=[int]$gpu.host_timing.requested_mini_gop
+if($gop -notin 0,16){throw 'Unsupported mini-GOP'}
+foreach($row in @($base)+@($prior)){
+    if([int]$row.miniGop -ne $gop -or $row.lp -ne $base[0].lp){throw 'Different GOP or LP in paired controls'}
+}
+$gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 $runMode=$Mode
+if($runMode -match '^(.+)-restore([1-4])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.restore_filters.mode -ne [int]$Matches[2]){throw 'Mismatched filter policy'}
+}elseif($gpu.restore_filters.mode){throw 'Missing filter policy'}
 if($runMode -match '^(.+)-gate([13])$'){
     $runMode=$Matches[1]
     if([int]$gpu.gate_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched candidate gate'}
@@ -96,6 +106,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_RESTORE=[int]$gpu.restore_filters.mode
     VKCF_AV2_GATE=[int]$gpu.gate_gpu.mode
     VKCF_AV2_POOLS=[int]$gpu.pools.policy
     VKCF_AV2_TPL=[int]$gpu.tpl_gpu.mode
@@ -130,7 +141,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
             $previous[$key]=[Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key,[string]$settings[$key])
         }
-        & $exe --codec av2 $source "$prefix.ivf" --modo $runMode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil *> "$prefix.log"
+        & $exe --codec av2 $source "$prefix.ivf" --modo $runMode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil @gopArgs *> "$prefix.log"
         if($LASTEXITCODE){throw "Encoder failed at CRF $crf"}
     }finally{
         foreach($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key])}
@@ -138,6 +149,9 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
+       [int]$p.host_timing.requested_mini_gop -ne $gop -or
+       [int]$p.restore_filters.mode -ne $settings.VKCF_AV2_RESTORE -or
+       ($settings.VKCF_AV2_RESTORE -and !$p.restore_filters.highest) -or
        [int]$p.gate_gpu.mode -ne $settings.VKCF_AV2_GATE -or [int]$p.pools.policy -ne $settings.VKCF_AV2_POOLS -or
        [int]$p.tpl_gpu.mode -ne $settings.VKCF_AV2_TPL -or $p.tpl_gpu.differences -or $p.tpl_gpu.sad_errors -or
        [int]$p.split_gpu.mode -ne $settings.VKCF_AV2_SPLIT -or $p.split_gpu.differences -or

@@ -327,21 +327,32 @@ Add-StageClock cdef_process cdef 9
 Add-StageClock rest_process rest 10
 Add-StageClock ec_process entropy_coding 11
 Add-StageClock src_ops_process source_based_operations 12
+Update-Source "$f/enc_mode_config.c" '#include "enc_mode_config.h"' @'
+#include "enc_mode_config.h"
+#include "vkcf_hooks.h"
+'@
 Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CDEF is off on the highest temporal layer' @'
     const bool vkcf_light = (pcs->vkcf_level >= 12 && !is_islice && !is_base &&
         (pcs->is_highest_layer || (pcs->vkcf_level >= 13 && pcs->vkcf_level != 25 && pcs->temporal_layer_index >= 2)));
-    if (vkcf_light && scs->static_config.cdef_level == DEFAULT)
-        cdef_search_level = pcs->is_highest_layer ? 0 : (cdef_search_level ? 7 : 0);
+    // Preserve explicit SVT overrides, sequence capability flags and tuning.
+    // Modes 1..3 only revisit the last layer. Mode 4 keeps the original
+    // filter decisions on all light pictures as a quality control.
+    // At configuration time the map still has its initial route. The
+    // session knows its final mode before open-loop ME publishes votes.
+    const unsigned restore = vkcf_light ?
+        vkcf_restore_filters(scs->static_config.vkcf_session,pcs->is_highest_layer) : 0;
+    if (vkcf_light && restore!=4 && scs->static_config.cdef_level == DEFAULT)
+        cdef_search_level = cdef_search_level && (!pcs->is_highest_layer || (restore&2)) ? 7 : 0;
     // TUNE_VMAF: CDEF is off on the highest temporal layer
 '@
 Update-Source "$f/enc_mode_config.c" '        wn = svt_aom_get_wn_filter_level_default(enc_mode, scs->static_config.fast_decode, init_input_resolution);' @'
         wn = svt_aom_get_wn_filter_level_default(enc_mode, scs->static_config.fast_decode, init_input_resolution);
-        if (vkcf_light && scs->static_config.enable_restoration_filtering == DEFAULT) wn=0;
+        if (vkcf_light && restore!=4 && scs->static_config.enable_restoration_filtering == DEFAULT) wn=0;
 '@
 Update-Source "$f/enc_mode_config.c" '    // TUNE_VMAF: CCSO and GDF are off on the highest temporal layer' @'
-    if (vkcf_light) {
+    if (vkcf_light && restore!=4) {
         ccso_lvl=0;
-        if (pcs->is_highest_layer && scs->static_config.enable_gdf == DEFAULT) gdf_level=0;
+        if (pcs->is_highest_layer && !(restore&1) && scs->static_config.enable_gdf == DEFAULT) gdf_level=0;
     }
     // TUNE_VMAF: CCSO and GDF are off on the highest temporal layer
 '@

@@ -106,14 +106,22 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutGate=$Mode -replace '-gate[1-4]$',''
+            $withoutRestore=$Mode -replace '-restore[1-4]$',''
+            $policy=[int]$row.restoreMode
+            $filter=$p.restore_filters
+            if($policy -notin 0,1,2,3,4 -or $policy -ne [int]$filter.mode -or
+               ($policy -and ($Mode -ne "$withoutRestore-restore$policy" -or !$filter.highest -or
+                $filter.pictures -lt $filter.highest -or ($policy -ne 4 -and $filter.pictures -ne $filter.highest) -or
+                [int]$row.restorePictures -ne $filter.pictures -or [int]$row.restoreHighest -ne $filter.highest)) -or
+               (!$policy -and $withoutRestore -ne $Mode)){throw "Invalid filter policy $base"}
+            $withoutGate=$withoutRestore -replace '-gate[1-4]$',''
             $gate=[int]$row.gateMode
             $g=$p.gate_gpu
             if($gate -notin 0,1,3 -or $gate -ne [int]$g.mode -or
-               ($gate -and ($Mode -ne "$withoutGate-gate$gate" -or !$g.classes -or !$g.pixels -or
+               ($gate -and ($withoutRestore -ne "$withoutGate-gate$gate" -or !$g.classes -or !$g.pixels -or
                  $g.rejected -or $g.better -or [long]$row.gateWarp -ne $g.warp -or
                  [long]$row.gatePairs -ne $g.pairs -or [long]$row.gatePixels -ne $g.pixels)) -or
-               (!$gate -and $withoutGate -ne $Mode)){throw "Invalid GPU candidate gate $base"}
+               (!$gate -and $withoutGate -ne $withoutRestore)){throw "Invalid GPU candidate gate $base"}
             $withoutTpl=$withoutGate -replace '-tpl[1-8]$',''
             $tpl=[int]$row.tplMode
             if($tpl -ne [int]$p.tpl_gpu.mode -or $tpl -notin 0,1,3,5,7 -or

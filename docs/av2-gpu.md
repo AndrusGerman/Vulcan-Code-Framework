@@ -581,3 +581,19 @@ El objetivo CMake av2_temporal_bench admite varios SPIR-V locales de confianza c
 En tipHD96 con política 3 y TPL7, el acumulado de GPU de doce filtros pasó de 36,824 a 26,622 ms. El tiempo total pasó de 18,502 a 19,909 s entre dos pasadas sin aislar el resto de la carga. La llamada completa del filtro incluyendo preparación pasó de 221 a 334 ms. El vídeo de 493349 bytes conservó la huella del anterior y 149318 vectores fraccionarios. No queda demostrada una mejora total. La comparación de calidad manteniendo el filtro temporal SVT con el resto de decisiones híbridas mostró −1,822 puntos frente a −1,952 con el temporal Vulkan. Ambas superan la pérdida admitida en esta escena reducida.
 
 La nueva prueba av2_temporal contrasta 92000 vectores y muestras en total con el cálculo escalar en bloques parciales, planos con paso ampliado y entre una y cuatro referencias. Pasaron las 13 pruebas, spirv-val y la validación de sincronización sobre el nuevo caso.
+
+## 2.72 — Control de filtros de la capa superior
+
+En dual y dual-flujo, VKCF_AV2_RESTORE=1 conserva GDF en las imágenes de la capa superior, 2 permite CDEF con búsqueda de nivel 7, y 3 permite ambos. El 4 conserva los niveles originales de SVT en las imágenes sujetas a la simplificación de filtros, incluidos los ajustes de Wiener y CCSO. La evaluación posterior sigue usando las demás aceleraciones del perfil. Los valores explícitos del usuario y de la secuencia prevalecen. El banco acepta -restore1 a -restore4 como último sufijo. El perfil registra cuántas imágenes recibieron la política. En la primera prueba la comprobación rechazó el perfil al encontrar cero imágenes. La versión corregida consulta el modo de sesión antes de la publicación del mapa de búsqueda. El banco de calibración conserva también el mini-GOP del control.
+
+Prueba reducida tipHD96, 1920×1088, LP 0, preset 5, CRF 132, POOLS=3, TPL7 y budget1. Una pasada por configuración, sin atribuir diferencias de tiempo a una sola opción. El control CPU tardó 30,287 s y obtuvo 90,145 VMAF después del mapeo a SDR 1080p.
+
+| Filtros | Tiempo en s | Despachos CDEF / GDF | Tamaño vs CPU | Pérdida media VMAF | Imágenes con pérdida ≥1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Habitual | 21,060 | 48 / 48 | +2,37 % | 1,952 | 73 |
+| GDF | 18,255 | 48 / 96 | +2,52 % | 1,942 | 73 |
+| CDEF | 18,497 | 96 / 48 | +2,58 % | 2,252 | 77 |
+| Ambos | 19,543 | 96 / 96 | +2,66 % | 2,261 | 76 |
+| Niveles de SVT | 18,633 | 96 / 96 | +2,68 % | 2,229 | 78 |
+
+Las seis salidas decodificaron 96 imágenes con CICP 9/16/9, rango limitado, 10 bits y la masterización esperada. Ambos controles reprodujeron sus huellas previas. Las 48 imágenes de capa superior activaron las opciones 1 a 3. El perfil 4 afectó a 84 imágenes. Los 32 fotogramas sin uso posterior en la capa 5 perdieron 2,83 puntos con el perfil habitual y 3,45 al recuperar CDEF. Ninguna variante alcanza la calidad exigida en este diagnóstico. Las 13 pruebas pasaron y se conserva la configuración anterior por defecto.

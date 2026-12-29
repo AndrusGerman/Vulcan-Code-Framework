@@ -66,6 +66,11 @@ struct Session {
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
     }();
+    const unsigned restoreMode=[](){
+        char b[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_RESTORE",b,2)==1&&b[0]>='1'&&b[0]<='4'?unsigned(b[0]-'0'):0u;
+    }();
+    std::atomic<uint64_t> restorePictures{0},restoreHighest{0};
     unsigned poolRefs[4]{};
     struct Pool { unsigned count=0; uint64_t commit=0; };
     Pool pool[11]{};
@@ -352,6 +357,8 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(restoreMode&&(mode==69||mode==71))j["restore_filters"]={{"mode",restoreMode},
+            {"pictures",restorePictures.load()},{"highest",restoreHighest.load()}};
         if(pool[1].count){
             j["pools"]["policy"]=compactPools;
             j["pools"]["recon"]={{"deferred",poolRefs[0]},{"allocated",poolRefs[1]},
@@ -533,6 +540,14 @@ struct Session {
 };
 }
 void* vkcf_me_open(int mode,const char* report)try{return new Session(mode,report);}catch(...){return nullptr;}
+unsigned vkcf_restore_filters(void* opaque,unsigned highest){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->restoreMode||(s->mode!=69&&s->mode!=71)||s->failures)return 0;
+    if(!highest&&s->restoreMode!=4)return 0;
+    ++s->restorePictures;
+    if(highest)++s->restoreHighest;
+    return s->restoreMode;
+}
 int vkcf_compact_pools(void* opaque){
     return opaque ? int(static_cast<Session*>(opaque)->compactPools) : 0;
 }
