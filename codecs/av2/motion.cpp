@@ -447,7 +447,23 @@ struct Session {
     unsigned finishKernel()const{return finishPolicy()>4?finishPolicy()-4:finishPolicy();}
     struct FinalLayer {Counter eligible{0},votes{0},removed{0},changed{0},ns{0};} finalLayers[8]{};
     uint64_t finalChecked=0,finalErrors=0;
+    // -1 keeps the historical defaults. Only an active, non-audit stop
+    // policy may override the variance cache independently of pruning.
+    const int cacheOverride=[](){
+        char v[2]{};
+        const auto n=GetEnvironmentVariableA("VKCF_AV2_WARP_CACHE",v,2);
+        return n==1&&v[0]>='0'&&v[0]<='4'?int(v[0]-'0'):-1;
+    }();
+    bool cacheSelected()const{
+        const auto stop=stopPolicy();
+        return cacheOverride>=0&&(stop==9||stop==11||stop==13)&&!finishPolicy()&&!reviewMode;
+    }
+    unsigned cachePolicy()const{
+        if(cacheSelected())return unsigned(cacheOverride);
+        return stopPolicy()>=11?((stopPolicy()&1u)?1u:2u):0u;
+    }
     Counter warpQueries{0},warpHits{0},warpRejected{0},warpAvoided{0},reuseErrors{0};
+    Counter extraQueries{0},extraHits{0},extraRejected{0},extraAvoided{0};
     struct StopClass {
         Counter blocks{0},trials{0},excluded{0},rejected{0},better{0},missed{0},ns{0};
     } stopClasses[3]{};
@@ -719,9 +735,12 @@ struct Session {
             auto& t=j["stop_gpu"];
             t={{"mode",stopPolicy()},{"frames",contestFrames},{"quadrants",4*contestTiles},
                {"checked",stopChecked},{"errors",stopErrors}};
-            if(stopPolicy()>=11)t["reuse"]={{"queries",warpQueries.load()},{"matches",warpHits.load()},
-                {"checked",(stopPolicy()&1u)?0ull:warpHits.load()},{"errors",reuseErrors.load()},
+            if(cacheSelected())t["cache_override"]=cacheOverride;
+            if(cachePolicy())t["reuse"]={{"queries",warpQueries.load()},{"matches",warpHits.load()},
+                {"checked",(cachePolicy()&1u)?0ull:warpHits.load()},{"errors",reuseErrors.load()},
                 {"rejected",warpRejected.load()},{"pixels",warpAvoided.load()}};
+            if(cachePolicy()>=3)t["extra"]={{"queries",extraQueries.load()},{"matches",extraHits.load()},
+                {"rejected",extraRejected.load()},{"pixels",extraAvoided.load()}};
             for(auto& l:stopClasses)t["classes"].push_back({{"blocks",l.blocks.load()},
                 {"trials",l.trials.load()},{"excluded",l.excluded.load()},{"rejected",l.rejected.load()},
                 {"better",l.better.load()},{"missed",l.missed.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
@@ -1078,9 +1097,20 @@ void vkcf_screen_check(void* opaque,unsigned error){
     ++s->checks;++s->screenChecks;
     if(error){++s->screenErrors;++s->errors;}
 }
+unsigned vkcf_warp_cache_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->cachePolicy():0;
+}
+void vkcf_warp_extra(void* opaque,unsigned queries,unsigned hits,unsigned rejected,unsigned errors,unsigned area){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->cachePolicy()<3)return;
+    s->extraQueries+=queries;s->extraHits+=hits;s->extraRejected+=rejected;
+    s->extraAvoided+=uint64_t(rejected)*area;
+    vkcf_warp_reuse(opaque,queries,hits,rejected,errors,area);
+}
 void vkcf_warp_reuse(void* opaque,unsigned queries,unsigned hits,unsigned rejected,unsigned errors,unsigned area){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->stopPolicy()<11)return;
+    if(!s||!s->cachePolicy())return;
     if(hits>queries||rejected>hits||!area||area>65536u||errors>hits){++s->errors;return;}
     s->warpQueries+=queries;s->warpHits+=hits;s->warpRejected+=rejected;
     s->warpAvoided+=uint64_t(rejected)*area;

@@ -1964,3 +1964,43 @@ Stop13 consiguió un 4,59 % más de fps que stop9 en esta ronda y redujo el tiem
 Stop13 encontró 125 477 coincidencias en 243 010 consultas de la caché local, con 96 558 predicciones omitidas y 314 811 456 píxeles ahorrados. Los descartes de la regla afín sobre la máscara de Vulkan pasaron de 20 594 a 26 378. La selección de modos estuvo activa 29,88 s frente a 30,41 s en stop9. El tiempo GPU medido aumentó de 2,14 a 2,50 s y el tiempo de espera de envíos de 2,94 a 3,36 s. El uso global de la RTX fue del 5,04 % de media y 39 % máximo con stop13, frente al 3,45 % y 39 % con stop9. Ambas rondaron los 515 MiB máximos de memoria de la tarjeta según el muestreo.
 
 **Resultado experimental.** En el control CPU, 125 de 132 muestras de GPU fueron válidas y marcaron 0 %. El mínimo de RAM libre fue de 1 468 MiB, con tiempos de CPU muy variables entre sesiones (71,91 s en 3.12). La ruta híbrida tardó 2,39 s más que la mitad del tiempo de CPU. Ninguna de las dos completó 60 s de codificación y faltan repeticiones en distintas escenas. Se mantiene stop13 como candidato experimental. La siguiente comparación debe aislar la caché de varianza de las decisiones de poda y comprobar que la caché por sí sola conserva la salida bit a bit. Shang-Chi sigue pendiente.
+
+### Ampliación de 3.13 a 240 fotogramas 4K
+
+Una ronda de `scene240.mkv` (10,01 s de vídeo, HDR10) con los binarios de 3.13 y la misma entrada FFV1 para las tres rutas. API de fotogramas, LP 0, preset 5, CRF 132, GOP normal y CDEF compacto por bandas de seis filas. El reloj mide la conversión con inicialización y vaciado. Se excluyen la espera previa de memoria y las métricas posteriores. La comparación utiliza la CPU SIMD de la misma ronda. Una huella CPU anterior con otro flujo de entrada difiere y queda fuera de esta comparación.
+
+| Ruta | Tiempo | fps | Ventaja en fps | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 177,620 s | 1,351 | — | 1 801 234 | 96,534 | 53,638 dB |
+| Vulkan stop9 | 98,272 s | 2,442 | +80,74 % | 1 876 222 | 95,568 | 52,862 dB |
+| Vulkan stop13 | 92,748 s | 2,588 | +91,51 % | 1 878 745 | 95,572 | 52,859 dB |
+
+AVM mostró las 240 imágenes de cada archivo sin errores, con 10 bits en rango limitado, CICP 9/16/9 y dos apariciones del MDCV esperado. VMAF se calculó tras mapeo tonal a SDR y reducción a 1080p. La pérdida de stop13 fue de 0,962 puntos y el tamaño creció un 4,30 %. El margen para descartar más candidatos es estrecho. Para alcanzar 2× faltó ahorrar 3,94 s en esta ronda. Falta repetir cada escena al menos dos veces, con dos escenas independientes y un mínimo de 60 s de codificación por ruta.
+
+Stop13 registró 668 780 consultas de varianza, 354 310 coincidencias y 280 584 predicciones omitidas (570 200 192 píxeles). La selección de modos estuvo activa 50,51 s, con 20,64 s exclusivos. Los tiempos de GPU y de envío hasta señalización fueron de 5,35 s y 7,08 s. Estos intervalos se solapan. La utilización global de la RTX fue del 5,56 % de media y 51 % máximo. El control CPU marcó 0 % en 321 muestras válidas de 332. El descenso del tiempo del híbrido combina trabajo de Vulkan, poda y cambios de CPU. La medición no aísla la aportación de cada componente.
+
+### 3.14 · Reutilización exacta de la varianza afín
+
+La variable experimental `VKCF_AV2_WARP_CACHE` separa la reutilización de varianza en SVT de las decisiones de poda guiadas por Vulkan. Se aplica a stop9, stop11 y stop13 sin refinamiento final ni revisión. Al omitirla se conserva la configuración de 3.13.
+
+| Sufijo de prueba | Política |
+| --- | --- |
+| `-warp0` | Control sin caché |
+| `-warp1` | Ocho entradas para WARP_NEWMV con WARP_DELTA |
+| `-warp2` | Recalcular todas las coincidencias de la primera familia |
+| `-warp3` | Añadir otras ocho entradas independientes para el resto de modos afines elegibles |
+| `-warp4` | Recalcular las coincidencias de ambas familias |
+
+La caché vive en la CPU, dentro de la misma clase de candidatos y bloque de luminancia. Exige una referencia única, el mismo filtro, vector, modo de predicción, modo de movimiento y modelo afín. Se excluyen la mezcla inter/intra y otras herramientas que pueden alterar la predicción. Para los supervivientes se vuelven a generar los píxeles. `stop_gpu.reuse` cuenta ambas familias y `stop_gpu.extra` mide el subconjunto añadido. La auditoría informa del trabajo que se habría evitado. El banco exige una pareja con `-warp0` y la misma huella SHA-256. Los modos de auditoría quedan fuera de la calificación de velocidad.
+
+**Diagnóstico 4K de 16 imágenes.** SwiftShader con validación de sincronización verificó las 116 061 coincidencias sin divergencias. En la RTX 5070 Laptop, los modos 0, 1 y 3 completaron cada uno 420 envíos con validación, sin pérdida de dispositivo. Los cuatro resultados coincidieron con la salida de 3.13 de 298 599 bytes. AVM confirmó 16 imágenes, CICP 9/16/9 limitado, 10 bits y MDCV correcto. El análisis detallado conservó 49 718 bloques, 326 280 candidatos afines, 56 622 finalistas y 37 679 exclusiones. La primera familia evitó 76 162 predicciones y la ampliación elevó el total a 95 352, con 55 710 592 píxeles adicionales evitados.
+
+**Comprobación de 96 imágenes.** En `loop314-tip96` se repitió la escena de `loop313b-96` con LP 0 y la API de fotogramas. La huella de la fuente y la de cada salida coinciden con sus controles respectivos en 3.13. Las tres configuraciones stop13 produjeron 1 092 824 bytes con SHA-256 `C8B1FD5C0CC855C4C2A6F255C745A4B258CAF99B0BE3C5848E79C1E33521BA94` y 26 378 exclusiones de la regla afín. El control CPU mantuvo 1 047 909 bytes.
+
+| Caché | Coincidencias | Predicciones omitidas | Píxeles evitados |
+| --- | ---: | ---: | ---: |
+| Desactivada | 0 | 0 | 0 |
+| Primera familia | 125 477 | 96 558 | 314 811 456 |
+| Ampliada | 159 653 | 121 265 | 404 779 456 |
+
+La ampliación evitó otras 24 707 predicciones y 89 968 000 píxeles a costa de 193 465 consultas adicionales. El incremento del 25,59 % en predicciones omitidas mide trabajo local. El reloj detectó una suspensión de 97,84 s durante CPU y se excluye la ronda entera de la comparación de velocidad. El coste de consultar la caché y el impacto neto en fps quedan por medir con carga estable. La opción ampliada continúa siendo experimental.

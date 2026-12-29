@@ -111,7 +111,7 @@ $cases=foreach($directory in $Directories){
         Assert-Av2Direct $p $direct
         $withoutDirect=$row.mode -replace '-direct1$',''
         if(($direct -and ($row.mode -ne "$withoutDirect-direct1" -or
-                $withoutDirect -notmatch '-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9(?:-final[1357])?|1[13]))?$')) -or
+                $withoutDirect -notmatch '-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?$')) -or
            (!$direct -and $row.mode -ne $withoutDirect) -or
            [long]$row.directBytes -ne [long]$p.cdef_view.host_copy_bytes_saved){throw "Bad CDEF view $base"}
         if($direct){
@@ -120,6 +120,23 @@ $cases=foreach($directory in $Directories){
                (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutDirect.ivf").Hash -ne $row.sha256){
                 throw "CDEF view changed bitstream $base"
             }
+        }
+        $cache=if($null -eq $row.warpCache){-1}elseif($row.warpCache -match '^(-1|[0-4])$'){[int]$row.warpCache}else{throw "Bad cache metadata $base"}
+        if($cache -ge 0){
+            if($withoutDirect -notmatch "-rank17-contest5-angle1-key[13]-stop(?:9|1[13])-warp$cache$"){
+                throw "Bad warp label $base"
+            }
+            if($cache){
+                $peerMode=$withoutDirect -replace '-warp[1-4]$','-warp0'
+                $peer=@($allRows|Where-Object {$_.mode -eq $peerMode -and $_.round -eq $row.round})
+                if($peer.Count -ne 1 -or $peer[0].warpCache -ne '0' -or $peer[0].sha256 -ne $row.sha256 -or
+                    (Get-FileHash -LiteralPath "$dir/$($row.round)-$peerMode.ivf").Hash -ne $row.sha256){
+                    throw "Warp reuse changed video or lacks a matched control $base"
+                }
+                $uncached=Get-Content -LiteralPath "$dir/$($row.round)-$peerMode.json" -Raw|ConvertFrom-Json
+                Assert-Av2Stop $uncached ([int]$row.stopMode) 0
+            }
+            $withoutDirect=$withoutDirect -replace '-warp[0-4]$',''
         }
         $finalMode=[int]$row.finalMode
         Assert-Av2Final $p $finalMode
@@ -136,7 +153,7 @@ $cases=foreach($directory in $Directories){
             }
         }
         $stopMode=[int]$row.stopMode
-        Assert-Av2Stop $p $stopMode
+        Assert-Av2Stop $p $stopMode $cache
         $withoutStop=$withoutFinal -replace '-stop(?:[1-9]|1[0-4])$',''
         if(($stopMode -and ($withoutFinal -ne "$withoutStop-stop$stopMode" -or
            $withoutStop -notmatch '-rank17-contest5-angle1-key[13]$')) -or
@@ -596,7 +613,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped;frameStorage=[int]$cpu[0].frameStorage;miLayout=[int]$cpu[0].miLayout;workerStorage=[int]$cpu[0].workerStorage
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

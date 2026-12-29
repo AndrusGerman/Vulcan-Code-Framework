@@ -51,11 +51,16 @@ if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagn
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
 $direct=0
-if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9(?:-final[1357])?|1[13]))?)-direct1$'){
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?)-direct1$'){
     $runMode=$Matches[1]
     $direct=1
 }
 Assert-Av2Direct $gpu $direct
+$warpCache=-1
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13]-stop(?:9|1[13]))-warp([013])$'){
+    $runMode=$Matches[1]
+    $warpCache=[int]$Matches[2]
+}
 $finalMode=0
 if($runMode -match '^(.+-rank17-contest5-angle1-key3-stop9)-final([1357])$'){
     $runMode=$Matches[1]
@@ -67,7 +72,7 @@ if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13579]|1[13])$'){
     $runMode=$Matches[1]
     $stopMode=[int]$Matches[2]
 }
-Assert-Av2Stop $gpu $stopMode
+Assert-Av2Stop $gpu $stopMode $warpCache
 $seedMode=0
 if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-seed([135])$'){
     $runMode=$Matches[1]
@@ -187,6 +192,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_CDEF_DIRECT=$direct
     VKCF_AV2_FINAL=$finalMode
+    VKCF_AV2_WARP_CACHE=if($warpCache -ge 0){"$warpCache"}else{''}
     VKCF_AV2_STOP=$stopMode
     VKCF_AV2_SEED=$seedMode
     VKCF_AV2_EARLY_REF=$earlyMode
@@ -249,7 +255,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2MiLayout $p $settings.VKCF_AV2_MI_LAYOUT
     Assert-Av2Direct $p $direct
     Assert-Av2Final $p $finalMode
-    Assert-Av2Stop $p $stopMode
+    Assert-Av2Stop $p $stopMode $warpCache
     Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode
     Assert-Av2KeyAngle $p $keyAngleMode

@@ -4,6 +4,7 @@
 param([Parameter(Mandatory)][string]$Baseline,
       [Parameter(Mandatory)][string[]]$Candidates,
       [switch]$Final,
+      [switch]$WarpCache,
       [string]$FFmpeg="$PSScriptRoot/../ffmpeg/bin/ffmpeg.exe")
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-review.ps1"
@@ -35,7 +36,8 @@ foreach($file in @($Baseline)+$Candidates){
     }
     $identity=$settings
     $policy=[int]$p.stop_gpu.mode
-    Assert-Av2Stop $p $policy
+    $cache=if($WarpCache){[int]$p.stop_gpu.cache_override}else{-1}
+    Assert-Av2Stop $p $policy $cache
     $seed=[int]$p.seed_gpu.mode
     Assert-Av2Seed $p $seed
     $audit=($policy -gt 0 -and $policy%2 -eq 0) -or ($seed -in 2,4,6)
@@ -45,6 +47,13 @@ foreach($file in @($Baseline)+$Candidates){
         if($policy -ne 9 -or $p.key_angle_gpu.mode -ne 3 -or $seed){throw 'Finalist comparison requires key3 and stop9'}
         $audit=$finalMode -in 2,4,6,8
     }elseif($finalMode){throw 'Use -Final with a stop9 control'}
+    if($WarpCache){
+        if($Final -or $seed -or !$p.warp_motion -or $policy -notin 9,11,13 -or $p.key_angle_gpu.mode -ne 3 -or
+           (!$control -and $cache) -or ($control -and (!$cache -or $control.stopMode -ne $policy))){
+            throw 'Use the same stop policy with cache disabled first'
+        }
+        $audit=$true
+    }
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
     $rd=$p.decisions.pd1.inter_picture.psobject.Properties.Value
@@ -83,7 +92,7 @@ foreach($file in @($Baseline)+$Candidates){
     }
     if($policy -ge 5){
         $entry.excluded=Get-WorkCount $p.stop_gpu.classes excluded
-        if($audit -and !$Final){
+        if($audit -and !$Final -and !$WarpCache){
             $entry.missed=Get-WorkCount $p.stop_gpu.classes missed
             $entry.rejected=Get-WorkCount $p.stop_gpu.classes rejected
             $entry.excludedWorkerMs=($p.stop_gpu.classes|Measure-Object excluded_worker_ms -Sum).Sum
@@ -107,8 +116,21 @@ foreach($file in @($Baseline)+$Candidates){
             }
         }elseif($control){throw 'Missing final policy on candidate'}
     }
+    if($WarpCache){
+        $entry.cache=$cache
+        $entry.reuse=$p.stop_gpu.reuse
+        $entry.extra=$p.stop_gpu.extra
+        if($control){
+            if($entry.excluded -ne $control.excluded){throw 'Changed pruning'}
+            foreach($name in $stats.Keys){
+                foreach($k in 'tested','pruned','pixels'){
+                    if($stats[$name].$k -ne $control.warpFamilies[$name].$k){throw "Warp cache changed $name/$k"}
+                }
+            }
+        }
+    }
     if(!$control){
-        if($finalMode -or (!$Final -and ($policy -or $seed))){throw 'Select a baseline with the tested policy disabled'}
+        if($finalMode -or (!$Final -and !$WarpCache -and ($policy -or $seed))){throw 'Select a baseline with the tested policy disabled'}
         $control=$entry
         $reference=$hash
     }

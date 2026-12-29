@@ -9,6 +9,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateSet(5,7,9)][int]$Policy=5,
       [ValidateRange(0,18)][int]$Rank=0,
       [ValidateRange(0,14)][int]$StopMode=0,
+      [ValidateRange(-1,4)][int]$WarpCache=-1,
       [ValidateRange(0,8)][int]$FinalMode=0,
       [switch]$FrameStorage,
       [switch]$WorkerStorage,
@@ -49,6 +50,7 @@ $settings=@{
     VKCF_AV2_ACTIVITY='1'
     VKCF_AV2_TIMELINE='1'
     VKCF_AV2_FINAL="$FinalMode"
+    VKCF_AV2_WARP_CACHE=if($WarpCache -ge 0){"$WarpCache"}else{''}
     VKCF_AV2_STOP="$StopMode"
     VKCF_AV2_CDEF_DIRECT="$([int][bool]$Direct)"
     VKCF_AV2_SEED="$SeedMode"
@@ -114,7 +116,7 @@ try{
     Assert-Av2Rank $p $Rank
     Assert-Av2Angle $p $Angle
     Assert-Av2Final $p $FinalMode
-    Assert-Av2Stop $p $StopMode
+    Assert-Av2Stop $p $StopMode $WarpCache
     Assert-Av2Direct $p ([int][bool]$Direct)
     Assert-Av2Seed $p $SeedMode
     Assert-Av2Early $p $Early
@@ -132,7 +134,7 @@ try{
     if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
     $result=[pscustomobject]@{
         since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$transfer;streamed=[bool]$StreamBands;batch=$Batch;policy=$Policy
-        compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;early=$Early;direct=[bool]$Direct;seedMode=$SeedMode;stopMode=$StopMode;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
+        compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;early=$Early;direct=[bool]$Direct;seedMode=$SeedMode;stopMode=$StopMode;warpCache=$WarpCache;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
         denseBytes=$p.cdef_gpu.dense_bytes;copiedBytes=$p.cdef_gpu.copied_bytes
         map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms
         peakMs=($p.queue_timing.psobject.Properties.Value.peak_ms|Measure-Object -Maximum).Maximum
