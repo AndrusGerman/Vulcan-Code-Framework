@@ -36,6 +36,16 @@ VKCF_ME void vkcf_tip_rows_check(void*,uint64_t,unsigned);
 // Third plane aliases center search only in profiles where that search is disabled.
 // Low two header bits must stay zero for vkcf_get_center().
 #define VKCF_RECON_TAG 0x52454300u
+#define VKCF_MOMENTS_PRESENT 64u
+#define VKCF_MOMENTS_AUDIT 128u
+typedef struct VkcfMomentSource {
+    uintptr_t plane[3];
+    unsigned stride[3];
+} VkcfMomentSource;
+#define VKCF_MOMENT_WORDS ((unsigned)(sizeof(VkcfMomentSource)/sizeof(uint32_t)))
+VKCF_ME unsigned vkcf_tip_moments(void*);
+VKCF_ME int vkcf_tip_extended(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
+                              const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned,unsigned);
 VKCF_ME int vkcf_tip_map(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
                          const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned);
 VKCF_ME void vkcf_recon_used(void*,unsigned);

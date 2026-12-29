@@ -167,6 +167,11 @@ struct Session {
     Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
     std::unique_ptr<av2::ReconWindow> recon;
     const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
+    const unsigned momentsMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_MOMENTS",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
+    }();
+    Counter momentMaps{0},momentTiles{0};
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
     vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,lrPipe;
@@ -312,8 +317,10 @@ struct Session {
             {"ref_suggested",refSuggested.load()},{"ref_skipped",refSkipped.load()},{"ref_pixels",refPixels.load()},
             {"stack",refRoute[0].load()},{"refined",refRoute[1].load()},{"compound",refRoute[2].load()},
             {"suggested",warpProposed.load()},{"skipped",warpSkipped.load()},{"pixels",warpPixels.load()}};
-        if(mode>=62&&mode<=64)j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
-            {"rejected",screenRejected.load()},{"skipped_pixels",mode==63?0:avoided.load()},
+        if(momentsMode&& (mode==69||mode==71))j["tip_moments"]={{"mode",momentsMode},
+            {"frames",momentMaps.load()},{"tiles",momentTiles.load()},{"bytes",momentTiles.load()*16}};
+        if((mode>=62&&mode<=64)||(momentsMode&&(mode==69||mode==71)))j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
+            {"rejected",screenRejected.load()},{"skipped_pixels",(mode==63||((mode==69||mode==71)&&momentsMode==2))?0:avoided.load()},
             {"checked",screenChecks.load()},{"errors",screenErrors.load()}};
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
@@ -708,9 +715,18 @@ void vkcf_recon_used(void* opaque,unsigned kind){
     auto s=static_cast<Session*>(opaque);
     if(s&&kind<5)++s->reconUsed[kind];
 }
+unsigned vkcf_tip_moments(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return vkcf_tip_enabled(s)&&(s->reconMode&1u)&&s->tipMode!=2?s->momentsMode:0;
+}
 int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
                  const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
                  const uint32_t* mv,unsigned bidir,uint32_t* map,unsigned pitch,unsigned rows){
+    return vkcf_tip_extended(opaque,w,h,src,ss,a,as,b,bs,mv,bidir,map,pitch,rows,map?1+(w/16)*(h/16):0);
+}
+int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
+                      const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
+                      const uint32_t* mv,unsigned bidir,uint32_t* map,unsigned pitch,unsigned rows,unsigned words){
     if(!vkcf_tip_enabled(opaque)||!src||!a||!b||!mv||!w||!h||((w|h)&7u)||
        w>4096||h>2160||ss<w||as<w||bs<w)return 0;
     auto s=static_cast<Session*>(opaque);
@@ -743,12 +759,16 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
         cmd.bindPipeline(cp,*s->tipPipe);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
         const unsigned transform=s->reconMode>=7?2u:s->reconMode>=5?1u:0u;
-        const uint32_t args[]={offset,w,h,motion,transform};
+        const unsigned cells=blocks/4;
+        const unsigned moments=map&&pitch==w/16&&rows==h/16&&w==16*pitch&&h==16*rows&&
+            words>=1u+VKCF_MOMENT_WORDS+17u*cells?vkcf_tip_moments(s):0u;
+        const uint32_t args[]={offset,w,h,motion,transform,moments};
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
         cmd.dispatch(w/8,h/8,1);
         g.finish();
         auto scores=static_cast<const uint32_t*>(g.output.ptr);
-        const bool reuse=map&&s->reconMode&&w==16*pitch&&h==16*rows&&!vkcf_center_enabled(s);
+        const bool reuse=map&&s->reconMode&&pitch==w/16&&rows==h/16&&words>=cells+1&&
+            w==16*pitch&&h==16*rows&&!vkcf_center_enabled(s);
         const bool audit=s->tipMode==2 || (reuse&&!(s->reconMode&1u));
         unsigned votes=0,clean=0,shortlist=0;
         uint64_t single=0,gain=0,disagree=0,differences=0;
@@ -840,7 +860,19 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
             ++s->reconFrames;s->reconVotes+=votes;s->reconClean+=clean;
             if(transform){s->satdBlocks+=blocks;s->satdVotes+=shortlist;}
             // Publish only after the complete GPU result has passed bounds checks.
-            if(!audit)map[0]=VKCF_RECON_TAG|(s->reconMode<<2);
+            unsigned extra=0;
+            if(!audit&&moments){
+                static_assert(sizeof(VkcfMomentSource)%sizeof(uint32_t)==0);
+                VkcfMomentSource identity{};
+                identity.plane[0]=uintptr_t(src);identity.plane[1]=uintptr_t(a);identity.plane[2]=uintptr_t(b);
+                identity.stride[0]=ss;identity.stride[1]=as;identity.stride[2]=bs;
+                auto target=map+1+cells;
+                std::memcpy(target,&identity,sizeof(identity));
+                std::memcpy(target+VKCF_MOMENT_WORDS,scores+4*blocks,16*blocks);
+                ++s->momentMaps;s->momentTiles+=blocks;
+                extra=VKCF_MOMENTS_PRESENT|(moments==2?VKCF_MOMENTS_AUDIT:0u);
+            }
+            if(!audit)map[0]=VKCF_RECON_TAG|(s->reconMode<<2)|extra;
         }
         if(audit){
             s->tipChecks+=blocks;s->tipErrors+=differences;s->checks+=blocks;s->errors+=differences;

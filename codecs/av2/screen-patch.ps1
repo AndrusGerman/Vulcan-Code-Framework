@@ -31,10 +31,17 @@ static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionCo
        m->bawp_flag[0] || m->refinemv_flag || m->use_intrabc[0])return 0;
     const uint32_t* table=p->vkcf_map+2*p->vkcf_pitch*p->vkcf_h;
     unsigned ref=(unsigned)m->ref_frame[0],count=(table[0]>>8)&7;
-    if(ref>=count || count>6 || is_tip_ref_frame(m->ref_frame[0]))return 0;
+    const bool temporal=(table[0]&0xffffff00u)==VKCF_RECON_TAG;
+    const unsigned cells=p->vkcf_pitch*p->vkcf_h;
+    if(is_tip_ref_frame(m->ref_frame[0]))return 0;
+    if(temporal){
+        if(!(table[0]&VKCF_MOMENTS_PRESENT) || ref>=7 || ref>=ctx->num_total_refs_md ||
+           !pcs->ref_pic_ptr_array[ref] || !pcs->ref_pic_ptr_array[ref]->object_ptr ||
+           p->vkcf_capacity<1+VKCF_MOMENT_WORDS+19*cells)return 0;
+    }else if(ref>=count || count>6)return 0;
     unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     const unsigned nx=p->enhanced_pic->width/16,ny=p->enhanced_pic->height/16;
-    if(!w || !h || ((x|y|w|h)&15) || x+w>16*nx || y+h>16*ny ||
+    if(!w || !h || ((x|y|w|h)&(temporal?7u:15u)) || x+w>16*nx || y+h>16*ny ||
        !pcs->input_frame16bit || input->y_buffer!=pcs->input_frame16bit->y_buffer ||
        input->y_stride!=pcs->input_frame16bit->y_stride ||
        loc->input_origin_index!=y*input->y_stride+x)return 0;
@@ -44,16 +51,33 @@ static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionCo
        rec->height!=p->enhanced_pic->height)return 0;
     int64_t sum=0;
     uint64_t sse=0;
+    if(temporal){
+        VkcfMomentSource identity;
+        memcpy(&identity,table+1+cells,sizeof(identity));
+        if(nx!=p->vkcf_pitch || ny!=p->vkcf_h || identity.plane[0]!=(uintptr_t)input->y_buffer ||
+           identity.stride[0]!=input->y_stride)return 0;
+        unsigned index=0;
+        for(unsigned k=1;k<=2;k++)
+            if(identity.plane[k]==(uintptr_t)rec->y_buffer && identity.stride[k]==rec->y_stride)index=k;
+        if(!index)return 0;
+        const uint32_t* base=table+1+cells+VKCF_MOMENT_WORDS+2*(index-1)+4*((y/8)*(2*nx)+x/8);
+        for(unsigned j=0;j<h/8;j++)for(unsigned i=0;i<w/8;i++){
+            const uint32_t* stats=base+4*(j*(2*nx)+i);
+            sum+=(int32_t)stats[0];
+            sse+=stats[1];
+        }
+    }else{
     const uint32_t* base=table+1+2*((ref*ny+y/16)*nx+x/16);
     for(unsigned j=0;j<h/16;j++)for(unsigned i=0;i<w/16;i++){
         const uint32_t* stats=base+2*(j*nx+i);
         sum+=(int32_t)stats[0];
         sse+=stats[1];
     }
+    }
     sum=(sum+2)>>2;
     int64_t var=(int64_t)((sse+8)>>4)-sum*sum/(w*h);
     *cost=var>0?(uint64_t)var:0;
-    return (table[0]&4)?2:1;
+    return (table[0]&(temporal?VKCF_MOMENTS_AUDIT:4u))?2:1;
 }
 '@
 $before=@'

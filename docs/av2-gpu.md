@@ -426,3 +426,13 @@ En tip96, las variantes 1 y 3 evitaron 658 y 1624 búsquedas de PD0 adicionales,
 ## 2.56 · Cuantización de imágenes no referenciadas
 
 La variante `-budget5` (VKCF_AV2_BUDGET=5) conserva los incrementos de qindex de las referencias del modo 1 y reduce los de las demás imágenes de 0/2/4/6 a 0/1/2/3. El mismo grupo de trabajo Vulkan calcula los tres valores y el anfitrión verifica la palabra completa. La variante 6 ejecuta el cálculo sin aplicar los cambios. En action96 el modo 6 verificó 95 mapas sin diferencias y reprodujo el SHA-256 del vídeo de control sin ajuste. Pasaron spirv-val y las 12 pruebas de CTest. Se mantiene desactivado por defecto hasta evaluar el impacto sobre calidad, tiempo y bytes.
+
+### Resultado de 2.56
+
+En scene240, el control SIMD tardó 132,558 s. Con budget1 y lr1 tardó 77,277 s (1,715×), con +2,88 % de bytes y pérdida media de 0,978 VMAF. La variante budget5 tardó 81,650 s (1,623×), con +3,88 % y −0,896 VMAF. Las imágenes con pérdida ≥1 bajaron de 122 a 106. El cambio se concentró en la capa 5, de 74 a 58. La racha más larga de 31 imágenes se mantuvo. Las otras capas no cambiaron de tamaño. Se verificaron los 240 fotogramas y los metadatos de color de budget5. Una ronda por perfil.
+
+## 2.57 · Varianza de luminancia en el envío de TIP
+
+En dual o dual-flujo con TIP y reconstrucción activos, `VKCF_AV2_MOMENTS=1` (sufijo final -moments1) calcula suma con signo y suma de cuadrados por grupo de 8 × 8 en las dos referencias reales. Reutiliza las lecturas de entrada y el envío de TIP. La tabla adicional contiene 16 bytes por grupo. Se valida la identidad de origen y referencia, las dimensiones, el paso de fila y el tipo de movimiento antes de usarla en la criba de SVT. Solo se aplica a traslaciones simples sin desplazamiento y sin herramientas extra. El resto usa la ruta normal. El modo 2 mantiene la predicción nativa y verifica cada coste consultado. Los predictores supervivientes se siguen generando en CPU.
+
+Pasaron las 12 pruebas CTest, incluida la verificación de momentos con paso de fila irregular, valores extremos y búferes incompletos, spirv-val y la capa de validación Vulkan en av2_tip_test. Sobre tip96 se auditaron 14 221 varianzas de SVT sin diferencias. Los perfiles de auditoría, control y aplicación directa produjeron el mismo SHA-256. El modo directo evitó 10 927 predicciones (46 781 568 píxeles), transfiriendo 114 048 000 bytes de estadísticas en 55 imágenes. La ronda registró 62,038 s de CPU, 53,438 s en el control híbrido y 40,412 s en la variante directa (1,535× frente a CPU, +2,22 % de tamaño y −0,525 VMAF). Los tiempos globales varían incluso en etapas ajenas a la predicción. No se atribuye la diferencia de tiempos íntegramente a esta optimización.

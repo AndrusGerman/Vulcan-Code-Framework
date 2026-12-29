@@ -8,7 +8,7 @@ static unsigned vkcf_recon_vote(const PictureParentControlSet* p,const ModeDecis
     const unsigned cells=p->vkcf_pitch*p->vkcf_h;
     if(!p->vkcf_map||!cells||3*cells+1>p->vkcf_capacity)return 0;
     const uint32_t *data=p->vkcf_map+2*cells;
-    if((data[0]&~60u)!=VKCF_RECON_TAG)return 0;
+    if((data[0]&~(60u|VKCF_MOMENTS_PRESENT|VKCF_MOMENTS_AUDIT))!=VKCF_RECON_TAG)return 0;
     const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     if(w<8||h<8||((x|y|w|h)&7u)||x+w>p->enhanced_pic->width||y+h>p->enhanced_pic->height||
        x+w>16*p->vkcf_pitch||y+h>16*p->vkcf_h)return 0;

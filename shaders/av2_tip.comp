@@ -4,7 +4,7 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 costs[];};
-layout(push_constant) uniform Params {uint start,w,h,mv,transform;} p;
+layout(push_constant) uniform Params {uint start,w,h,mv,transform,moments;} p;
 shared uvec4 partial[64];
 // Sum horizontal and vertical pair contrasts within this block. This fits
 // in 16 bits after reduction, as does each of the four 10-bit SAD values.
@@ -12,6 +12,7 @@ shared uint edges[64];
 // In each 8x8 workgroup, four independent 4x4 Walsh transforms for
 // unshifted past, future and equal blend. All lanes take the same barriers.
 shared ivec3 residual[64];
+shared ivec4 stats[64];
 uint pixel(uint base,ivec2 pos){
     uvec2 xy=uvec2(clamp(pos,ivec2(0),ivec2(p.w-1,p.h-1)));
     uint k=xy.y*p.w+xy.x;
@@ -35,6 +36,13 @@ void main(){
     partial[i]=uvec4(abs(src-a),abs(src-b),abs(src-((a+b+1)>>1)),abs(a-b));
     ivec2 adjacent=xy^((((i^(i>>3))&1u)==0u)?ivec2(1,0):ivec2(0,1));
     edges[i]=uint(abs(src-int(pixel(p.start,adjacent))));
+    if(p.moments!=0u){
+        // Same sign as SVT vf_hbd_10(prediction, original). Keep full
+        // precision until the CPU combines whole native prediction blocks.
+        int da=int(pixel(p.start+p.w*p.h/2,xy))-src;
+        int db=int(pixel(p.start+p.w*p.h,xy))-src;
+        stats[i]=ivec4(da,da*da,db,db*db);
+    }
     if(p.transform!=0u){
         int u=int(pixel(p.start+p.w*p.h/2,xy));
         int v=int(pixel(p.start+p.w*p.h,xy));
@@ -53,6 +61,7 @@ void main(){
     for(uint n=32;n!=0;n>>=1){
         if(i<n){
             partial[i]+=partial[i+n];edges[i]+=edges[i+n];
+            if(p.moments!=0u)stats[i]+=stats[i+n];
             if(p.transform!=0u)residual[i]+=residual[i+n];
         }
         barrier();
@@ -74,5 +83,6 @@ void main(){
         }
         c.w|=flags<<16;
         costs[id]=c;
+        if(p.moments!=0u)costs[p.w*p.h/64+id]=uvec4(stats[0]);
     }
 }

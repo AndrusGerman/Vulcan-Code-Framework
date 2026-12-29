@@ -33,8 +33,9 @@ Update-Source "$f/resource_coordination_process.c" '        if (scs->passes == 2
             pcs->vkcf_pitch = (frame->width+15)/16;
             pcs->vkcf_h = (frame->height+15)/16;
             const int center=vkcf_center_enabled(scs->static_config.vkcf_session);
-            if(center>=2){
-                const unsigned words=1+(center==3?14u:20u)*pcs->vkcf_pitch*pcs->vkcf_h;
+            const unsigned moments=vkcf_tip_moments(scs->static_config.vkcf_session);
+            if(center>=2 || moments){
+                const unsigned words=1+(moments?VKCF_MOMENT_WORDS:0)+(moments?19u:center==3?14u:20u)*pcs->vkcf_pitch*pcs->vkcf_h;
                 if(pcs->vkcf_capacity<words){
                     uint32_t* expanded=NULL;
                     SVT_MALLOC(expanded,(size_t)words*sizeof(uint32_t));

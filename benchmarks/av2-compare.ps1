@@ -81,12 +81,19 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutMosaic=$Mode -replace '-mosaic[1-4]$',''
+            $withoutMoments=$Mode -replace '-moments[12]$',''
+            $mom=[int]$row.momentsMode
+            if($mom -ne [int]$p.tip_moments.mode -or $mom -notin 0,1 -or
+               ($mom -and ($Mode -ne "$withoutMoments-moments1" -or $p.screen.errors -or !$p.screen.skipped_pixels -or
+                $p.screen.checked -or $p.screen.queries -ne [int]$row.screen_queries -or
+                $p.tip_moments.tiles -ne [int]$row.momentsTiles -or $p.tip_moments.frames -ne [int]$row.momentsMaps)) -or
+               (!$mom -and $withoutMoments -ne $Mode)){throw "Invalid temporal variance $base"}
+            $withoutMosaic=$withoutMoments -replace '-mosaic[1-4]$',''
             $mx=[int]$row.mosaicMode
             if($mx -ne [int]$p.mosaic_gpu.mode -or $mx -notin 0,1,3 -or $p.mosaic_gpu.differences -or
-               ($mx -and ($Mode -ne "$withoutMosaic-mosaic$mx" -or !$p.mosaic_gpu.used -or
+               ($mx -and ($withoutMoments -ne "$withoutMosaic-mosaic$mx" -or !$p.mosaic_gpu.used -or
                 $p.mosaic_gpu.used -ne [int]$row.mosaicUsed -or $p.mosaic_gpu.checked -ne [int]$row.mosaicChecked)) -or
-               (!$mx -and $withoutMosaic -ne $Mode)){throw "Invalid partition map $base"}
+               (!$mx -and $withoutMosaic -ne $withoutMoments)){throw "Invalid partition map $base"}
             $policy=$withoutMosaic -replace '-lr[1-4]$',''
             $lr=[int]$row.lrMode
             if($lr -ne [int]$p.lr_gpu.mode -or $lr -notin 0,1,3 -or $p.lr_gpu.differences -or

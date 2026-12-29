@@ -186,7 +186,52 @@ static bool mosaicTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
     return !vkcf_me_close(s)&&ok;
 }
+static bool momentTest(unsigned mode){
+    SetEnvironmentVariableA("VKCF_AV2_TIP","3");
+    SetEnvironmentVariableA("VKCF_AV2_RECON","1");
+    SetEnvironmentVariableA("VKCF_AV2_MOMENTS",mode==1?"1":"2");
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_MOMENTS",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
+    if(!s)return false;
+    constexpr unsigned w=128,h=128,p=w+5,cells=w*h/256,words=1+17*cells+VKCF_MOMENT_WORDS;
+    std::array<uint8_t,w*h> data{};
+    std::array<uint32_t,2*cells> field{};
+    std::array<uint32_t,w*h/32> mv{};
+    std::array<uint16_t,p*h> src{},a{},b{};
+    std::array<uint32_t,words+1> map{};
+    for(unsigned i=0;i<p*h;i++){
+        src[i]=i<8*p?1023:((i*1723)^(i>>2))&1023;
+        a[i]=i<8*p?0:1023;
+        b[i]=i<8*p?1023:0;
+    }
+    for(unsigned i=0;i<mv.size();i++)mv[i]=i*413351u;
+    bool ok=vkcf_tip_moments(s)==mode&&vkcf_av2_field(s,data.data(),w,w,h,0,field.data(),field.size())==26;
+    auto run=[&](unsigned n){
+        vkcf_tip_extended(s,w,h,src.data(),p,a.data(),p,b.data(),p,mv.data(),1,map.data(),w/16,h/16,n);
+    };
+    map.fill(0xdeadbeef);
+    run(cells);
+    ok&=map[0]==0xdeadbeef;
+    run(words-1);
+    ok&=map[0]==(VKCF_RECON_TAG|4u)&&map[1+cells]==0xdeadbeef;
+    run(words);
+    ok&=map.back()==0xdeadbeef&&map[0]==(VKCF_RECON_TAG|4u|VKCF_MOMENTS_PRESENT|
+        (mode==2?VKCF_MOMENTS_AUDIT:0u));
+    for(unsigned y=0;y<h;y+=8)for(unsigned x=0;x<w;x+=8)for(unsigned r=0;r<2;r++){
+        int sum=0,sse=0;
+        for(unsigned j=0;j<8;j++)for(unsigned i=0;i<8;i++){
+            const unsigned k=(y+j)*p+x+i;
+            const int delta=int(r?b[k]:a[k])-src[k];
+            sum+=delta;sse+=delta*delta;
+        }
+        const unsigned pos=1+cells+VKCF_MOMENT_WORDS+4*(y/8*(w/8)+x/8)+2*r;
+        ok&=map[pos]==uint32_t(sum)&&map[pos+1]==uint32_t(sse);
+    }
+    return !vkcf_me_close(s)&&ok;
+}
 int main(){
+    if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
