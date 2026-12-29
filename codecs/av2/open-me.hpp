@@ -371,7 +371,7 @@ struct OpenMe {
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
                 if(rate){
                     g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
-                    pc.tree=budget>=3?14u:13u;
+                    pc.tree=budget>=5?17u:budget>=3?14u:13u;
                     g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                     g.cb.dispatch(1,1,1);
                 }

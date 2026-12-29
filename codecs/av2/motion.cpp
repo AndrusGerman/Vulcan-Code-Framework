@@ -202,7 +202,7 @@ struct Session {
     Counter rowCount{0},rowSamples{0},rowFailures{0};
     const unsigned budgetMode=[](){
         char v[2]{};
-        if(GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        if(GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,2)!=1||v[0]<'1'||v[0]>'6')return 0u;
         return unsigned(v[0]-'0');
     }();
     Counter budgetMaps{0},budgetChecks{0},budgetErrors{0},budgetEligible{0},budgetChanged{0},budgetDelta{0};
@@ -1121,8 +1121,9 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                 ++s->budgetMaps;
                 const unsigned confidence=unsigned(50ull*(inter+clear)/cells);
                 const unsigned tier=confidence<25?0u:confidence<50?1u:confidence<77?2u:3u;
-                const unsigned q=tier+unsigned(tier&&s->budgetMode>=3);
-                const unsigned expected=0xb1000000u|(confidence<<12)|(q?((q-1)|(q<<4)|(2*q<<8)):0u);
+                const unsigned q=tier+unsigned(tier&&(s->budgetMode==3||s->budgetMode==4));
+                const unsigned disposable=s->budgetMode>=5?tier:2*q;
+                const unsigned expected=0xb1000000u|(confidence<<12)|(q?((q-1)|(q<<4)|(disposable<<8)):0u);
                 ++s->budgetChecks;++s->checks;
                 if(map[cells-1]!=expected){
                     map[cells-1]=0;++s->budgetErrors;++s->errors;

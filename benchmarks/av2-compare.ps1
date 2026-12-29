@@ -101,8 +101,8 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid TIP workers $base"
             }
             $budget=[int]$row.budgetMode
-            $label=$stem -replace '-budget[1-4]$',''
-            if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3 -or
+            $label=$stem -replace '-budget[1-6]$',''
+            if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3,5 -or
                ($null -ne $budgetSetting -and $budgetSetting -ne $budget) -or
                ($budget -and ($stem -ne "$label-budget$budget" -or !$p.budget_gpu.changed -or
                 $p.budget_gpu.checked -ne $p.budget_gpu.maps -or $p.budget_gpu.differences -or

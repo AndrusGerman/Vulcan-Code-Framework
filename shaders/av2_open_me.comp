@@ -391,12 +391,15 @@ void budget(){
         uint confidence=totals[0]*50u/cells;
         uint tier=uint(confidence>=25u)+uint(confidence>=50u)+uint(confidence>=77u);
         uint extra=(tier!=0u&&p.tree==14u)?1u:0u;
-        uint offsets=(tier>0u?tier-1u+extra:0u)|((tier+extra)<<4)|((2u*tier+extra*2u)<<8);
+        // Mode 17 preserves reference offsets but halves the increase
+        // on pictures that will never be used as prediction references.
+        uint disposable=(p.tree==17u?1u:2u)*(tier+extra);
+        uint offsets=(tier>0u?tier-1u+extra:0u)|((tier+extra)<<4)|(disposable<<8);
         outData[base+cells+9u*tiles]=0xb1000000u|(confidence<<12)|offsets;
     }
 }
 void main(){
-    if(p.tree==13u||p.tree==14u){budget();return;}
+    if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
     if(p.tree>=4 && p.tree<=10){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
