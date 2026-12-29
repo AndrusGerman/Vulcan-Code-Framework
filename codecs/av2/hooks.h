@@ -209,6 +209,7 @@ VKCF_ME void vkcf_contest_search(void*,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_contest_record(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_tx_policy(void*);
 VKCF_ME void vkcf_tx_result(void*,unsigned,unsigned,unsigned,uint64_t);
+VKCF_ME unsigned vkcf_root_policy(void*);
 VKCF_ME unsigned vkcf_seed_policy(void*);
 VKCF_ME void vkcf_seed_record(void*,unsigned,unsigned,unsigned,const unsigned*,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_finish_policy(void*);

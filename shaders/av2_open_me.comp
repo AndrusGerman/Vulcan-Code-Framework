@@ -989,7 +989,7 @@ void seedTrees(){
     if(full){
         uint x=origin.x+(k&1u),y=origin.y+(k>>1);
         uint addr=(y*nx+x)*p.refs*85u;
-        uint error=outData[base+12u*tiles+y*stride+x];
+        uint error=outData[base+(p.tree==28u?11u:12u)*tiles+y*stride+x];
         uint best=0xffffffffu,id=0u;
         uvec4 sub=uvec4(0xfffffu);
         for(uint r=0u;r<p.refs;r++){
@@ -1003,7 +1003,12 @@ void seedTrees(){
         uint peak=0u,spread=0u;
         for(uint q=0u;q<4u;q++){
             uint v=(error>>(q*8u))&127u;
-            peak=max(peak,v==0u?127u:v-1u);
+            if(p.tree==28u){
+                // Spatial SAD in units of 128. Missing top/left edges
+                // cannot justify merging a high-error temporal prediction.
+                uint proxy=(x==0u||y==0u)?0xfffffu:128u*(1u+((error>>(q*8u))&255u));
+                peak=max(peak,min(sub[q],proxy));
+            }else peak=max(peak,v==0u?127u:v-1u);
             spread=max(spread,sub[q]);
         }
         uint children=sub.x+sub.y+sub.z+sub.w;
@@ -1011,6 +1016,11 @@ void seedTrees(){
         bool split=hard || (p.tree==26u ? best>children+2400u+children/4u :
                                best>children+768u+children/12u || peak>20u);
         bool merge=!split && peak<=6u && best<=10240u && best<=children+512u;
+        if(p.tree==28u){
+            hard=peak>4608u || spread>12288u;
+            split=hard || peak>2560u || best>children+1024u+children/8u;
+            merge=!split && peak<=1280u && best<=6144u && best<=children+384u;
+        }
         sad8[i]=uint(split)|(uint(merge)<<1)|(uint(hard)<<2);
         sad8[128u+i]=id;
     }
@@ -1028,7 +1038,7 @@ void seedTrees(){
         }
         word=0xd4000000u|(weak<<8)|(root?16u:mask);
     }
-    outData[base+11u*tiles+n]=word;
+    outData[(p.tree==28u?p.slots:base+11u*tiles)+n]=word;
 }
 // Two lanes per ray. The current frame and both edges are already resident.
 // Signed increments are rounded geometric slopes at 3 degree intervals.
@@ -1080,7 +1090,7 @@ void rayScores(){
 }
 void main(){
     if(p.tree==27u){rayScores();return;}
-    if(p.tree==25u||p.tree==26u){seedTrees();return;}
+    if(p.tree==25u||p.tree==26u||p.tree==28u){seedTrees();return;}
     if(p.tree==24u){
         // No temporal references on intra pictures. The branch is uniform
         // across a workgroup, including tiles truncated at the picture edge.

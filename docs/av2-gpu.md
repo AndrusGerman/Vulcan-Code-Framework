@@ -2479,3 +2479,47 @@ Una ronda de loop328-scene240, 240 fotogramas 3840×2160 HDR10, LP 0, preset 5, 
 ray1 descartó 111.464 de 362.981 candidatos elegibles en 35.407 bloques. El tiempo exclusivo de la capa base bajó de 8,885 s a 8,678 s. Se redujeron las imágenes tratadas por CDEF de 115 a 113 y los envíos totales de 6.183 a 6.092. La actividad global media del dispositivo pasó de 6,02 % a 5,96 %, con picos de 45 % y 50 % y máximos de memoria de 650 y 698 MiB. Es una ronda exploratoria. El cambio de decisiones también afecta a los fotogramas posteriores, por lo que los 2,60 s de diferencia no pueden atribuirse solo a las pruebas direccionales omitidas.
 
 La pérdida de ray1 fue de 0,941 puntos VMAF y el exceso de tamaño de 3,94 %. AVM decodificó las tres salidas completas sin errores con rango limitado, 10 bits, CICP 9/16/9 y el MDCV esperado. El objetivo de 2× requería 82,037 s en esta tanda. Se conserva ray1 como opción para pruebas posteriores y margin7 como control.
+
+## 3.29 · Particiones iniciales para las imágenes de referencia
+
+El shader prepara árboles de 128×128 usando los mínimos de los errores reales de la búsqueda entera a 64×64 y 32×32, y la estimación espacial de las nueve direcciones del perfil margin7. Cuando faltan bordes se usa solo la evidencia temporal. Cada grupo decide si divide un nodo en cuatro, mantiene bloques de 64 o une cuatro hermanos de movimiento coherente. Para unirlos se exige la misma referencia y el mismo vector. Los bordes incompletos quedan en SVT.
+
+La reducción se ejecuta después de una barrera de cómputo en el mismo envío Vulkan. La GPU escribe en una zona separada del búfer y regresan 510 palabras por imagen inter 4K, 2.040 bytes. Se reutiliza el espacio libre a continuación de los 15 mapas y se protege la última palabra de presupuesto de la imagen. La ruta requiere capacidad suficiente y comprueba todos los nodos antes de aplicar el árbol. La segunda búsqueda PD1 sigue evaluando las decisiones de codificación en SVT.
+
+Las políticas root1, root3 y root5 entran únicamente si el perfil margin7 no sustituyó ya la primera búsqueda de particiones PD0 de un superbloque de referencia. Incluyen la capa temporal base. Los niveles admiten respectivamente cero nodos difíciles, hasta un cuarto y todos. Los modos pares cotejan los árboles con una implementación escalar y miden las decisiones nativas sin aplicar los cambios. La comparación de rendimiento excluye las auditorías y exige la huella de margin7 para ellas.
+
+### Auditoría
+
+En SwiftShader con validación de sincronización se comprobaron dos órdenes de referencias, incluidos árboles parciales y datos adyacentes. Las pruebas de informes rechazaron 96 casos alterados del selector. En la sonda probe329-root6, la RTX 5070 Laptop coincidió con la implementación escalar en 121.380 árboles de 238 imágenes inter y mantuvo la salida de margin7 byte por byte. El lote máximo de GPU duró 19,64 ms.
+
+La política amplia identificó 7.365 superbloques de 256×256 de las 11.955 búsquedas PD0 que quedaban en CPU. Estas búsquedas sumaron 26,332 s de trabajo acumulado entre hilos, sobre un total PD0 de 30,253 s. El tiempo transcurrido depende del solapamiento y del coste posterior de PD1. En la capa 0 hubo 1.200 propuestas que sumaron 5,875 s de trabajo de PD0. El tamaño de la partición propuesta coincidió con la elección nativa de SVT en 540.372 de 1.885.440 celdas muestreadas de 16×16 (28,66 %). Este último dato mide la aproximación a SVT, independiente de la concordancia entre GPU y el algoritmo escalar.
+
+### Segunda escena 4K
+
+loop329-scene240, una ronda de 240 fotogramas 3840×2160 HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. Se incluyen el arranque y el vaciado. VMAF tras mapeo a SDR 1080p, PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Tamaño | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 153,466 s | — | 1.801.234 B | 96,534 | 53,638 dB |
+| margin7 | 87,628 s | +75,13 % | 1.879.621 B | 95,556 | 52,866 dB |
+| root1 | 85,352 s | +79,80 % | 1.908.120 B | 95,515 | 52,839 dB |
+| root5 | 74,660 s | +105,55 % | 1.983.037 B | 95,513 | 52,816 dB |
+
+root1 sustituyó 3.177 búsquedas adicionales, 414 de capa base. root5 sustituyó 7.365, incluidas las 1.200 de capa base. Las búsquedas PD0 restantes bajaron de 11.955 a 4.590 y su consumo acumulado de 29,842 a 3,899 segundos de trabajadores. El tiempo activo de selección de modos bajó de 51,735 a 39,428 s y su tiempo exclusivo en la capa base bajó de 8,166 a 5,241 s. La actividad media de GPU en el dispositivo fue 6,37 %, 7,43 % y 7,94 % para margin7, root1 y root5. Los picos de uso de memoria fueron 588, 586 y 586 MiB.
+
+### Tamaño y calidad
+
+Con root5 se superó el umbral de velocidad de la segunda escena. Es una sola medición. Se excedieron los límites de tamaño (+10,093 % frente al máximo de 5 %) y de pérdida de VMAF (1,0212 frente a menos de 1). Con root1 el aumento fue 5,934 % y la pérdida 1,0195. Ninguna opción se habilita de forma predeterminada.
+
+| Capa | Cantidad de imágenes | Bytes margin7 | Bytes root5 | Diferencia |
+| --- | ---: | ---: | ---: | ---: |
+| 0, incluidas dos intra | 12 | 593.750 | 601.310 | +7.560 |
+| 1 | 10 | 239.168 | 254.259 | +15.091 |
+| 2 | 18 | 272.565 | 297.528 | +24.963 |
+| 3 | 32 | 276.866 | 301.020 | +24.154 |
+| 4 | 56 | 241.789 | 273.148 | +31.359 |
+| 5 | 112 | 253.447 | 253.736 | +289 |
+
+Con la misma suma de índices de cuantización por capa en los tres híbridos, las capas 1 a 4 concentran 95.567 de los 103.416 bytes adicionales sobre margin7. Los recuentos por capa excluyen el contenedor IVF. Faltaría recortar al menos 91.742 bytes del archivo root5 (4,63 %) y recuperar más de 0,0212 puntos de VMAF manteniendo un tiempo máximo de 76,733 s en condiciones equivalentes. La siguiente prueba debe distinguir las divisiones excesivas de las insuficientes comparando los tamaños elegidos por SVT y por la GPU, y ajustar las cuatro capas intermedias.
+
+AVM decodificó correctamente los 240 fotogramas de cada una de las cuatro salidas. Se comprobaron sus huellas, 10 bits, CICP 9/16/9, rango limitado y MDCV esperado.

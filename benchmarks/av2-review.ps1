@@ -280,7 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|origin[12])$'){return "$($Matches[1])-margin7"}
+    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|root[246]|origin[12])$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -469,15 +469,15 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray)([1-8])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0;root=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-8])$'){
         if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
         if($r.origin -gt 2){throw "Invalid origin mode $Mode"}
-        if($r.scout -or $r.origin -or $r.ray){$r.margin=7}
+        if($r.scout -or $r.origin -or $r.ray -or $r.root){$r.margin=7}
     }
-    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout|origin|ray)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout|origin|ray|root)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
 }
 function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
@@ -842,8 +842,11 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
-function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode){
-    $s=$Profile.seed_gpu
+function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode,[switch]$Spatial){
+    $s=if($Spatial){$Profile.root_gpu}else{$Profile.seed_gpu}
+    if($Spatial -and $Mode -and ($Profile.stop_gpu.mode -ne 13 -or $Profile.margin_gpu.mode -ne 7 -or
+       $Profile.fan_gpu.mode -ne 5 -or $Profile.seed_gpu -or $Profile.origin_gpu -or $Profile.ray_gpu -or
+       $Profile.scout_gpu -or !$s.layers[0].tried)){throw 'Missing spatial PD0 coverage'}
     if(!$Mode){
         if($null -ne $s){throw 'Unexpected partition tree profile'}
         return
@@ -852,7 +855,7 @@ function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode){
         if(($s.$n -isnot [int] -and $s.$n -isnot [long]) -or $s.$n -lt 0){throw "Invalid tree count $n"}
     }
     if($s.mode -ne $Mode -or $Profile.rank_gpu.mode -ne 17 -or $Profile.tx_gpu.mode -or
-       $Profile.early_gpu -or $Profile.stop_gpu -or $Profile.review.mode -or $Profile.mosaic_gpu.mode -or
+       $Profile.early_gpu -or (!$Spatial -and $Profile.stop_gpu) -or $Profile.review.mode -or $Profile.mosaic_gpu.mode -or
        $Profile.contest_gpu.mode -ne 5 -or !$s.frames -or $s.frames -ne $Profile.open_me.frames -or
        $s.frames -ne $Profile.contest_gpu.frames -or !$s.roots -or $s.roots%$s.frames -or
        $s.roots -gt $Profile.contest_gpu.tiles -or 4*$s.roots -lt $Profile.contest_gpu.tiles -or
@@ -866,7 +869,7 @@ function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode){
         }
         $ms=$l.pd0_worker_ms
         if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
-           ($layer -lt (1+[int]($Mode -le 2)) -and $l.tried) -or $l.accepted -gt $l.tried -or
+           (!$Spatial -and $layer -lt (1+[int]($Mode -le 2)) -and $l.tried) -or $l.accepted -gt $l.tried -or
            $l.used -ne ($Mode%2)*$l.accepted -or $l.cells -lt 64L*$l.accepted -or $l.cells -gt 256L*$l.accepted -or
            ($l.cells-64L*$l.accepted)%192 -or $l.cells -ne 4L*$l.leaves32+16L*$l.leaves64+64L*$l.leaves128 -or
            $l.leaves32%4 -or $l.matches -gt $l.cells -or (!$l.accepted -and $ms) -or

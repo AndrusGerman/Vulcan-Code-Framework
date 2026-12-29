@@ -438,6 +438,13 @@ struct Session {
     unsigned seedPolicy()const{
         return rank()==17&&!tx()&&contest()==5&&!early()&&!stopPolicy()&&!mosaic()&&!reviewMode?seedMode:0u;
     }
+    const unsigned rootMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_ROOT",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned rootPolicy()const{
+        return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
+    }
     struct SeedLayer {
         Counter tried{0},accepted{0},used{0},small{0},medium{0},large{0},cells{0},matches{0},ns{0};
     } seedLayers[8]{};
@@ -802,9 +809,9 @@ struct Session {
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
-        if(seedPolicy()){
-            auto& t=j["seed_gpu"];
-            t={{"mode",seedPolicy()},{"frames",contestFrames},{"roots",seedRoots},
+        if(seedPolicy()||rootPolicy()){
+            auto& t=j[rootPolicy()?"root_gpu":"seed_gpu"];
+            t={{"mode",rootPolicy()?rootPolicy():seedPolicy()},{"frames",contestFrames},{"roots",seedRoots},
                {"checked",seedChecked},{"errors",seedErrors}};
             for(auto& l:seedLayers)t["layers"].push_back({{"tried",l.tried.load()},
                 {"accepted",l.accepted.load()},{"used",l.used.load()},{"leaves32",l.small.load()},
@@ -1096,7 +1103,7 @@ struct Session {
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
                 {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
                 {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
-                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h,dip()!=0,rays()!=0)}};
+                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h,dip()!=0,rays()!=0||rootPolicy()!=0)}};
         }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
@@ -2199,6 +2206,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
         if(dipVotes)dipVotes[-1]=0;
         const unsigned rays=temporalLayer==0&&cells>15*((w+63)/64)*((h+63)/64)?s->rays():0;
         if(rays&&(!map||capacity<VKCF_RAY_WORDS((w+15)/16,(h+15)/16)))throw std::length_error("AV2 rays");
+        const bool roots=s->rootPolicy()&&cells>15*((w+63)/64)*((h+63)/64)+((w+127)/128)*((h+127)/128);
         auto* rv=rays?map+VKCF_DIP_START(cells)+1:nullptr;
         if(rv)rv[-1]=0;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
@@ -2206,7 +2214,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv);
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv,roots);
         if(rv){
             ++s->rayFrames;
             const unsigned cols=(w+31)/32,rows=(h+31)/32;
@@ -2236,6 +2244,17 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>14*tiles){
                 ++s->contestFrames;s->contestTiles+=tiles;
+                if(roots){
+                    const unsigned sx=(w+127)/128,sy=(h+127)/128;
+                    s->seedRoots+=sx*sy;
+                    if(!(s->rootPolicy()&1u)){
+                        unsigned bad=0;
+                        for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++)
+                            bad+=map[15*tiles+y*sx+x]!=av2::OpenMe::seedTree(*table,planes,w,h,x,y,false,true);
+                        s->seedChecked+=sx*sy;s->checks+=sx*sy;s->seedErrors+=bad;s->errors+=bad;
+                        if(bad)throw std::runtime_error("AV2 root mismatch");
+                    }
+                }
                 if(s->seedPolicy()){
                     const unsigned sx=(w+127)/128,sy=(h+127)/128;
                     s->seedRoots+=sx*sy;
@@ -2710,7 +2729,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             }
             if(s->route>=20){
                 extra+=av2::OpenMe::inBytes(w,h);
-                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h,s->dip()!=0,s->rays()!=0));
+                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h,s->dip()!=0,s->rays()!=0||s->rootPolicy()!=0));
             }
             if(s->recon){
                 s->recon->reset();
@@ -2952,6 +2971,10 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
 }
+unsigned vkcf_root_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->rootPolicy():0u;
+}
 unsigned vkcf_seed_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return s&&!s->failures?s->seedPolicy():0u;
@@ -2959,10 +2982,10 @@ unsigned vkcf_seed_policy(void* opaque){
 void vkcf_seed_record(void* opaque,unsigned layer,unsigned accepted,unsigned side,
                       const unsigned* leaves,unsigned matches,uint64_t ns){
     auto s=static_cast<Session*>(opaque);
-    if(!s||!s->seedPolicy())return;
-    const bool active=(s->seedPolicy()&1u)!=0;
+    if(!s||(!s->seedPolicy()&&!s->rootPolicy()))return;
+    const bool active=((s->rootPolicy()?s->rootPolicy():s->seedPolicy())&1u)!=0;
     const unsigned cells=accepted*(side/16)*(side/16);
-    if(layer>=8||!layer||accepted>1||(side!=128&&side!=256)||!leaves||
+    if(layer>=8||(!layer&&!s->rootPolicy())||accepted>1||(side!=128&&side!=256)||!leaves||
        leaves[0]*4+leaves[1]*16+leaves[2]*64!=cells||matches>cells||
        ((active||!accepted)&&(matches||ns))){
         ++s->errors;return;

@@ -73,6 +73,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $priorPhase=$env:VKCF_AV2_PHASE
         $priorMargin=$env:VKCF_AV2_MARGIN
         $priorScout=$env:VKCF_AV2_SCOUT
+        $priorRoot=$env:VKCF_AV2_ROOT
         $priorRay=$env:VKCF_AV2_RAY
         $priorOrigin=$env:VKCF_AV2_ORIGIN
         $priorQuota=$env:VKCF_AV2_QUOTA
@@ -85,6 +86,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $scout=$branch.scout
         $origin=$branch.origin
         $ray=$branch.ray
+        $rootMode=$branch.root
         $phase=$branch.phase
         $priorCache=$env:VKCF_AV2_WARP_CACHE
         $warpCache=-1
@@ -290,6 +292,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_SCOUT="$scout"
             $env:VKCF_AV2_ORIGIN="$origin"
             $env:VKCF_AV2_RAY="$ray"
+            $env:VKCF_AV2_ROOT="$rootMode"
             $env:VKCF_AV2_QUOTA="$quota"
             $env:VKCF_AV2_FAN="$fan"
             $env:VKCF_AV2_INTRA_GATE="$intraGate"
@@ -391,6 +394,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_SCOUT=$priorScout
             $env:VKCF_AV2_ORIGIN=$priorOrigin
             $env:VKCF_AV2_RAY=$priorRay
+            $env:VKCF_AV2_ROOT=$priorRoot
             $env:VKCF_AV2_QUOTA=$priorQuota
             $env:VKCF_AV2_FAN=$priorFan
             $env:VKCF_AV2_INTRA_GATE=$priorIntraGate
@@ -523,6 +527,7 @@ for($round=0;$round -lt $Rounds;$round++){
         Assert-Av2Scout $p $scout
         Assert-Av2Origin $p $origin
         Assert-Av2Ray $p $ray
+        Assert-Av2Seed $p $rootMode -Spatial
         Assert-Av2Phase $p $phase
         Assert-Av2Fan $p $fan
         Assert-Av2IntraGate $p $intraGate
@@ -892,7 +897,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
             finalMode=$finalMode;finalQuadrants=[long]$p.final_gpu.quadrants
-            stopMode=$stopMode;warpCache=$warpCache;intraGate=$intraGate;fan=$fan;quota=$quota;margin=$margin;scout=$scout;origin=$origin;ray=$ray;phase=$phase;stopQuadrants=[long]$p.stop_gpu.quadrants
+            stopMode=$stopMode;warpCache=$warpCache;intraGate=$intraGate;fan=$fan;quota=$quota;margin=$margin;scout=$scout;origin=$origin;ray=$ray;rootMode=$rootMode;phase=$phase;stopQuadrants=[long]$p.stop_gpu.quadrants
             directMode=$direct;directBytes=[long]$p.cdef_view.host_copy_bytes_saved
             seedMode=$seedMode;seedRoots=[long]$p.seed_gpu.roots
             earlyMode=$earlyMode;earlyTiles=[long]$p.early_gpu.tiles

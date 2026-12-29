@@ -1,0 +1,53 @@
+#requires -Version 7.0
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/av2_seed.ps1"
+$base='dual-flujo-rank17-contest5-angle1-key3-stop13-warp0'
+Assert-Av2Seed @{} 0 -Spatial
+foreach($label in "$base-root7","$base-root1-origin1","$base-margin7-root2","other-root1"){
+    try{Get-Av2BranchMode $label|Out-Null}catch{continue}
+    throw "Accepted $label"
+}
+$bad=0
+foreach($mode in 1..6){
+    $label="$base-root$mode"
+    $sel=Get-Av2BranchMode $label
+    $peer=Get-Av2RequiredPeer $label
+    if($sel.base -ne $base -or $sel.root -ne $mode -or $sel.margin -ne 7 -or $sel.ray -or
+       ($mode%2 -eq 0 -and $peer -ne "$base-margin7") -or ($mode%2 -and $peer)){throw 'Bad root selector'}
+    foreach($case in 'ok','disabled','wrong','cpu','area','base','errors','peer','frames','checked','fan','margin','policy','stop','negative','leaves','tried'){
+        $p=New-SeedTrace $mode
+        $s=$p.root_gpu=$p.seed_gpu
+        $p.Remove('seed_gpu')
+        $p.stop_gpu=@{mode=13}
+        $p.fan_gpu=@{mode=5}
+        $p.margin_gpu=@{mode=7}
+        $s.layers[0],$s.layers[2]=$s.layers[2],$s.layers[0]
+        $l=$s.layers[0]
+        $policy=$mode
+        switch($case){
+            disabled {$policy=0}
+            wrong {$s.mode++}
+            cpu {$p.pd0.calls=0}
+            area {$l.cells++}
+            base {$s.layers[0],$s.layers[2]=$s.layers[2],$s.layers[0]}
+            errors {$s.errors=1}
+            peer {$p.ray_gpu=@{mode=1}}
+            frames {$s.frames++}
+            checked {$s.checked++}
+            fan {$p.fan_gpu.mode=6}
+            margin {$p.margin_gpu.mode=8}
+            policy {$p.seed_gpu=@{mode=1}}
+            stop {$p.stop_gpu.mode=9}
+            negative {$l.matches=-1}
+            leaves {$l.leaves64++}
+            tried {$l.tried=0}
+        }
+        try{Assert-Av2Seed $p $policy -Spatial}catch{
+            if($case -eq 'ok'){throw}
+            $bad++
+            continue
+        }
+        if($case -ne 'ok'){throw "Accepted root $mode $case"}
+    }
+}
+"Root profiles OK, rejected $bad invalid cases"

@@ -300,6 +300,14 @@ int main(){
             std::printf("Ray policy %u checked %u excluded %u\n",policy,rayCols*rayRows,excluded);
         }
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+            false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true,false,0,nullptr,true);
+        const unsigned firstRoot=tc+15*nt,cols128=(tw+127)/128,rows128=(th+127)/128;
+        for(unsigned k=0;k<out.size();k++)if((k<firstRoot||k>=firstRoot+cols128*rows128)&&out[k]!=baseline[k])return 101;
+        for(unsigned y=0;y<rows128;y++)for(unsigned x=0;x<cols128;x++)
+            if(out[firstRoot+y*cols128+x]!=OpenMe::seedTree(tm,refs,tw,th,x,y,false,true))return 102;
+        std::printf("Spatial roots checked %u\n",cols128*rows128);
+        out=baseline;
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
             false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,false,false,true,true);
         for(unsigned k=0;k<out.size();k++)if((k<tc+14*nt||k>=tc+15*nt)&&out[k]!=spatialOnly[k])return 94;
         auto grades=out.data()+tc+14*nt;

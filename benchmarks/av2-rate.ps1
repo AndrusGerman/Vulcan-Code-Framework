@@ -63,6 +63,8 @@ $fan=$branch.fan
 $quota=$branch.quota
 $margin=$branch.margin
 $scout=$branch.scout
+$rootMode=$branch.root
+if($rootMode -in 2,4,6){throw 'Root audit is diagnostic only'}
 $ray=$branch.ray
 if($ray -in 2,4,6){throw 'Ray audit is diagnostic only'}
 $origin=$branch.origin
@@ -71,6 +73,7 @@ if($scout -in 2,4,6){throw 'Scout audit is diagnostic only'}
 Assert-Av2Scout $gpu $scout
 Assert-Av2Origin $gpu $origin
 Assert-Av2Ray $gpu $ray
+Assert-Av2Seed $gpu $rootMode -Spatial
 if($margin -in 2,4,6,8){throw 'Margin audit is diagnostic only'}
 Assert-Av2Margin $gpu $margin
 $phase=$branch.phase
@@ -224,6 +227,7 @@ $settings=[ordered]@{
     VKCF_AV2_SCOUT=$scout
     VKCF_AV2_ORIGIN=$origin
     VKCF_AV2_RAY=$ray
+    VKCF_AV2_ROOT=$rootMode
     VKCF_AV2_PHASE=$phase
     VKCF_AV2_FAN=$fan
     VKCF_AV2_INTRA_GATE=$intraGate
@@ -298,6 +302,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2Scout $p $scout
     Assert-Av2Origin $p $origin
     Assert-Av2Ray $p $ray
+    Assert-Av2Seed $p $rootMode -Spatial
     Assert-Av2Phase $p $phase
     Assert-Av2Fan $p $fan
     Assert-Av2IntraGate $p $intraGate

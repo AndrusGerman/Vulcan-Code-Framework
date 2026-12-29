@@ -152,7 +152,10 @@ $cases=foreach($directory in $Directories){
         $ray=$branch.ray
         if(($null -ne $row.ray -and $row.ray -notmatch '^[0-6]$') -or [int]$row.ray -ne $ray){throw "Bad ray metadata $base"}
         Assert-Av2Ray $p $ray
-        if($origin -or $scout -in 2,4,6 -or $ray -in 2,4,6){
+        $rootMode=$branch.root
+        if(($null -ne $row.rootMode -and $row.rootMode -notmatch '^[0-6]$') -or [int]$row.rootMode -ne $rootMode){throw "Bad root metadata $base"}
+        Assert-Av2Seed $p $rootMode -Spatial
+        if($origin -or $scout -in 2,4,6 -or $ray -in 2,4,6 -or $rootMode -in 2,4,6){
             $peer="$withoutDirect-margin7"
             $control=@($allRows|Where-Object {$_.mode -eq $peer -and $_.round -eq $row.round})
             if($control.Count -ne 1 -or $control[0].sha256 -ne $row.sha256 -or
@@ -671,7 +674,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped;frameStorage=[int]$cpu[0].frameStorage;miLayout=[int]$cpu[0].miLayout;workerStorage=[int]$cpu[0].workerStorage
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=$gateUsed -and [int]$gpu[0].ray -notin 2,4,6 -and [int]$gpu[0].origin -ne 2 -and [int]$gpu[0].scout -notin 2,4,6 -and [int]$gpu[0].phase -notin 2,4,6,8 -and [int]$gpu[0].margin -notin 2,4,6,8 -and [int]$gpu[0].quota -notin 2,4,6 -and [int]$gpu[0].fan -notin 2,4,6 -and [int]$gpu[0].intraGate -notin 2,4,6 -and [int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=$gateUsed -and [int]$gpu[0].rootMode -notin 2,4,6 -and [int]$gpu[0].ray -notin 2,4,6 -and [int]$gpu[0].origin -ne 2 -and [int]$gpu[0].scout -notin 2,4,6 -and [int]$gpu[0].phase -notin 2,4,6,8 -and [int]$gpu[0].margin -notin 2,4,6,8 -and [int]$gpu[0].quota -notin 2,4,6 -and [int]$gpu[0].fan -notin 2,4,6 -and [int]$gpu[0].intraGate -notin 2,4,6 -and [int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum
