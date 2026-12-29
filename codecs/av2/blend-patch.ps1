@@ -2,7 +2,9 @@
 param([string]$AV2)
 $path="$AV2/Source/Lib/Codec/product_coding_loop.c"
 Update-Source $path '            uint64_t dip_start=0;' @'
-            if(rank && rank->mode>=13 && tot_processed_cand && rank->translations &&
+            unsigned warp_bit=0;
+            if(rank && rank->mode>=13 &&
+               (rank->mode>=17 || (tot_processed_cand && rank->translations)) &&
                cand_idx<sizeof(rank->tag) && (gate_class==CAND_CLASS_1 || gate_class==CAND_CLASS_2)){
                 const MB_MODE_INFO* m=&cand->mbmi;
                 const unsigned a=(unsigned)m->ref_frame[0];
@@ -12,9 +14,16 @@ Update-Source $path '            uint64_t dip_start=0;' @'
                    (m->mode==WARPMV || (m->motion_mode!=SIMPLE_TRANSLATION && m->motion_mode!=INTERINTRA))){
                     const bool same=(rank->translations&(1u<<a))!=0;
                     const bool retained=!gate_p->is_highest_layer && gate_p->temporal_layer_index<2;
-                    if((same && (!retained || rank->best_translation<=2ull*gate_area)) ||
+                    if(rank->mode>=17){
+                        const unsigned family=m->mode!=WARPMV;
+                        warp_bit=1u<<(a+7u*family);
+                        if((warp_failed&~warp_survived&warp_bit) && ctx->mds0_best_cost!=UINT64_MAX)
+                            rank_tag=1u+family+2u*(tot_processed_cand==0);
+                    }else if((same && (!retained || rank->best_translation<=2ull*gate_area)) ||
                        (!same && !retained && rank->mode>=15 && rank->best_translation<=8ull*gate_area)){
                         rank_tag=1u+(m->mode!=WARPMV)+2u*!same;
+                    }
+                    if(rank_tag){
                         ++rank->trials[rank_tag-1];
                         if(rank->mode&1u)continue;
                         rank->tag[cand_idx]=(uint8_t)rank_tag;

@@ -9,7 +9,8 @@ $m=[int]$p.rank_gpu.mode
 if(!$m -or $p.failures -or $p.mismatches){throw 'Missing or invalid AV2 reference rank trace'}
 Assert-Av2Rank $p $m
 $audit=$m%2 -eq 0
-$groups=if($m -ge 13){'warpmv_same','warp_same','warpmv_other','warp_other'}
+$groups=if($m -ge 17){'warpmv_class','warp_class','warpmv_previous','warp_previous'}
+        elseif($m -ge 13){'warpmv_same','warp_same','warpmv_other','warp_other'}
         elseif($m -ge 9){'matched','distant','refinemv_matched','refinemv_distant'}
         else{'single','non_translation','mixed_pair','weak_pair'}
 $rows=foreach($i in 0..7){

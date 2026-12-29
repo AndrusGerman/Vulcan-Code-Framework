@@ -197,23 +197,31 @@ function Assert-Av2Rmv($Profile,[int]$Mode){
 }
 function Assert-Av2Rank($Profile,[int]$Mode){
     $r=$Profile.rank_gpu
-    if([int]$r.mode -ne $Mode -or $Mode -notin 0..16){throw 'Rank mode mismatch'}
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0..18){throw 'Rank mode mismatch'}
     if(!$Mode){return}
     $audit=($Mode%2 -eq 0)
+    foreach($v in $r.frames,$r.tiles,$r.errors,$r.checked){
+        if($v -isnot [int] -and $v -isnot [long]){throw 'Invalid GPU rank counter'}
+    }
     if($r.frames -le 0 -or $r.frames -ne $Profile.open_me.frames -or $r.errors -ne 0 -or
         $r.tiles -le 0 -or $r.layers.Count -ne 8 -or $r.checked -ne ([int]$audit*$r.tiles)){
         throw 'Invalid GPU rank coverage'
     }
     $total=0
     foreach($layer in $r.layers){
-        if($layer.unknown -ne 0 -or $null -eq $layer.blocks -or $layer.blocks -lt 0 -or
+        if(($layer.blocks -isnot [int] -and $layer.blocks -isnot [long]) -or
+           ($layer.unknown -isnot [int] -and $layer.unknown -isnot [long]) -or
+           $layer.unknown -ne 0 -or $layer.blocks -lt 0 -or
            $layer.trials.Count -ne 4 -or $layer.rejected.Count -ne 4 -or $layer.winners.Count -ne 4){
             throw 'Unresolved rank identity'
         }
         $wins=0
         foreach($i in 0..3){
             $n=$layer.trials[$i];$bad=$layer.rejected[$i];$won=$layer.winners[$i]
-            if($null -eq $n -or $null -eq $bad -or $null -eq $won -or $n -lt 0 -or $bad -lt 0 -or $won -lt 0 -or
+            foreach($v in $n,$bad,$won){
+                if($v -isnot [int] -and $v -isnot [long]){throw 'Invalid rank outcome'}
+            }
+            if($n -lt 0 -or $bad -lt 0 -or $won -lt 0 -or
                $bad+$won -gt $n -or (!$audit -and ($bad -or $won)) -or ($Mode -in 5..8 -and $i -eq 2 -and $n) -or
                ($Mode -in 9,10 -and $i -in 1,3 -and $n) -or
                ($Mode -in 13,14 -and $i -ge 2 -and $n) -or

@@ -76,6 +76,9 @@ Update-Source $path '                       buffer_count_for_curr_class,local_vo
 Update-Source $path '    uint64_t gate_translation=UINT64_MAX;' @'
     uint64_t gate_translation=UINT64_MAX;
     uint64_t rank_best=UINT64_MAX;
+    // One history per class, reference and warp family. Never suppress the
+    // first attempt. A survivor protects the family for this entire class.
+    unsigned warp_failed=0, warp_survived=0;
 '@
 Update-Source $path '            bool gate_trial=false;' @'
             unsigned rank_tag=0;
@@ -109,7 +112,11 @@ Update-Source $path '            bool gate_trial=false;' @'
             bool gate_trial=false;
 '@
 Update-Source $path '            if(gate_trial){' @'
-            if(rank && rank->mode>=13 && !rejected && !rank_tag &&
+            if(warp_bit && !rank_tag){
+                if(rejected)warp_failed|=warp_bit;
+                else warp_survived|=warp_bit;
+            }
+            if(rank && rank->mode>=13 && rank->mode<=16 && !rejected && !rank_tag &&
                (gate_class==CAND_CLASS_1 || gate_class==CAND_CLASS_2)){
                 const MB_MODE_INFO* m=&cand->mbmi;
                 const unsigned ref=(unsigned)m->ref_frame[0];

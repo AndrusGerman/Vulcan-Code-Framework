@@ -61,7 +61,7 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,13,15}else{3,2,1,0}
+    $runs=if($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
     foreach($run in $runs){
         $case=if($MotionAudit -or $WarpAudit){3}else{$run}
         if($WarpAudit){$env:VKCF_AV2_RANK="$run"}

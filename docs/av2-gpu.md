@@ -1189,3 +1189,29 @@ Los modos pares de VKCF_AV2_RANK calculan la máscara también en C++ y registra
 Pruebas con SwiftShader y validación de sincronización, sin usar la RTX. El contraste sintético verificó de una a siete referencias (1, 2 y 7), empates y bordes. En 642×362 las dos auditorías verificaron 990 regiones cada una y reprodujeron el control de 20 891 bytes. En los primeros 24 cuadros UHD de tip96 con preset 5, CRF 132, LP automático, TPL7, contest5 y CDEF en CPU, el modo 16 verificó 46 920 regiones sin diferencias y reprodujo el control de 443 984 bytes. Propuso 9 805 descartes de 572 479 candidatos de movimiento deformable u otros modos afines. SVT rechazó 3 868 de esos candidatos y eligió 82 como ganadores locales.
 
 El modo 15 evitó directamente 9 096 evaluaciones. En total se evaluaron 533 937 candidatos del grupo. AVM confirmó 24 cuadros sin errores, 10 bits PQ y masterización. Resultado de 443 885 bytes frente a 423 707 en SIMD (+4,76 %), PSNR de 50,867 dB y VMAF de 98,279 frente a 98,563 con mapeo a SDR 1080p. La calidad HDR nativa y el rendimiento físico sostenido siguen pendientes.
+
+## 2.95 · Historial local de rechazo por referencia y tipo de movimiento
+
+Los modos 17 (directo) y 18 (auditoría) reutilizan el voto Vulkan de 15 y 16. Cada clase empieza sin historial. Para una referencia y familia concreta se prueba el primer intento, se recuerda un rechazo de SVT y se protege la familia si hubo un superviviente. Se necesita una alternativa con coste finito en el bloque. La auditoría conserva el vídeo de control y excluye del historial las propuestas marcadas. La clase puede tener un superviviente propio o depender de una clase previa. Se distinguen ambos casos en el perfil. El historial ocupa dos máscaras locales de 32 bits, sin envíos adicionales. Los modos siguen siendo opcionales.
+
+Se verificó el mismo vídeo de entrada en los seis ensayos por SHA-256 de los paquetes de vídeo (94cbc92186abc3343e65bd5b0ac38b1e8a76e35c46b56191c1a20e9a4b48aabd). En la prueba de 642×362 los modos 14, 16 y 18 coincidieron con el control byte por byte. El test tests/av2_blend.ps1 admite las diez variantes de 9 a 18 y rechazó 140 perfiles manipulados.
+
+En los 24 cuadros UHD de 2.94, SwiftShader verificó los 46 920 votos del modo 18 sin discrepancias y reprodujo el flujo de control. La cobertura del grupo pasó de 1,71 % a 33,50 %. Las propuestas aumentaron de 9 805 a 191 767 y la proporción de ganadores locales entre ellas bajó del 0,836 % al 0,153 %. En cifras absolutas hay más ganadores expuestos. Esta auditoría estima riesgo y no mide calidad ni velocidad.
+
+| Situación al proponer | Propuestas | Descartes posteriores de SVT | Ganadores locales |
+|---|---:|---:|---:|
+| Superviviente en la misma clase | 55 908 | 49 950 | 234 |
+| Solo una clase previa con coste | 135 859 | 134 752 | 59 |
+| Total | 191 767 | 184 702 | 293 |
+
+El modo 17 evitó directamente 175 085 evaluaciones. Con los cambios posteriores del árbol se procesaron 360 054 candidatos en el grupo frente a 572 479 en el control (−37,11 %). Se alcanzaron 444 080 bytes (+4,81 % frente a SIMD), PSNR de 50,862 dB y VMAF de 98,302 (−0,260 frente a SIMD). Ambos modos completaron los 76 envíos, sin errores de sincronización, con 24 cuadros decodificados por AVM y CICP 9/16/9, rango limitado, 10 bits y masterización intactos.
+
+En los primeros 24 cuadros UHD de action240, la entrada de ambas rutas coincidió por SHA-256 de los paquetes de vídeo (e0537fd48609c83bd0df3ced317addd9ccaeb50a91e8009f3cb066aa8adb9a26). El modo 17 evitó 47 716 evaluaciones y produjo 209 186 bytes frente a 202 197 (+3,46 %). VMAF fue 95,189 frente a 95,227 y PSNR fue 53,275 dB frente a 53,525 dB. AVM confirmó en ambas salidas los 24 cuadros 10 bits PQ y la misma masterización sin errores.
+
+Ambas comparaciones de VMAF se hicieron en SDR 1080p con mapeo de tonos. Son pruebas cortas de calidad con CDEF en SVT y Vulkan por software. Quedan pendientes la estabilidad del dispositivo físico y el objetivo de 2× en pruebas sostenidas.
+
+```powershell
+& ./tests/av2_blend.ps1
+& ./tests/av2_cdef_isolation.ps1 -WarpAudit -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
+& ./benchmarks/av2-rank.ps1 -Profile $perfil -ByLayer
+```

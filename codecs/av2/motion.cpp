@@ -357,7 +357,7 @@ struct Session {
     const unsigned rankMode=[](){
         char v[3]{};
         auto n=GetEnvironmentVariableA("VKCF_AV2_RANK",v,3);
-        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='6')return 10u+unsigned(v[1]-'0');
+        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='8')return 10u+unsigned(v[1]-'0');
         return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned rank()const{return (mode==69||mode==71)&&!gateMode?rankMode:0u;}
