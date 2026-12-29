@@ -1602,3 +1602,21 @@ De las 48 preparaciones de CDEF, 41 hicieron pruebas de croma. Se usaron 38 vist
 Se registraron 128 muestras de GPU en key3 y 121 en directo. Las medias del dispositivo fueron 5,41 % y 4,69 %, con picos del 42 % y 508 MiB en ambos casos. La cobertura de telemetría de la CPU fue del 36,46 %. Los intervalos medidos en GPU sumaron 2607 y 2403 ms. El mínimo de RAM libre fue 2897 y 2518 MiB respectivamente. La variante directa esperó 27,32 s antes de la medición para recuperar margen de memoria.
 
 Con 1,392× en esta escena ya se incumple la meta de 2× en todas las escenas. Una ronda no demuestra estabilidad. La ruta permanece experimental.
+
+### Escena de acción de 240 fotogramas
+
+Se mantuvieron las opciones de la prueba anterior y el orden CPU, key3 y key3 directo. El banco esperó a que hubiera al menos 9500 MiB de RAM y 8400 MiB de margen de memoria comprometida antes de cada ejecución. Las esperas previas fueron de 131,35 s, 154,54 s y 0 s. Se excluyen del tiempo de codificación. Las tres mediciones temporales resultaron válidas.
+
+| Ruta | Segundos | FPS | Velocidad frente a SIMD | Bytes | PSNR 4K | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 171,230 | 1,402 | 1,000× | 984 448 | 54,089 | 95,507 |
+| Vulkan key3 | 77,528 | 3,096 | 2,209× | 1 030 120 | 53,632 | 94,818 |
+| Vulkan key3 directo | 75,118 | 3,195 | 2,279× | 1 030 120 | 53,632 | 94,818 |
+
+Los tres archivos coinciden con sus controles verificados en 3.04, usando la salida key3 para ambas variantes híbridas. La ruta directa conserva exactamente el vídeo del híbrido anterior. La pérdida frente a CPU fue de 0,690 VMAF y el aumento de tamaño fue del 4,639 %. La comprobación adicional de la salida directa con AVM devolvió 240 fotogramas sin errores y dos mensajes MDCV correctos, con CICP 9/16/9, 10 bits y rango limitado.
+
+De 98 preparaciones, 86 realizaron pruebas de croma, 79 con vistas directas y siete con copias. Se evitaron 5 897 318 400 bytes en RAM. El tiempo acumulado de preparación bajó de 3317 a 2955 ms y el de aplicación de 1292 a 1106 ms. La selección de modos pasó de 38,67 a 38,92 s de pared. El rendimiento total observado mejoró un 3,21 % sobre key3 en esta pasada.
+
+La RTX registró 144 y 147 muestras, con medias del 7,51 % y 8,48 %, máximos del 40 % y 52 % y picos de 506 MiB en las dos rutas. La suma de intervalos de GPU pasó de 5010 a 5476 ms. El muestreo del dispositivo durante CPU cubrió un 38,80 %. Los mínimos de RAM libre fueron 556, 3730 y 3377 MiB. La presión de memoria fue mayor en CPU y su tiempo creció respecto a la versión anterior. El incremento sobre SIMD no puede atribuirse solo a la optimización de CDEF.
+
+En los dos clips juntos, 258,138 s en CPU y 137,533 s en híbrido directo equivalen a 1,877×. Es una comparación de una ronda por escena en orden fijo. Ningún perfil supera el requisito de 2× reproducible en ambas escenas. Shang-Chi permanece pendiente. El siguiente trabajo se centra en el coste de las predicciones de la segunda etapa de selección de modos en los bloques inter.
