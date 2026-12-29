@@ -280,7 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|root[246]|origin[12])$'){return "$($Matches[1])-margin7"}
+    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|root(?:[2468]|10|12)|origin[12])$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -470,8 +470,9 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
 }
 function Get-Av2BranchMode([string]$Mode){
     $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0;root=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-8])$'){
-        if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-9]|1[0-2])$'){
+        $maxMode=if($Matches[2] -eq 'root'){12}elseif($Matches[2] -in 'phase','margin'){8}else{6}
+        if([int]$Matches[3] -gt $maxMode){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
         if($r.origin -gt 2){throw "Invalid origin mode $Mode"}
@@ -842,7 +843,8 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
-function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode,[switch]$Spatial){
+function Assert-Av2Seed($Profile,[ValidateRange(0,12)][int]$Mode,[switch]$Spatial){
+    if(!$Spatial -and $Mode -gt 6){throw 'Invalid seed policy'}
     $s=if($Spatial){$Profile.root_gpu}else{$Profile.seed_gpu}
     if($Spatial -and $Mode -and ($Profile.stop_gpu.mode -ne 13 -or $Profile.margin_gpu.mode -ne 7 -or
        $Profile.fan_gpu.mode -ne 5 -or $Profile.seed_gpu -or $Profile.origin_gpu -or $Profile.ray_gpu -or

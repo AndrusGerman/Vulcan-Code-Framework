@@ -64,7 +64,7 @@ $quota=$branch.quota
 $margin=$branch.margin
 $scout=$branch.scout
 $rootMode=$branch.root
-if($rootMode -in 2,4,6){throw 'Root audit is diagnostic only'}
+if($rootMode -in 2,4,6,8,10,12){throw 'Root audit is diagnostic only'}
 $ray=$branch.ray
 if($ray -in 2,4,6){throw 'Ray audit is diagnostic only'}
 $origin=$branch.origin

@@ -3,12 +3,12 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2_seed.ps1"
 $base='dual-flujo-rank17-contest5-angle1-key3-stop13-warp0'
 Assert-Av2Seed @{} 0 -Spatial
-foreach($label in "$base-root7","$base-root1-origin1","$base-margin7-root2","other-root1"){
+foreach($label in "$base-root13","$base-root00","$base-root07","$base-margin9","$base-phase12","$base-root1-origin1","$base-margin7-root2","other-root1"){
     try{Get-Av2BranchMode $label|Out-Null}catch{continue}
     throw "Accepted $label"
 }
 $bad=0
-foreach($mode in 1..6){
+foreach($mode in 1..12){
     $label="$base-root$mode"
     $sel=Get-Av2BranchMode $label
     $peer=Get-Av2RequiredPeer $label

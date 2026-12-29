@@ -439,8 +439,10 @@ struct Session {
         return rank()==17&&!tx()&&contest()==5&&!early()&&!stopPolicy()&&!mosaic()&&!reviewMode?seedMode:0u;
     }
     const unsigned rootMode=[](){
-        char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_ROOT",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+        char v[3]{};
+        DWORD n=GetEnvironmentVariableA("VKCF_AV2_ROOT",v,3);
+        if(n==1&&v[0]>='1'&&v[0]<='9')return unsigned(v[0]-'0');
+        return n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='2'?10u+unsigned(v[1]-'0'):0u;
     }();
     unsigned rootPolicy()const{
         return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
@@ -2225,7 +2227,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv,roots);
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv,roots?s->rootPolicy():0u);
         if(rv){
             ++s->rayFrames;
             const unsigned cols=(w+31)/32,rows=(h+31)/32;
@@ -2261,7 +2263,8 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                     if(!(s->rootPolicy()&1u)){
                         unsigned bad=0;
                         for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++)
-                            bad+=map[15*tiles+y*sx+x]!=av2::OpenMe::seedTree(*table,planes,w,h,x,y,false,true);
+                            bad+=map[15*tiles+y*sx+x]!=av2::OpenMe::seedTree(*table,planes,w,h,x,y,false,true,
+                                s->rootPolicy()<=6?0u:(s->rootPolicy()-5u)/2u);
                         s->seedChecked+=sx*sy;s->checks+=sx*sy;s->seedErrors+=bad;s->errors+=bad;
                         if(bad)throw std::runtime_error("AV2 root mismatch");
                     }

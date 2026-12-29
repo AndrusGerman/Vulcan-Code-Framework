@@ -781,7 +781,7 @@ struct OpenMe {
         const int64_t e=dd-d*d/1024,variance=(e+1023)/1024;
         return variance>126?0u:unsigned(variance+1)|(unsigned(2*e+2048<ss-s*s/1024)<<7);
     }
-    static unsigned seedTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned x,unsigned y,bool coarse=false,bool spatial=false){
+    static unsigned seedTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned x,unsigned y,bool coarse=false,bool spatial=false,unsigned profile=0){
         if(2*x+1>=table.nx||2*y+1>=table.ny||!table.refs)return 0;
         unsigned mask=0,weak=0,identity=0;
         bool root=true;
@@ -793,14 +793,17 @@ struct OpenMe {
                 if(MotionTable::cost(b[r*85])<MotionTable::cost(b[selected*85]))selected=r;
             const unsigned best=MotionTable::cost(b[selected*85]),token=(b[selected*85]>>20)|(selected<<12);
             if(!k)identity=token;
-            unsigned sum=0,spread=0,peak=0;
+            unsigned sum=0,spread=0,peak=0,combined=0,detail=0;
             for(unsigned q=0;q<4;q++){
                 unsigned sub=MotionTable::cost(b[1+q]);
                 for(unsigned r=1;r<table.refs;r++)sub=std::min(sub,MotionTable::cost(b[r*85+1+q]));
                 sum+=sub;spread=std::max(spread,sub);
                 if(spatial){
                     const auto projected=bx&&by?128u*(1+fanVote(table,planes[0],bx,by,q,true)):0xfffffu;
-                    peak=std::max(peak,std::min(sub,projected));
+                    const auto residual=std::min(sub,projected);
+                    peak=std::max(peak,residual);
+                    combined+=residual;
+                    detail+=residual>(profile==2?4608u:profile==3?2560u:3328u);
                 }else{
                     unsigned v=stopVote(table,planes,w,h,bx,by,q)&127u;
                     peak=std::max(peak,v?v-1:127u);
@@ -809,6 +812,14 @@ struct OpenMe {
             if(spatial){
                 const bool hard=peak>4608||spread>12288;
                 weak+=hard;
+                if(profile){
+                    constexpr unsigned peaks[]={0,2304,3328,1664},limits[]={0,5632,8192,4096};
+                    if(profile>3)throw std::invalid_argument("Invalid root profile");
+                    const bool gain=best>sum+1536+sum/6;
+                    if(detail>1||(detail&&(gain||peak>7168))||(profile==3&&peak>1792&&gain))mask|=1u<<k;
+                    if(peak>peaks[profile]||combined>limits[profile])root=false;
+                    continue;
+                }
                 if(hard||peak>2560||best>sum+1024+sum/8)mask|=1u<<k;
                 if(token!=identity||best>6144||peak>1280||best>sum+384)root=false;
                 continue;
@@ -864,7 +875,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0,bool fan=false,bool quota=false,bool response=false,bool margin=false,bool scout=false,unsigned rays=0,uint32_t* rayVotes=nullptr,bool rootMap=false){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0,bool fan=false,bool quota=false,bool response=false,bool margin=false,bool scout=false,unsigned rays=0,uint32_t* rayVotes=nullptr,unsigned rootMap=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -888,7 +899,7 @@ struct OpenMe {
         if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
-        if(rootMap&&(!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
+        if(rootMap&&(rootMap>12||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 root map capacity or policy");
         if(rays&&(!rayVotes||!margin||!fan||dipVotes||rays>6||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 ray map capacity or policy");
@@ -977,6 +988,7 @@ struct OpenMe {
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
             pc.tree=28;pc.slots=dipBase;
+            pc.txMode=rootMap<=6?0:(rootMap-5)/2;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
             g.cb.dispatch((roots+31)/32,1,1);
         }

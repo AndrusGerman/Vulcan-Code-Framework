@@ -1000,14 +1000,17 @@ void seedTrees(){
             }
             for(uint q=0u;q<4u;q++)sub[q]=min(sub[q],outData[at+1u+q]&0xfffffu);
         }
-        uint peak=0u,spread=0u;
+        uint peak=0u,spread=0u,detailed=0u,combined=0u;
         for(uint q=0u;q<4u;q++){
             uint v=(error>>(q*8u))&127u;
             if(p.tree==28u){
                 // Spatial SAD in units of 128. Missing top/left edges
                 // cannot justify merging a high-error temporal prediction.
                 uint proxy=(x==0u||y==0u)?0xfffffu:128u*(1u+((error>>(q*8u))&255u));
-                peak=max(peak,min(sub[q],proxy));
+                uint residual=min(sub[q],proxy);
+                peak=max(peak,residual);
+                combined+=residual;
+                detailed+=uint(residual>(p.txMode==2u?4608u:p.txMode==3u?2560u:3328u));
             }else peak=max(peak,v==0u?127u:v-1u);
             spread=max(spread,sub[q]);
         }
@@ -1020,6 +1023,18 @@ void seedTrees(){
             hard=peak>4608u || spread>12288u;
             split=hard || peak>2560u || best>children+1024u+children/8u;
             merge=!split && peak<=1280u && best<=6144u && best<=children+384u;
+            if(p.txMode!=0u){
+                // A large inter error alone is weak evidence of texture.
+                // Allow large spatially predictable blocks across MV changes.
+                bool broad=p.txMode==2u;
+                bool fine=p.txMode==3u;
+                bool gain=best>children+1536u+children/6u;
+                split=detailed>=2u || (detailed!=0u && (gain||peak>7168u));
+                if(fine && peak>1792u && gain)split=true;
+                merge=!split && peak<=(broad?3328u:fine?1664u:2304u) &&
+                      combined<=(broad?8192u:fine?4096u:5632u);
+                id=0u;
+            }
         }
         sad8[i]=uint(split)|(uint(merge)<<1)|(uint(hard)<<2);
         sad8[128u+i]=id;

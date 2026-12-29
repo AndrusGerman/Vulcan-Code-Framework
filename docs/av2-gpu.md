@@ -2537,3 +2537,25 @@ El informe se obtiene con `./benchmarks/av2-root-sizes.ps1 -Profile ruta/diagnos
 | 128 | 0 | 0 | 336 | 7.552 | 1.920 | 112 | 0 | 0 |
 
 Sobre 1.885.440 muestras, root5 proponía 32×32 el 44,83 % de las veces y SVT un 5,93 %. En cambio, SVT eligió cuadrados de 128 o 256 en el 38,09 % de las muestras frente a un 0,53 % de 128 en la GPU. De las propuestas de 32 con coste espacial bajo (código ≤8), SVT eligió 220.032 cuadrados de al menos 64 y solo 12.200 de 32. La siguiente prueba debe dar más peso a la homogeneidad espacial al agrupar.
+
+## 3.31 · Agrupación según el error espacial y temporal
+
+El shader usa el menor de dos costes por cuadrante de 32×32, el SAD de movimiento y la cota superior del intervalo que representa el coste espacial cuantizado. Los cuadrantes sin borde conservan la medida temporal. Un nodo de 64 se divide cuando dos o más cuadrantes tienen error alto o cuando uno tiene error alto y hay evidencia adicional de variación. Los nodos con error máximo y suma de errores suficientemente bajos pueden formar una región de 128, incluso con vectores distintos. El modo root7 es intermedio, root9 favorece más agrupaciones y root11 conserva más detalle. Los modos pares auditan. El espacio en memoria y los envíos son los de 3.29.
+
+Pasaron las pruebas con SwiftShader y validación de sincronización para las cuatro políticas de árboles, las pruebas de perfiles con 192 casos alterados y la sonda física probe331-root8. En esta última, las 121.380 raíces coincidieron con el cálculo escalar. La salida mantuvo la huella de margin7 y el lote de GPU más largo duró 35,32 ms. Sobre las mismas 1.885.440 muestras de PD0, la coincidencia de tamaño pasó de 28,66 % en root6 a 42,15 % en root8. Los cuadrados de 32 pasaron de 44,83 % a 15,07 % y los de 128 de 0,53 % a 42,27 %.
+
+### Segunda escena 4K
+
+Una ronda de loop331-scene240 con 240 fotogramas 3840×2160 HDR10, preset 5, CRF 132, LP 0, API de fotogramas y tiempos de inicio y vaciado incluidos. VMAF tras mapeo de tonos a SDR 1080p y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 156,396 s | — | 1.801.234 | — | 96,534 | 53,638 dB |
+| root5 | 74,600 s | +109,65 % | 1.983.037 | 10,09 % | 95,513 | 52,816 dB |
+| root7 | 76,775 s | +103,71 % | 1.984.795 | 10,19 % | 95,430 | 52,702 dB |
+| root9 | 77,673 s | +101,35 % | 2.017.423 | 12,00 % | 95,410 | 52,633 dB |
+| root11 | 73,132 s | +113,85 % | 1.977.946 | 9,81 % | 95,450 | 52,754 dB |
+
+Los cuatro híbridos sustituyeron 28.560 de las 33.150 búsquedas iniciales. root11 redujo el coste acumulado en PD1 de 124,65 s a 118,38 s respecto de root5. Registró una media global de uso de GPU del 7,76 %, un pico del 45 %, 528 MiB de memoria máxima del dispositivo y 6.187 envíos. CPU y root5 reprodujeron las huellas de 3.29. La pérdida de VMAF de root11 fue 1,0845 puntos. Un aumento de la coincidencia con PD0 no garantizó una mejor compresión. Se conserva root5 como control rápido y margin7 como control de calidad.
+
+AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Se verificaron 10 bits, CICP 9/16/9, rango limitado y el MDCV esperado.
