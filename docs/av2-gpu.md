@@ -1120,3 +1120,32 @@ Los perfiles registran `bands`, `dispatches` y `fused_batch`. El banco verifica 
 En SwiftShader con validación de sincronización Khronos se compararon 5 478 936 valores fusionados en la prueba corta y 4 205 976 en la de UHD. Pasaron los centinelas de memoria y la verificación independiente del error cuadrático sin filtro. En un mapa completo YUV 4K se pasa de 135 a 45 despachos y de 45 a 6 envíos. En 16 imágenes de 642×362 se auditaron 69 435 valores contra SVT sin discrepancias y el vídeo fue idéntico al de CPU SIMD. Todas las rutas de aislamiento reprodujeron el mismo flujo de 2.90.
 
 La muestra sw291-uhd de 24 fotogramas con TPL7 y contest7 pasó de 540 a 72 envíos en 12 mapas con 130 636 800 bytes copiados en ambas versiones. SHA-256 idéntico a sw290-uhd, AVM sin errores y metadatos HDR10 correctos. Se rechazaron cinco alteraciones independientes de los contadores en memoria y se verificó la lectura de la serie histórica loop289-uhd. Los cuatro CTest de CPU pasaron. En software el tiempo acumulado de esta fase pasó de 14,47 a 23,19 segundos en sendas ejecuciones. Las diferencias de velocidad en la RTX y la causa del TDR siguen pendientes. La variante permanece experimental.
+
+## 2.92 · Coherencia de las referencias de movimiento
+
+En `-contest9` el shader comprueba que el desplazamiento del bloque de 32×32 también gane en sus cuatro hijos de 16×16 usando la misma referencia. Se exige el mismo vector y el coste mínimo entre todas las referencias. Los empates cuentan a favor. Si coinciden menos de tres hijos se mantiene la búsqueda de movimiento anterior al ajuste. Con tres coincidencias o una preferencia inter débil, la nueva regla solo permite omitir la búsqueda predictiva adicional. Las nuevas restricciones de búsqueda se aplican exclusivamente en la capa temporal superior. Solo el nivel más alto de confianza puede imponer precisión entera. No cambian las reglas de descarte intra ni las demás decisiones previas del perfil. Se conserva el formato de un byte por cuadrante. No se añaden envíos.
+
+`-contest10` calcula las sugerencias y las compara con una implementación C++ sin modificar la codificación. Al probar las tres políticas con `-MotionAudit`, se deja CDEF en SVT para aislar las decisiones de movimiento. El banco excluye el modo de auditoría de la comparación de velocidad.
+
+```powershell
+cmake --build build --target av2_sw_coherence_test av2_sw_runtime vkcf -j 2
+$env:VK_DRIVER_FILES = $rutaIcdSoftware
+$env:VK_INSTANCE_LAYERS = 'VK_LAYER_KHRONOS_validation'
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+$env:VK_LAYER_SYNCVAL_FULL_VALIDATION = '1'
+& ./bin/av2_sw_coherence_test.exe
+& ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -Source $clip -OutputDir $dirNuevo -MotionAudit
+```
+
+La prueba sintética con siete referencias detectó 195 cuadrantes con sugerencia de movimiento y 60 con una reducción del grado respecto a contest7. En 16 imágenes de 642×362 la auditoría contrastó 3960 cuadrantes, sin diferencias. El SHA-256 de la auditoría coincidió con el del control sin contest. Las comprobaciones de capa y precisión también rechazaron dos contadores alterados en memoria.
+
+En 24 imágenes 3840×2160, preset 5, LP automático, CRF 132, se repitió el control SIMD con 2.92. El vídeo fue idéntico al control 2.90. El híbrido utilizó Vulkan por software, TPL7 y CDEF fusionado con ocho bandas por envío. Las cuatro salidas pasaron la decodificación con AVM y la comprobación HDR10. VMAF en SDR 1080p con mapeo de tonos.
+
+| Ruta | Bytes de vídeo | Aumento | VMAF | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: |
+| CPU SIMD 2.92 | 423 707 | — | 98,563 | 51,369 |
+| contest5 2.91 | 443 984 | 4,79 % | 98,310 | 50,863 |
+| contest7 2.91 | 447 761 | 5,68 % | 98,289 | 50,821 |
+| contest9 2.92 | 445 114 | 5,05 % | 98,248 | 50,863 |
+
+La variante contest5 de 2.91 coincidió por SHA-256 con la salida guard289 de la RTX. Contest9 restringió el refinamiento fraccionario en 58 bloques frente a 5311 con contest7. La nueva variante superó por 222 bytes el máximo de 444 892 y queda en pruebas. El control de calidad favorece contest5 entre estas opciones en esta escena. Falta validar estabilidad y velocidad sostenidas en la GPU física.

@@ -134,19 +134,28 @@ int main(){
             const unsigned noise=(x/16+y/16)%4;
             const int delta=noise==0?0:noise==1?1:noise==2?3:10;
             p[off]=uint8_t(images[off]+(i==1+(x/64)%7?((rng()&1)?delta:-delta):24));
+            // Some children prefer another reference even though the
+            // parent has a small SAD and a stable vector.
+            if(x>=320 && i==1+(x/64+1)%7 && noise==1)p[off]=images[off];
         }
     }
-    unsigned votes[3]={},mask=0,grades=0;
-    for(unsigned iter=0;iter<2;iter++){
+    unsigned votes[3]={},mask=0,grades=0,agree=0,protectedBlocks=0;
+    for(unsigned iter=0;iter<3;iter++){
         if(iter)std::swap(refs[1],refs[7]);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
-                 false,true,true,10,3,5,true,3,true,3,2,8,nullptr,nullptr,iter?8:2);
+                 false,true,true,10,3,5,true,3,true,3,2,8,nullptr,nullptr,iter==2?10:iter?8:2);
         if((out.back()>>24)!=0xb1u)return 11;
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
             const unsigned tile=y*tx+x;
             for(unsigned q=0;q<4;q++){
                 const unsigned v=(out[tc+13*nt+tile]>>(8*q))&255u;
-                if(v!=OpenMe::contestVote(tm,refs[0],x,y,q,iter!=0))return 32;
+                if(v!=OpenMe::contestVote(tm,refs[0],x,y,q,iter!=0,iter==2))return 32;
+                if(iter==2){
+                    if(v>=4)++agree;
+                    const unsigned broad=OpenMe::contestVote(tm,refs[0],x,y,q,true);
+                    if((v&3)!=(broad&3)||v>broad)return 34;
+                    protectedBlocks+=v<broad;
+                }
                 if(iter&&v>=4)++grades;
             }
             if(out[tc+10*nt+tile]!=OpenMe::weakMask(tm.block(x,y),7,false))return 12;
@@ -158,7 +167,8 @@ int main(){
             }
         }
     }
-    if(!grades)return 33;
+    std::printf("Motion agreement=%u protected=%u\n",agree,protectedBlocks);
+    if(!grades||!agree||!protectedBlocks)return 33;
     if(!votes[0]||!votes[1]||!votes[2]||mask!=255)return 15;
     // Independent matrices exercise the fixed-point math, the transpose
     // and deterministic ties without linking SVT into this test.

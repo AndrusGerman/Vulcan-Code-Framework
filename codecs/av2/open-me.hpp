@@ -477,7 +477,7 @@ struct OpenMe {
         if(total>5120||peak>640)return 0;
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
-    static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false){
+    static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false,bool consistent=false){
         auto block=table.block(bx,by);
         const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
         if(!block||!x||!y)return 0;
@@ -502,6 +502,21 @@ struct OpenMe {
             total+=child;peak=std::max(peak,child);
         }
         if(total>inter||peak>3072||inter-total>(inter+1024)/4)return vote;
+        if(consistent){
+            auto chosen=block;
+            for(unsigned r=1;r<table.refs;r++)
+                if(MotionTable::cost(block[85*r+1+q])<MotionTable::cost(chosen[1+q]))chosen=block+85*r;
+            unsigned agree=0;
+            for(unsigned k=5+4*q;k<9+4*q;++k){
+                if(MotionTable::vectorBits(chosen[k])!=MotionTable::vectorBits(chosen[1+q]))continue;
+                bool matches=true;
+                for(unsigned r=0;r<table.refs;r++)
+                    if(MotionTable::cost(block[85*r+k])<MotionTable::cost(chosen[k]))matches=false;
+                agree+=matches;
+            }
+            if(agree<3)return vote;
+            if(agree<4||vote==1)return vote|4u;
+        }
         if(inter>5120||peak>1792||inter-total>(inter+1024)/8)return vote|4u;
         return vote|((peak<=896&&inter<=2560&&inter-total<=128)?12u:8u);
     }
@@ -551,7 +566,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);

@@ -12,7 +12,7 @@ if((Get-FileHash -LiteralPath $Audit).Hash -ne (Get-FileHash -LiteralPath $Basel
 $settings=$null
 $profiles=foreach($file in $Baseline,$Audit,$Active){
     $p=Get-Content -LiteralPath ([IO.Path]::ChangeExtension($file,'json')) -Raw|ConvertFrom-Json
-    $identity=@($p.mode,$p.cdef_gpu.band_rows,$p.open_me.frames,$p.pd1.calls,$p.tpl_gpu.mode) -join '/'
+    $identity=@($p.mode,$p.cdef_gpu.band_rows,[int]$p.cdef_gpu.fused_batch,$p.open_me.frames,$p.pd1.calls,$p.tpl_gpu.mode) -join '/'
     if($p.failures -or $p.mismatches -or !$p.open_me.frames -or $p.open_me.pending -or
        ($settings -and $settings -ne $identity)){throw 'Incompatible contest profiles'}
     $settings=$identity
@@ -20,7 +20,7 @@ $profiles=foreach($file in $Baseline,$Audit,$Active){
 }
 $control,$shadow,$live=$profiles
 $policy=[int]$live.contest_gpu.mode
-if($policy -notin 1,3,5,7){throw 'Expected an active policy'}
+if($policy -notin 1,3,5,7,9){throw 'Expected an active policy'}
 Assert-Av2Contest $control 0
 Assert-Av2Contest $shadow ($policy+1)
 Assert-Av2Contest $live $policy

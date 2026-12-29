@@ -336,8 +336,10 @@ struct Session {
         Counter blocks{0},trials{0},removed{0},rejected{0},wins{0},misses{0},ns{0};
     } dipReport[8]{};
     const unsigned contestMode=[](){
-        char v[2]={};
-        return GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+        char v[3]={};
+        auto n=GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,3);
+        if(n==2&&v[0]=='1'&&v[1]=='0')return 10u;
+        return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned contest()const{return mode==71||mode==69?contestMode:0u;}
     struct Contest {Counter blocks{0},generated{0},intra{0},ns{0};} contestBins[3]{};
@@ -1672,7 +1674,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
                         auto vote=(map[13*tiles+y*nx+x]>>(8*q))&255u;
-                        bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q,s->contest()>=7);
+                        bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q,s->contest()>=7,s->contest()>=9);
                     }
                     s->contestChecked+=4*tiles;s->checks+=4*tiles;s->contestErrors+=bad;s->errors+=bad;
                 }

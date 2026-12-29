@@ -85,7 +85,7 @@ function Assert-Av2Tx($Profile,[int]$Mode){
 }
 function Assert-Av2Contest($Profile,[int]$Mode){
     $r=$Profile.contest_gpu
-    if([int]$r.mode -ne $Mode -or $Mode -lt 0 -or $Mode -gt 8){throw 'Contest policy mismatch'}
+    if([int]$r.mode -ne $Mode -or $Mode -lt 0 -or $Mode -gt 10){throw 'Contest policy mismatch'}
     if(!$Mode){return}
     foreach($key in 'mode','frames','tiles','checked','errors'){
         if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){throw 'Invalid contest counters'}
@@ -119,6 +119,9 @@ function Assert-Av2Contest($Profile,[int]$Mode){
         }
         if(($i -eq 0 -and ($s.highest -ne $s.blocks -or $s.subpel)) -or
            ($i -eq 1 -and $s.subpel -gt $s.highest)){throw 'Invalid motion protection'}
+        if($Mode -ge 9 -and ($s.highest -ne $s.blocks -or ($i -lt 2 -and $s.subpel))){
+            throw 'Invalid reference or fractional protection'
+        }
         $total+=$s.blocks
     }
     if(!$total){throw 'Missing motion coverage'}

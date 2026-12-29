@@ -6,7 +6,8 @@ param([Parameter(Mandatory)][string]$Driver,
       [Parameter(Mandatory)][string]$OutputDir,
       [ValidateRange(0,8)][int]$FusedBatch=0,
       [string]$Build="$PSScriptRoot/../build",
-      [ValidateRange(0,60)][int]$Seconds=0)
+      [ValidateRange(0,60)][int]$Seconds=0,
+      [switch]$MotionAudit)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
 $icd=(Resolve-Path -LiteralPath $Driver).Path
@@ -54,8 +55,13 @@ try{
         $old[$k]=[Environment]::GetEnvironmentVariable($k)
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
-    foreach($case in 3,2,1,0){
-        $prefix="$dir/route$case"
+    # For the motion audit leave CDEF on SVT in all three runs.
+    $runs=if($MotionAudit){0,10,9}else{3,2,1,0}
+    foreach($run in $runs){
+        $case=if($MotionAudit){3}else{$run}
+        $policy=if($MotionAudit){$run}else{7}
+        $env:VKCF_AV2_CONTEST="$policy"
+        $prefix=if($MotionAudit){"$dir/contest$run"}else{"$dir/route$case"}
         $env:VKCF_AV2_CDEF_ISOLATE="$case"
         & "$bin/vkcf.exe" --codec av2 $src "$prefix.ivf" --segundos $Seconds --modo dual-flujo --lp 3 --preset 5 --crf 132 --perfil --av2-frames *> "$prefix.log"
         if($LASTEXITCODE -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error') -or
@@ -64,7 +70,7 @@ try{
             throw "Integration failure in route $case"
         }
         $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
-        Assert-Av2Contest $p 7
+        Assert-Av2Contest $p $policy
         Assert-Av2CdefBatch $p $FusedBatch
         $trace=$p.device_trace
         if(!$trace.batch -or $trace.batch -ne $trace.submitted -or $trace.batch -ne $trace.completed -or
@@ -76,9 +82,13 @@ try{
            [bool]$joint -eq [bool]($case -band 2) -or $p.cdef_gpu.incomplete_rows -or
            $p.queue_timing.cdef.samples -ne $map+$joint){throw "Routing mismatch in $case"}
         $hash=(Get-FileHash -LiteralPath "$prefix.ivf").Hash
+        if($MotionAudit){continue}
         if($reference -and $hash -ne $reference){throw "CDEF changed video in $case"}
         $reference=$hash
         [pscustomobject]@{route=$case;device=$p.gpu;mapSubmits=$map;jointSubmits=$joint;sha256=$hash}
+    }
+    if($MotionAudit){
+        & "$PSScriptRoot/../benchmarks/av2-contest.ps1" -Baseline "$dir/contest0.ivf" -Audit "$dir/contest10.ivf" -Active "$dir/contest9.ivf"
     }
 }finally{
     foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}

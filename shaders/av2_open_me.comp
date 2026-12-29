@@ -400,9 +400,11 @@ void contest(ivec2 tile,uint start,uint dest){
         uvec3 sum=uvec3(0);
         for(uint j=0;j<32u;j++)sum+=uvec3(sad8[i+j],sad8[i+j+128],sad8[i+j+256]);
         uint intra=min(sum.x,min(sum.y,sum.z));
-        uint inter=0xffffffffu;
-        for(uint r=0;r<p.refs;r++)
-            inter=min(inter,outData[start+r*85+1+q]&0xfffffu);
+        uint inter=0xffffffffu,chosen=0u;
+        for(uint r=0;r<p.refs;r++){
+            uint cost=outData[start+r*85+1+q]&0xfffffu;
+            if(cost<inter){inter=cost;chosen=start+r*85;}
+        }
         // Never infer spatial costs from clamped borders.
         uint vote=0;
         if(o.x>0 && o.y>0 && inter<=8192u && inter<=intra+256u){
@@ -421,6 +423,18 @@ void contest(ivec2 tile,uint start,uint dest){
                 uint grade=1u;
                 if(inter<=5120u && peak<=1792u && 8u*(inter-sumCost)<=inter+1024u)
                     grade=2u+uint(peak<=896u && inter<=2560u && inter<=sumCost+128u);
+                if((p.txMode&1024u)!=0u){
+                    // Keep fractional search where the best reference or
+                    // displacement changes inside a 32x32 prediction.
+                    uint parent=outData[chosen+1+q]>>20;
+                    uint agreement=0u;
+                    for(uint k=0;k<4u;k++){
+                        uint child=outData[chosen+5+4*q+k];
+                        if((child>>20)==parent && (child&0xfffffu)==childrenCost[k])agreement++;
+                    }
+                    if(agreement<3u)grade=0u;
+                    else if(agreement<4u || vote==1u)grade=min(grade,1u);
+                }
                 vote|=grade<<2;
             }
         }

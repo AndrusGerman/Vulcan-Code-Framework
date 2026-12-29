@@ -38,9 +38,10 @@ Update-Source $path '    if(plan_rank)vkcf_vector_class|=plan_rank==3?3u:1u;' @'
             motion_confidence=vkcf_spatial_vote(pcs->ppcs,ctx,&motion_vote);
             if(motion_vote){
                 const unsigned top=pcs->ppcs->is_highest_layer;
-                if(!top && motion_vote<2)motion_vote=0;
+                if(!top && (motion_vote<2 || motion_policy>=9))motion_vote=0;
                 if(motion_vote){
-                    const unsigned force_integer=motion_vote>=2 && (top || motion_vote==3);
+                    const unsigned force_integer=motion_policy>=9 ? motion_vote==3 :
+                        motion_vote>=2 && (top || motion_vote==3);
                     const unsigned pme=!vkcf_vector_class && ctx->md_pme_ctrls.enabled;
                     const unsigned sub=force_integer && !(vkcf_vector_class&2u) && ctx->md_subpel_me_ctrls.enabled &&
                         ctx->md_subpel_me_ctrls.max_precision!=FULL_PEL;
@@ -57,7 +58,7 @@ Update-Source $path 'if((vkcf_vector_class&2) && !vkcf_restore_me)' 'if((search_
 Update-Source $path 'if ((vkcf_restore_me || !(vkcf_vector_class&2))' 'if ((vkcf_restore_me || !(search_class&2))'
 Update-Source $path '    const bool local_inter=(local_vote&16u) && vkcf_fast_layer;' @'
     const bool local_inter=(local_vote&16u) && vkcf_fast_layer;
-    const unsigned motion_limit=(motion_policy==7 && motion_vote)?
+    const unsigned motion_limit=((motion_policy==7 || motion_policy==9) && motion_vote)?
         (1u|32u|(motion_vote>=2?64u:0u)|(motion_vote==3?128u:0u)):0u;
 '@
 Update-Source $path 'buffer_count_for_curr_class,local_vote,trace.mode?&trace:NULL,' 'buffer_count_for_curr_class,local_vote|motion_limit,trace.mode?&trace:NULL,'
