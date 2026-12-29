@@ -17,6 +17,11 @@ foreach($k in 'workers','children','encdec','ready'){
 foreach($k in 'inputs','motion','parents','analysis'){
     if($a.pools.$k.count - $b.pools.$k.count -ne $n -or $b.pools.$k.count -le 0){throw "Unexpected pool size in $k"}
 }
+if($b.pools.policy -eq 2){
+    $r=$b.pools.recon
+    if($r.failed -or !$r.allocated -or $r.deferred -ne $b.pools.references.count -or
+       $r.allocated -gt $r.deferred -or !$r.reused){throw 'Deferred references were not exercised'}
+}
 $video=(Get-FileHash -LiteralPath "$Native.ivf").Hash
 if((Get-Item -LiteralPath "$Native.ivf").Length -le 44 -or $video -ne (Get-FileHash -LiteralPath "$Compact.ivf").Hash){
     throw 'Pool policy changed encoded bytes'

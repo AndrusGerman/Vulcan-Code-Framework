@@ -61,7 +61,11 @@ struct alignas(64) CandidateProfile {
     }
 };
 struct Session {
-    const bool compactPools=[](){char b[2]{};return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]=='1';}();
+    const unsigned compactPools=[](){
+        char b[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='2'?unsigned(b[0]-'0'):0u;
+    }();
+    unsigned poolRefs[4]{};
     struct Pool { unsigned count=0; uint64_t commit=0; };
     Pool pool[11]{};
     CandidateProfile fast[2][2][25];
@@ -341,6 +345,9 @@ struct Session {
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
         if(pool[1].count){
+            j["pools"]["policy"]=compactPools;
+            j["pools"]["recon"]={{"deferred",poolRefs[0]},{"allocated",poolRefs[1]},
+                {"reused",poolRefs[2]},{"failed",poolRefs[3]}};
             static constexpr const char* names[]={"removed","parents","motion","encdec","children",
                 "references","analysis","inputs","outputs","workers","ready"};
             static_assert(std::size(names)==std::size(pool));
@@ -515,7 +522,13 @@ struct Session {
 }
 void* vkcf_me_open(int mode,const char* report)try{return new Session(mode,report);}catch(...){return nullptr;}
 int vkcf_compact_pools(void* opaque){
-    return opaque && static_cast<Session*>(opaque)->compactPools;
+    return opaque ? int(static_cast<Session*>(opaque)->compactPools) : 0;
+}
+void vkcf_pool_ref(void* opaque,unsigned op){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||op>=std::size(s->poolRefs))return;
+    ++s->poolRefs[op];
+    if(op==3)++s->failures;
 }
 void vkcf_pool_sample(void* opaque,unsigned stage,unsigned count){
     auto s=static_cast<Session*>(opaque);

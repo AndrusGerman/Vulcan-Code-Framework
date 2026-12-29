@@ -82,6 +82,9 @@ namespace VkcfBench {
 '@
 }
 function Assert-Av2Timing([string]$Directory){
+    if(Test-Path -LiteralPath "$Directory/memory-incomplete.json"){
+        throw "Serie interrumpida por memoria insuficiente en $Directory"
+    }
     if(Test-Path -LiteralPath "$Directory/timing-invalid.json"){
         throw "Interrupción en la serie $Directory. Se conservan los resultados de calidad."
     }

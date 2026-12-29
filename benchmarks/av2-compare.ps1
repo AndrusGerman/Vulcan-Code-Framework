@@ -57,7 +57,7 @@ $cases=foreach($directory in $Directories){
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
         $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
-        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)"
+        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)/$([int]$row.poolPolicy)/$([int]$row.poolLazy)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -65,7 +65,13 @@ $cases=foreach($directory in $Directories){
         if((Get-FileHash -LiteralPath "$base.ivf").Hash -ne $row.sha256){throw "Changed file $base"}
         if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
-        if([int]$row.poolRemoved -ne [int]$p.pools.removed.count -or
+        $physical=$p.pools.recon
+        if([int]$row.poolPolicy -ne [int]$p.pools.policy -or
+           [int]$row.poolLazy -ne [int]$physical.deferred -or [int]$row.poolLive -ne [int]$physical.allocated -or
+           [int]$row.poolReuse -ne [int]$physical.reused -or $physical.failed -or
+           ($p.pools.policy -eq 2 -and (!$physical.deferred -or $physical.deferred -ne $p.pools.references.count -or
+            !$physical.allocated -or $physical.allocated -gt $physical.deferred)) -or
+           [int]$row.poolRemoved -ne [int]$p.pools.removed.count -or
            [int]$row.poolParents -ne [int]$p.pools.parents.count -or
            [int]$row.poolWorkers -ne [int]$p.pools.workers.count -or
            [long]$row.poolReady -ne [long]$p.pools.ready.commit -or

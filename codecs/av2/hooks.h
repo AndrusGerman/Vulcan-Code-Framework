@@ -13,6 +13,7 @@ typedef void (*vkcf_sad_cpu)(uint8_t*,uint32_t,uint8_t*,uint32_t,uint32_t,uint32
 VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
 VKCF_ME int vkcf_compact_pools(void*);
+VKCF_ME void vkcf_pool_ref(void*,unsigned);
 VKCF_ME void vkcf_pool_sample(void*,unsigned,unsigned);
 VKCF_ME int vkcf_cdef_enabled(void*);
 typedef struct VkcfJoint {

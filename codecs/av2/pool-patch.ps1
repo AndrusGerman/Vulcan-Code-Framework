@@ -34,3 +34,70 @@ for($i=0;$i -lt $probes.Count;$i++){
     $indent=$line.Substring(0,$line.Length-$line.TrimStart().Length)
     Update-Source $enc $line "${indent}vkcf_pool_sample(scs->static_config.vkcf_session,$($i+1),$($probes[$i][1]));`n$line"
 }
+# Keep the SVT resource manager's logical pool intact. Only its picture
+# manager consumes empty references, before publishing them to workers.
+$ref="$AV2/Source/Lib/Codec/reference_object.c"
+Update-Source $ref '#include "reference_object.h"' @'
+#include "reference_object.h"
+#include "vkcf_hooks.h"
+'@
+Update-Source $ref 'SvtErrorType svt_reference_object_creator(Ptr* object_dbl_ptr, Ptr object_init_data_ptr) {' @'
+typedef struct VkcfPendingReference {
+    ReferenceObject object;
+    ReferenceObjectDescInitData init;
+} VkcfPendingReference;
+
+// Pending objects own only their calloc allocation. A normal SVT constructor
+// replaces this marker with the native destructor before allocating planes.
+static void vkcf_pending_dctor(Ptr p) { (void)p; }
+
+SvtErrorType vkcf_prepare_svt_ref(ReferenceObject* obj, void* session) {
+    if (obj->dctor != vkcf_pending_dctor) {
+        if (vkcf_compact_pools(session)==2) vkcf_pool_ref(session,2);
+        return SVT_ErrorNone;
+    }
+    VkcfPendingReference* pending=(VkcfPendingReference*)obj;
+    const SvtErrorType err=svt_reference_object_ctor(obj,&pending->init);
+    if (err==SVT_ErrorNone) vkcf_pool_ref(session,1);
+    else vkcf_pool_ref(session,3);
+    return err;
+}
+
+SvtErrorType svt_reference_object_creator(Ptr* object_dbl_ptr, Ptr object_init_data_ptr) {
+    const ReferenceObjectDescInitData* init=(const ReferenceObjectDescInitData*)object_init_data_ptr;
+    const SvtAv2EncConfiguration* cfg=init->static_config;
+    if (cfg && vkcf_compact_pools(cfg->vkcf_session)==2 &&
+        cfg->encoder_bit_depth==SVT_TEN_BIT && cfg->num_views==1 && cfg->resize_mode==RESIZE_NONE &&
+        cfg->level_of_parallelism!=1 && cfg->pass==0 && !cfg->avif && !cfg->enable_overlays &&
+        cfg->pred_structure!=LOW_DELAY && cfg->rate_control_mode==SVT_AV2_RC_MODE_CQP_OR_CRF) {
+        *object_dbl_ptr=NULL;
+        VkcfPendingReference* pending=NULL;
+        SVT_CALLOC(pending,1,sizeof(*pending));
+        pending->init=*init; // Copy stack descriptor. static_config belongs to scs.
+        pending->object.dctor=vkcf_pending_dctor;
+        *object_dbl_ptr=&pending->object;
+        vkcf_pool_ref(cfg->vkcf_session,0);
+        return SVT_ErrorNone;
+    }
+'@
+$mgr="$AV2/Source/Lib/Codec/pic_manager_process.c"
+Update-Source $mgr '#include "reference_object.h"' @'
+#include "reference_object.h"
+SvtErrorType vkcf_prepare_svt_ref(ReferenceObject*, void*);
+'@
+Update-Source $mgr '            output_status = svt_get_empty_object(context_ptr->recon_coef_fifo_ptr, &enc_dec_wrapper);' @'
+            if (ref_pic_wrapper) {
+                // Exclusive checkout. A recycled slot already has its buffers.
+                output_status=vkcf_prepare_svt_ref((ReferenceObject*)ref_pic_wrapper->object_ptr,
+                                                   scs->static_config.vkcf_session);
+                if (output_status!=SVT_ErrorNone) {
+                    svt_release_object(ref_pic_wrapper);
+                    enc_ctx->app_callback_ptr->error_handler(enc_ctx->app_callback_ptr->handle,
+                                                            (uint32_t)SVT_ErrorInsufficientResources);
+                    preserve_picture_manager_input_on_backpressure(context_ptr,input_pic_demux_wrapper,
+                                                                SVT_NoErrorFifoShutdown);
+                    return SVT_NoErrorFifoShutdown;
+                }
+            }
+            output_status = svt_get_empty_object(context_ptr->recon_coef_fifo_ptr, &enc_dec_wrapper);
+'@

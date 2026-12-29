@@ -9,6 +9,8 @@ param(
     [ValidateRange(0,6)][int]$Lp=0,
     [ValidateRange(1,10)][int]$Rounds=3,
     [string[]]$Modes=@('gdf','fusion','ritmo','turbo'),
+    [ValidateRange(0,1048576)][int]$MinFreeCommitMiB=0,
+    [ValidateRange(0,1048576)][int]$MinFreeRamMiB=0,
     [switch]$Nvidia,
     [switch]$PQ,
     [ValidateRange(-1,255)][int]$ReferenceCrf=-1
@@ -154,6 +156,14 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
             $clockGuard=[VkcfBench.ClockGuard]::new()
+            if($clockGuard.InitialCommitFree -lt 1MB*[long]$MinFreeCommitMiB -or
+               $clockGuard.InitialFree -lt 1MB*[long]$MinFreeRamMiB){
+                $state=[pscustomobject]@{mode=$mode;round=$round;
+                    freeCommitMiB=$clockGuard.InitialCommitFree/1MB;freeRamMiB=$clockGuard.InitialFree/1MB;
+                    requiredCommitMiB=$MinFreeCommitMiB;requiredRamMiB=$MinFreeRamMiB}
+                $state|ConvertTo-Json|Set-Content -LiteralPath "$dir/memory-incomplete.json"
+                throw "Memoria insuficiente antes de $prefix. Se conserva la serie incompleta."
+            }
             $watch=[Diagnostics.Stopwatch]::StartNew()
             & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil *> "$prefix.log"
             $watch.Stop()
@@ -199,8 +209,15 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
-        if($env:VKCF_AV2_POOLS -eq '1' -and ![int]$p.pools.removed.count){
+        if($env:VKCF_AV2_POOLS -in '1','2' -and ![int]$p.pools.removed.count){
             throw "Requested pool reduction was not active for $prefix"
+        }
+        $physical=$p.pools.recon
+        if($env:VKCF_AV2_POOLS -eq '2' -and
+           ($p.pools.policy -ne 2 -or !$physical.deferred -or $physical.failed -or
+            $physical.deferred -ne $p.pools.references.count -or !$physical.allocated -or
+            $physical.allocated -gt $physical.deferred)){
+            throw "Invalid deferred references for $prefix"
         }
         if($env:VKCF_AV2_TIMELINE -eq '1' -and $p.field){
             $t=$p.queue_timing
@@ -511,6 +528,8 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
+            initialFree=$clockGuard.InitialFree;minFree=$clockGuard.MinFree;
+            initialCommitFree=$clockGuard.InitialCommitFree;minCommitFree=$clockGuard.MinCommitFree;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
@@ -537,6 +556,8 @@ for($round=0;$round -lt $Rounds;$round++){
             probe_costs=$p.open_me.probe_costs;refinements_saved=$p.open_me.refinements_saved;
             anchors=$p.open_me.anchors;rank_far=$p.open_me.rank_far;rank_groups=$p.open_me.rank_groups;rank_weak=$p.open_me.rank_weak;rank_stationary=$p.open_me.rank_stationary;rank_pixels=$p.open_me.rank_pixels;
             direction_costs=$p.open_me.direction_costs;angular_blocks=$p.open_me.angular_blocks;angular_rejected=$p.open_me.angular_rejected;
+            poolPolicy=[int]$p.pools.policy;poolLazy=[int]$physical.deferred;
+            poolLive=[int]$physical.allocated;poolReuse=[int]$physical.reused;
             poolRemoved=[int]$p.pools.removed.count;poolParents=[int]$p.pools.parents.count;
             poolWorkers=[int]$p.pools.workers.count;poolReady=$p.pools.ready.commit;
             childPeak=$p.host_timing.child_peak_commit;freeCommitMinFeed=$p.host_timing.free_commit_min_feed;
