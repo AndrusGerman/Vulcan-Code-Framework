@@ -446,6 +446,7 @@ struct Session {
         return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
     }
     struct SeedLayer {
+        Counter counts[48][9]{};
         Counter tried{0},accepted{0},used{0},small{0},medium{0},large{0},cells{0},matches{0},ns{0};
     } seedLayers[8]{};
     uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
@@ -817,6 +818,16 @@ struct Session {
                 {"accepted",l.accepted.load()},{"used",l.used.load()},{"leaves32",l.small.load()},
                 {"leaves64",l.medium.load()},{"leaves128",l.large.load()},{"cells",l.cells.load()},
                 {"matches",l.matches.load()},{"pd0_worker_ms",l.ns.load()/1e6}});
+            if(rootPolicy()&&!(rootPolicy()&1)){
+                for(unsigned layer=0;layer<8;layer++){
+                    auto& h=t["layers"][layer]["sizes"];
+                    for(auto& row:seedLayers[layer].counts){
+                        std::array<uint64_t,9> values{};
+                        for(unsigned i=0;i<9;i++)values[i]=row[i].load();
+                        h.push_back(values);
+                    }
+                }
+            }
         }
         if(finishPolicy()){
             auto& t=j["final_gpu"];
@@ -2970,6 +2981,13 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&1)++v.empty;
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
+}
+void vkcf_root_histogram(void* opaque,unsigned layer,const unsigned (*rows)[9]){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->rootPolicy()||(s->rootPolicy()&1)||layer>=8||!rows)return;
+    for(unsigned i=0;i<48;i++)for(unsigned j=0;j<9;j++){
+        if(rows[i][j])s->seedLayers[layer].counts[i][j]+=rows[i][j];
+    }
 }
 unsigned vkcf_root_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

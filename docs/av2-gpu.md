@@ -2523,3 +2523,17 @@ Con root5 se superó el umbral de velocidad de la segunda escena. Es una sola me
 Con la misma suma de índices de cuantización por capa en los tres híbridos, las capas 1 a 4 concentran 95.567 de los 103.416 bytes adicionales sobre margin7. Los recuentos por capa excluyen el contenedor IVF. Faltaría recortar al menos 91.742 bytes del archivo root5 (4,63 %) y recuperar más de 0,0212 puntos de VMAF manteniendo un tiempo máximo de 76,733 s en condiciones equivalentes. La siguiente prueba debe distinguir las divisiones excesivas de las insuficientes comparando los tamaños elegidos por SVT y por la GPU, y ajustar las cuatro capas intermedias.
 
 AVM decodificó correctamente los 240 fotogramas de cada una de las cuatro salidas. Se comprobaron sus huellas, 10 bits, CICP 9/16/9, rango limitado y MDCV esperado.
+
+## 3.30 · Distribución de tamaños de PD0
+
+La auditoría de las particiones propuestas toma la unidad superior izquierda de 4×4 de cada celda de 16×16, tal como hace el recuento de coincidencias. Agrupa los resultados por tamaño propuesto, evidencia de movimiento en los cuatro hijos de 8×8 y coste espacial del cuadrante. También cuenta las oportunidades de ampliar o reducir el tamaño que SVT dejó abiertas para PD1. Estas últimas pueden coincidir en la misma unidad. Solo se registran estos datos en modo auditoría.
+
+El informe se obtiene con `./benchmarks/av2-root-sizes.ps1 -Profile ruta/diagnostic.json -Group layer`. Las otras agrupaciones son confidence, texture y all. Se cotejan celdas, hojas por tamaño y coincidencias exactas. Pasaron 11 pruebas con histogramas alterados. En probe330-root6 se verificaron 121.380 árboles de 238 imágenes inter en la RTX con capas Vulkan activadas. El resultado coincide por SHA-256 con margin7, sin discrepancias en los árboles. El lote máximo duró 20,66 ms.
+
+| GPU | SVT <32 | SVT 32 | SVT 64 | SVT 128 | SVT 256 | Rectangulares | Ampliación | Reducción |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 12.457 | 98.308 | 321.600 | 156.176 | 47.184 | 209.603 | 106.828 | 113.007 |
+| 64 | 1.188 | 13.460 | 434.512 | 390.128 | 115.248 | 75.656 | 9.324 | 10.069 |
+| 128 | 0 | 0 | 336 | 7.552 | 1.920 | 112 | 0 | 0 |
+
+Sobre 1.885.440 muestras, root5 proponía 32×32 el 44,83 % de las veces y SVT un 5,93 %. En cambio, SVT eligió cuadrados de 128 o 256 en el 38,09 % de las muestras frente a un 0,53 % de 128 en la GPU. De las propuestas de 32 con coste espacial bajo (código ≤8), SVT eligió 220.032 cuadrados de al menos 64 y solo 12.200 de 32. La siguiente prueba debe dar más peso a la homogeneidad espacial al agrupar.
