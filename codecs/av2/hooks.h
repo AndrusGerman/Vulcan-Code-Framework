@@ -54,6 +54,8 @@ typedef struct VkcfTplPlane {
 typedef struct VkcfTplScore { uint32_t err, index; } VkcfTplScore;
 VKCF_ME unsigned vkcf_tpl_mode(void*);
 VKCF_ME unsigned vkcf_tpl_search(void*,unsigned,unsigned,const VkcfTplPlane*,unsigned,const uint32_t*,VkcfTplScore*);
+VKCF_ME unsigned vkcf_tpl_search32(void*,unsigned,unsigned,const VkcfTplPlane*,unsigned,const uint32_t*,VkcfTplScore*);
+VKCF_ME void vkcf_tpl_wide_count(void*,unsigned,unsigned);
 VKCF_ME void vkcf_tpl_count(void*,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_tpl_sad_count(void*,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_tip_moments(void*);

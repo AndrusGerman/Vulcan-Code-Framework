@@ -45,7 +45,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorTpl=$env:VKCF_AV2_TPL
         $tplMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tpl([1-6])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tpl([1-8])$'){
             $mode=$Matches[1]
             $tplMode=[int]$Matches[2]
         }
@@ -248,8 +248,10 @@ for($round=0;$round -lt $Rounds;$round++){
         if([int]$tpl.mode -ne $tplMode -or ($tplMode -and (
            !$tpl.consumed -or !$tpl.compute.calls -or !$tpl.uploaded_bytes -or
            $tpl.compute.calls -gt $tpl.submits -or $tpl.submits -gt $tpl.references -or
-           $tpl.differences -or ($tplMode -in 2,4,6 -and $tpl.checked -ne $tpl.consumed) -or
-           ($tplMode -in 1,3,5 -and $tpl.checked) -or $tpl.sad_errors -or
+           $tpl.differences -or ($tplMode -in 2,4,6,8 -and $tpl.checked -ne $tpl.consumed) -or
+           ($tplMode -in 1,3,5,7 -and $tpl.checked) -or $tpl.sad_errors -or
+           ($tplMode -ge 7 -and (!$tpl.wide -or !$tpl.wide_sad -or $tpl.wide_sad -gt $tpl.wide -or
+            $tpl.wide -gt $tpl.consumed -or $tpl.wide_sad -gt $tpl.sad)) -or
            ($tplMode -ge 5 -and (!$tpl.sad -or $tpl.sad -gt $tpl.consumed -or $tpl.winners -gt $tpl.sad)) -or
            ($tplMode -ge 3 -and (!$tpl.slots -or !$tpl.cache_bytes -or !$tpl.plane_uploads))))){
             throw "Invalid Vulkan TPL search $label"
@@ -532,7 +534,7 @@ for($round=0;$round -lt $Rounds;$round++){
             initialCommitFree=$clockGuard.InitialCommitFree;minCommitFree=$clockGuard.MinCommitFree;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls+$p.tpl_gpu.submits);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -570,6 +572,7 @@ for($round=0;$round -lt $Rounds;$round++){
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
+            tplWide=$tpl.wide;tplWideSad=$tpl.wide_sad;
             tplSad=$tpl.sad;tplWinners=$tpl.winners;
             tplHits=$tpl.cache_hits;tplSlots=$tpl.slots;tplReserved=$tpl.cache_bytes;
             splitMode=$splitMode;splitBlocks=$split.accepted;splitPixels=$split.pixels;
@@ -603,11 +606,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-tpl[1-6]$'){
+    if($row.mode -match '^(.+)-tpl[1-8]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
         if(!$peer){$peer=$rows|Where-Object {$_.mode -eq "$target-tpl1" -and $_.round -eq $row.round}}
         if(!$peer){$peer=$rows|Where-Object {$_.mode -eq "$target-tpl3" -and $_.round -eq $row.round}}
+        if(!$peer){$peer=$rows|Where-Object {$_.mode -eq "$target-tpl5" -and $_.round -eq $row.round}}
         if($peer -and $row.sha256 -ne $peer.sha256){throw "TPL search changed output for $target"}
         continue
     }

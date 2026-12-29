@@ -187,7 +187,7 @@ struct Session {
     Counter momentMaps{0},momentTiles{0};
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
-    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,lrPipe,tplPipe;
+    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,lrPipe,tplPipe,tplWidePipe;
     const unsigned lrMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LR",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -202,6 +202,7 @@ struct Session {
         return v[0]=='1'?1:v[0]=='2'?2:0;
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
+    Counter tplWide{0},tplWideSad{0};
     Counter tplSad{0},tplSadWrong{0},tplWinners{0};
     Profile tplExec;
     struct TplSlot { VkcfTplPlane v{};uint64_t stamp=0; };
@@ -210,7 +211,7 @@ struct Session {
     Counter tplUsed{0},tplNative{0},tplChecked{0},tplWrong{0},tplSubmits{0},tplRefs{0},tplUploaded{0};
     const unsigned tplMode=[](){
         char v[2]{};
-        if(GetEnvironmentVariableA("VKCF_AV2_TPL",v,2)!=1||v[0]<'1'||v[0]>'6')return 0u;
+        if(GetEnvironmentVariableA("VKCF_AV2_TPL",v,2)!=1||v[0]<'1'||v[0]>'8')return 0u;
         return unsigned(v[0]-'0');
     }();
     Profile jointExec,jointWide,tipExec;
@@ -419,6 +420,7 @@ struct Session {
             {"satd_blocks",satdBlocks.load()},{"satd_votes",satdVotes.load()},
             {"satd_queries",reconUsed[3].load()},{"satd_shortcuts",reconUsed[4].load()}};
         if(tplMode&&(mode==69||mode==71))j["tpl_gpu"]={{"mode",tplMode},{"compute",tplExec.dump()},
+            {"wide",tplWide.load()},{"wide_sad",tplWideSad.load()},
             {"sad",tplSad.load()},{"sad_errors",tplSadWrong.load()},{"winners",tplWinners.load()},
             {"cache_hits",tplHits},{"plane_uploads",tplCopies},{"slots",field?field->engine.residentSlots:0u},
             {"cache_bytes",field?uint64_t(field->engine.residentSlots)*field->w*field->h*2:0ull},
@@ -829,7 +831,7 @@ void vkcf_tpl_sad_count(void* opaque,unsigned scores,unsigned different,unsigned
     auto s=static_cast<Session*>(opaque);
     if(!s||s->tplMode<5)return;
     s->tplSad+=scores;s->tplWinners+=winners;
-    if(s->tplMode==6)s->checks+=scores;
+    if(!(s->tplMode&1u))s->checks+=scores;
     if(different){s->tplSadWrong+=different;s->errors+=different;}
 }
 void vkcf_tpl_count(void* opaque,unsigned consumed,unsigned different,unsigned native){
@@ -841,7 +843,7 @@ void vkcf_tpl_count(void* opaque,unsigned consumed,unsigned different,unsigned n
 }
 // One immutable source plus as many active reference planes as fit in
 // the existing scratch range. Never alias the PA reference cache.
-unsigned vkcf_tpl_search(void* opaque,unsigned w,unsigned h,const VkcfTplPlane* planes,
+static unsigned tplSearch(bool wide,void* opaque,unsigned w,unsigned h,const VkcfTplPlane* planes,
                          unsigned refs,const uint32_t* vectors,VkcfTplScore* scores){
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_tpl_mode(s)||!planes||!vectors||!scores||!w||!h||w>8192||h>8192||
@@ -857,7 +859,15 @@ unsigned vkcf_tpl_search(void* opaque,unsigned w,unsigned h,const VkcfTplPlane* 
         if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return 0;
         auto& g=s->field->engine;
         if(!s->open)return 0;
-        if(!s->tplPipe){
+        if(wide&&s->tplMode<7)return 0;
+        auto& pipe=wide?s->tplWidePipe:s->tplPipe;
+        if(!pipe&&wide){
+            static const uint32_t wideCode[]=
+#include "av2_tpl32.inc"
+            ;
+            pipe=compute::kernel(*g.device,*g.layout,wideCode,sizeof(wideCode));
+        }
+        if(!pipe){
             static const uint32_t code[]=
 #include "av2_tpl.inc"
             ;
@@ -910,7 +920,7 @@ unsigned vkcf_tpl_search(void* opaque,unsigned w,unsigned h,const VkcfTplPlane* 
             cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
             const auto cp=vk::PipelineBindPoint::eCompute;
             g.startTiming(compute::Search::Tpl);
-            cmd.bindPipeline(cp,*s->tplPipe);
+            cmd.bindPipeline(cp,*pipe);
             cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
             for(unsigned k=0;k<count;k++){
                 const unsigned r=active[batch+k],base=offset+words+k*(words+cells);
@@ -933,6 +943,19 @@ unsigned vkcf_tpl_search(void* opaque,unsigned w,unsigned h,const VkcfTplPlane* 
         s->tplExec.add(begin);
         return s->tplMode;
     }catch(...){s->failed(__func__,__LINE__);return 0;}
+}
+unsigned vkcf_tpl_search(void* s,unsigned w,unsigned h,const VkcfTplPlane* planes,
+                         unsigned refs,const uint32_t* vectors,VkcfTplScore* scores){
+    return tplSearch(false,s,w,h,planes,refs,vectors,scores);
+}
+unsigned vkcf_tpl_search32(void* s,unsigned w,unsigned h,const VkcfTplPlane* planes,
+                           unsigned refs,const uint32_t* vectors,VkcfTplScore* scores){
+    return tplSearch(true,s,w,h,planes,refs,vectors,scores);
+}
+void vkcf_tpl_wide_count(void* opaque,unsigned starts,unsigned costs){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->tplMode<7)return;
+    s->tplWide+=starts;s->tplWideSad+=costs;
 }
 unsigned vkcf_tip_moments(void* opaque){
     auto s=static_cast<Session*>(opaque);
@@ -1215,7 +1238,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -1615,7 +1638,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();

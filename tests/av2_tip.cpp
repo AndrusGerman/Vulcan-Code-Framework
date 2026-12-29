@@ -330,6 +330,33 @@ static bool tplTest(unsigned mode){
         }
         ok&=gpu.err==cpu.err&&gpu.index==packed;
     }
+    auto checkWide=[&]{
+        if(mode<7)return true;
+        decltype(mv) starts{};
+        decltype(result) scores{};
+        for(unsigned i=0;i<n*2;i++)
+            starts[i]=(i%11==0)?0x80008000u:(i%3==0)?0xffff0001u:(i%3==1)?0x0002fffdu:0u;
+        if(vkcf_tpl_search32(s,w,h,planes,2,starts.data(),scores.data())!=mode)return false;
+        for(unsigned i=0;i<n*2;i++){
+            int x=int(i%(w/16)/2)*32,y=int((i%n)/(w/16)/2)*32;
+            int rx=x+int16_t(starts[i]),ry=y+int16_t(starts[i]>>16);
+            if(rx<0||ry<0||rx+32>int(w)||ry+32>int(h)){
+                if(scores[i].err!=UINT32_MAX||scores[i].index!=0)return false;
+                continue;
+            }
+            int64_t sum=0,sse=0,sad=0;
+            for(int v=0;v<32;v++)for(int u=0;u<32;u++){
+                int d=int(planes[1+i/n].pixels[(ry+v)*stride+rx+u])-int(src[(y+v)*stride+x+u]);
+                sum+=d;sse+=d*d;sad+=d<0?-d:d;
+            }
+            sum=(sum+2)>>2;
+            int64_t variance=((sse+8)>>4)-((sum*sum)>>10);
+            uint32_t packed=0x8000000cu|(uint32_t(sad>>2)<<8);
+            if(scores[i].err!=uint32_t(variance<0?0:variance)||scores[i].index!=packed)return false;
+        }
+        return true;
+    };
+    ok&=checkWide();
     // Recycle all three buffers under new picture numbers past the LRU capacity.
     src.fill(0);a.fill(1023);b.fill(0);
     for(unsigned turn=1;turn<=8;turn++){
@@ -340,6 +367,7 @@ static bool tplTest(unsigned mode){
     for(auto& plane:planes)plane.poc=9;
     ok&=run()==mode;
     for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==(mode>=5?(0x8000000cu|(i<n?(1023u*64u<<8):0u)):12u);
+    ok&=checkWide();
     planes[0].stride=w-1;
     ok&=!run();
     return !vkcf_me_close(s)&&ok;
@@ -398,7 +426,7 @@ static bool planTest(unsigned mode){
     return !vkcf_me_close(s)&&ok;
 }
 int main(){
-    if(!tplTest(1)||!tplTest(3)||!tplTest(5)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
+    if(!tplTest(1)||!tplTest(3)||!tplTest(5)||!tplTest(7)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}

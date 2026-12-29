@@ -1,0 +1,49 @@
+#version 450
+// One slot for each of four speculative starts of an aligned 32x32 block.
+// The grid uses the existing TPL mapping at 16x16 pitch, even at height 2160.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint samples[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec2 result[];};
+layout(push_constant) uniform Params {uint source,reference,vectors,width,height,dest;} p;
+shared ivec3 sums[128];
+
+int sample10(uint base,ivec2 pos){
+    uint i=uint(pos.y)*p.width+uint(pos.x);
+    return int((samples[base+i/2u]>>((i&1u)*16u))&1023u);
+}
+
+void main(){
+    uint cell=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint key=samples[p.vectors+cell];
+    ivec2 src=ivec2(gl_WorkGroupID.xy/2u)*32;
+    ivec2 ref=src+ivec2(int(key<<16)>>16,int(key)>>16);
+    ivec2 limit=ivec2(p.width,p.height)-32;
+    uint lane=gl_LocalInvocationIndex;
+    if(key==0x80008000u||any(greaterThan(src,limit))||
+       any(lessThan(ref,ivec2(0)))||any(greaterThan(ref,limit))){
+        if(lane==0u)result[p.dest+cell]=uvec2(0xffffffffu,0u);
+        return;
+    }
+    ivec3 total=ivec3(0);
+    for(uint i=lane;i<1024u;i+=128u){
+        ivec2 offset=ivec2(i&31u,i>>5);
+        int d=sample10(p.reference,ref+offset)-sample10(p.source,src+offset);
+        total+=ivec3(d,d*d,abs(d));
+    }
+    sums[lane]=total;
+    barrier();
+    if(lane<16u){
+        for(uint i=lane+16u;i<128u;i+=16u)total+=sums[i];
+        sums[lane]=total;
+    }
+    barrier();
+    if(lane==0u){
+        for(uint i=1u;i<16u;i++)total+=sums[i];
+        // A normalized 32x32 sum of 10-bit differences needs 18 bits.
+        // Shift the full 36-bit square without requiring shaderInt64.
+        uint m=uint(abs((total.x+2)>>2)),hi,lo;
+        umulExtended(m,m,hi,lo);
+        int variance=((total.y+8)>>4)-int((hi<<22)|(lo>>10));
+        result[p.dest+cell]=uvec2(uint(max(variance,0)),0x8000000cu|(uint(total.z>>2)<<8));
+    }
+}
