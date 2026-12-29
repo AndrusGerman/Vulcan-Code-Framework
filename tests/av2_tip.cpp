@@ -230,6 +230,33 @@ static bool momentTest(unsigned mode){
     }
     return !vkcf_me_close(s)&&ok;
 }
+static bool splitTest(unsigned mode){
+    const char opt[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
+    SetEnvironmentVariableA("VKCF_AV2_SPLIT",opt);
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_SPLIT",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
+    if(!s)return false;
+    std::array<uint32_t,512> map{};
+    for(unsigned i=0;i<16;i++)map[144+i]=0xc5f80000u|(3u<<15)|(3u<<17);
+    auto close=[&](unsigned side,unsigned layer=5,unsigned highest=1,unsigned band=2){
+        return vkcf_close_split(s,map.data(),16,16,0,0,side,layer,highest,band,1);
+    };
+    const unsigned live=mode&1u;
+    bool ok=!close(8)&&!close(256)&&!close(16)&&!close(64,2,0)&&!close(64,5,1,0);
+    map[256]=31u<<10;
+    ok&=close(16)==live&&close(32)==live&&close(64,3,0)==live&&close(128)==live;
+    ok&=close(64,5,1,1)==unsigned(mode==3);
+    map[149]&=~(1u<<22);
+    ok&=!close(128)&&close(64)==live;
+    map[144]&=~(1u<<20);
+    ok&=!close(64)&&close(32)==live;
+    map[144]&=~(1u<<23);
+    ok&=!close(32);
+    ok&=!vkcf_close_split(s,map.data(),16,16,240,0,32,5,1,2,0);
+    return !vkcf_me_close(s)&&ok;
+}
 static bool planTest(unsigned mode){
     const char opt[]={char('0'+mode),0};
     SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
@@ -257,6 +284,7 @@ static bool planTest(unsigned mode){
     return !vkcf_me_close(s)&&ok;
 }
 int main(){
+    for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}

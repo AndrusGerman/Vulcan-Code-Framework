@@ -89,6 +89,25 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    static unsigned splitMask(const uint32_t* block,unsigned refs){
+        unsigned mask=1u<<23;
+        auto least=[&](unsigned offset){
+            unsigned best=0xfffffu;
+            for(unsigned r=0;r<refs;r++)best=std::min(best,MotionTable::cost(block[85*r+offset]));
+            return best;
+        };
+        for(unsigned q=0;q<4;q++){
+            const unsigned parent=least(1+q);
+            unsigned sum=0,peak=0;
+            for(unsigned i=0;i<4;i++){
+                const unsigned child=least(5+4*q+i);
+                sum+=child;peak=std::max(peak,child);
+            }
+            if(parent<=9216&&peak<=4096&&sum<=parent&&parent-sum<=512+parent/4)
+                mask|=1u<<(19+q);
+        }
+        return mask;
+    }
     static unsigned effortRank(const uint32_t* block,unsigned refs,unsigned word,bool rapid){
         const unsigned stable=word&31u,inter=(word>>5)&31u,clear=(word>>10)&31u;
         unsigned parent=0xfffffu,peak=0,total=0;
@@ -351,7 +370,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -405,7 +424,7 @@ struct OpenMe {
             auto cs=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
-            pc.tree=local&&tree==3?(local>=3?12u:11u)+(mosaic?4u:0u):tree;
+            pc.tree=local&&tree==3?(local>=3?12u:11u)+(mosaic?(split?9u:4u):0u):tree;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
             g.cb.dispatch((w+127)/128,(h+127)/128,1);
             if(proposals){

@@ -81,14 +81,21 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutPlan=$Mode -replace '-plan[1-4]$',''
+            $withoutSplit=$Mode -replace '-split[1-4]$',''
+            $split=[int]$row.splitMode
+            if($split -ne [int]$p.split_gpu.mode -or $split -notin 0,1,3 -or
+               ($split -and ($Mode -ne "$withoutSplit-split$split" -or $p.split_gpu.differences -or
+                $p.split_gpu.checked -or !$p.split_gpu.tiles -or !$p.split_gpu.accepted -or !$p.split_gpu.pixels -or
+                $p.split_gpu.accepted -ne [long]$row.splitBlocks -or $p.split_gpu.pixels -ne [long]$row.splitPixels)) -or
+               (!$split -and $withoutSplit -ne $Mode)){throw "Invalid GPU partition map $base"}
+            $withoutPlan=$withoutSplit -replace '-plan[1-4]$',''
             $plan=[int]$row.planMode
             $blocks=[long]$p.plan_gpu.guided+[long]$p.plan_gpu.limited+[long]$p.plan_gpu.strict
             if($plan -ne [int]$p.plan_gpu.mode -or $plan -notin 0,1,3 -or
-               ($plan -and ($Mode -ne "$withoutPlan-plan$plan" -or $p.plan_gpu.differences -or
+               ($plan -and ($withoutSplit -ne "$withoutPlan-plan$plan" -or $p.plan_gpu.differences -or
                 $p.plan_gpu.checked -or !$p.plan_gpu.tiles -or !$blocks -or !$p.plan_gpu.pixels -or
                 $blocks -ne [long]$row.planBlocks -or $p.plan_gpu.pixels -ne [long]$row.planPixels)) -or
-               (!$plan -and $withoutPlan -ne $Mode)){throw "Invalid GPU effort plan $base"}
+               (!$plan -and $withoutPlan -ne $withoutSplit)){throw "Invalid GPU effort plan $base"}
             $withoutRd=$withoutPlan -replace '-rd[12]$',''
             $rd=[int]$row.rdMode
             if($rd -ne [int]$p.rd_distortion.mode -or $rd -notin 0,1 -or

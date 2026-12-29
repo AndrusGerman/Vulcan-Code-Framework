@@ -236,6 +236,13 @@ struct Session {
     }();
     unsigned fit()const{return mode==69||mode==71?fitMode:0u;}
     Counter fitTotal{0},fitSelected{0},fitWrong{0},fitChecked{0},fitExtra[3]{};
+    const unsigned splitMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_SPLIT",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    unsigned split()const{return (mode==69||mode==71)&&(localMode&1u)?splitMode:0u;}
+    Counter splitProbes{0},splitAccepted{0},splitResidual{0},splitArea{0},splitValidated{0};
     const unsigned planMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_PLAN",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -365,6 +372,9 @@ struct Session {
         if(fit())j["fit_gpu"]={{"mode",fit()},{"regions",fitTotal.load()},{"votes",fitSelected.load()},
             {"checked",fitChecked.load()},{"differences",fitWrong.load()},{"stack",fitExtra[0].load()},
             {"refined",fitExtra[1].load()},{"compound",fitExtra[2].load()}};
+        if(split())j["split_gpu"]={{"mode",splitMode},{"tiles",mosaicTiles.load()},{"checked",splitValidated.load()},
+            {"differences",mosaicWrong.load()},{"probes",splitProbes.load()},{"accepted",splitAccepted.load()},
+            {"residual",splitResidual.load()},{"pixels",splitArea.load()}};
         if(plan())j["plan_gpu"]={{"mode",planMode},{"tiles",mosaicTiles.load()},{"checked",planValidated.load()},
             {"differences",mosaicWrong.load()},{"guided",planRanks[0].load()},{"limited",planRanks[1].load()},
             {"strict",planRanks[2].load()},{"pixels",planPixels.load()}};
@@ -1161,7 +1171,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan(),s->fit());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0);
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -1178,8 +1188,9 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
             if(audit){s->localChecked+=cells;s->checks+=cells;s->localErrors+=wrong;s->errors+=wrong;}
             s->localCells+=cells;s->localStable+=stable;s->localInter+=inter;s->localClear+=clear;
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
-            if((s->mosaic()||s->plan())&&cells>10*tiles){
-                const bool planAudit=s->plan()&&!(s->planMode&1u);
+            if((s->mosaic()||s->plan()||s->split())&&cells>10*tiles){
+                const bool splitAudit=s->split()&&!(s->splitMode&1u);
+                const bool planAudit=splitAudit||(s->plan()&&!(s->planMode&1u));
                 unsigned diffCount=0;
                 for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
                     unsigned v=0;
@@ -1197,10 +1208,13 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                         const unsigned b=av2::OpenMe::effortRank(block,table->refs,v,true);
                         v|=(a<<15)|(b<<17);
                     }
-                    diffCount+=v!=(planAudit?gpuWord:(gpuWord&~(15u<<15)));
-                    if(!s->plan())gpuWord&=~(15u<<15);
+                    if(splitAudit&&v)v|=av2::OpenMe::splitMask(table->block(x,y),table->refs);
+                    const unsigned ignore=(planAudit?0u:15u<<15)|((s->split()&&!splitAudit)?31u<<19:0u);
+                    diffCount+=v!=(gpuWord&~ignore);
+                    if(!s->plan()&&!s->split())gpuWord&=~(15u<<15);
                 }
-                if(planAudit)s->planValidated+=tiles;
+                if(splitAudit)s->splitValidated+=tiles;
+                if(s->plan()&&!(s->planMode&1u))s->planValidated+=tiles;
                 s->mosaicTiles+=tiles;s->mosaicWrong+=diffCount;s->errors+=diffCount;s->checks+=tiles;
             }
             if(s->budgetMode&&!audit&&cells>9*((w+63)/64)*((h+63)/64)){
@@ -1534,6 +1548,35 @@ void vkcf_av2_admitted(void* opaque,unsigned weak,unsigned stationary,uint64_t p
 }
 // The caller has already established that PD1 is coding a luma inter
 // block. Use the most cautious advice in its complete footprint.
+unsigned vkcf_close_split(void* opaque,const uint32_t* map,unsigned pitch,unsigned rows,
+                          unsigned x,unsigned y,unsigned side,unsigned layer,unsigned highest,
+                          unsigned band,unsigned coeff){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->split()||!map||s->failures||s->mosaicWrong||!band||band>2||
+       (side!=16&&side!=32&&side!=64&&side!=128)||((x|y)&15u)||pitch>512||rows>512||
+       x>=16*pitch||y>=16*rows||side>16*pitch-x||side>16*rows-y||(!highest&&layer<3))return 0;
+    const unsigned stride=(pitch+3)/4,tiles=stride*((rows+3)/4);
+    if(!tiles||pitch*rows<=10*tiles)return 0;
+    const bool rapid=s->splitMode>=3;
+    if((!highest||!rapid)&&band<2)return 0;
+    ++s->splitProbes;
+    // Every covered 32x32 quadrant must agree. On retained pictures
+    // also require strong 64x64 evidence and preserve textured residuals.
+    for(unsigned j=y/32;j<=(y+side-1)/32;j++)for(unsigned i=x/32;i<=(x+side-1)/32;i++){
+        const unsigned word=map[9*tiles+(j/2)*stride+i/2];
+        if((word>>23)!=(0xc5800000u>>23)||!(word&(1u<<(19+(i&1)+2*(j&1)))))return 0;
+        unsigned tier=(word>>(rapid?17:15))&3u;
+        if(tier<(highest? (coeff||side>=64?2u:1u) : (coeff?3u:2u)))return 0;
+    }
+    if(side==16){
+        const unsigned flags=map[pitch*rows+(y/16)*pitch+x/16]>>10;
+        if((flags&31u)!=31u)return 0;
+    }
+    ++s->splitAccepted;
+    if(coeff)++s->splitResidual;
+    s->splitArea+=side*side;
+    return s->splitMode&1u;
+}
 unsigned vkcf_plan_pd1(void* opaque,const uint32_t* map,unsigned pitch,unsigned rows,
                        unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer,unsigned highest){
     auto s=static_cast<Session*>(opaque);
@@ -1547,7 +1590,7 @@ unsigned vkcf_plan_pd1(void* opaque,const uint32_t* map,unsigned pitch,unsigned 
     unsigned tier=3;
     for(unsigned j=y/64;j<=(y+h-1)/64;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++){
         const unsigned word=map[9*tiles+j*stride+i];
-        if((word>>19)!=(0xc5000000u>>19))return 0;
+        if((word>>24)!=0xc5u)return 0;
         tier=std::min(tier,(word>>shift)&3u);
         if(!tier)return 0;
     }
@@ -1579,7 +1622,7 @@ unsigned vkcf_mosaic_pd0(void* opaque,const uint32_t* map,unsigned pitch,unsigne
         const unsigned a=x/64+i,b=y/64+j;
         unsigned votes=map[9*tiles+b*stride+a];
         const unsigned decision=map[cells+4*b*pitch+4*a];
-        if((votes>>19)!=(0xc5000000u>>19)||!(decision&224u))return 0;
+        if((votes>>24)!=0xc5u||!(decision&224u))return 0;
         const unsigned stable=votes&31u,inter=(votes>>5)&31u,clean=(votes>>10)&31u;
         if(stable>16||inter>stable||clean>inter)return 0;
         const bool trusted=(decision>>16)&&(decision&256u);

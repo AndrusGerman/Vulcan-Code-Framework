@@ -1,6 +1,28 @@
 param([string]$AV2)
 $ErrorActionPreference='Stop'
 $path="$AV2/Source/Lib/Codec/product_coding_loop.c"
+Update-Source $path '        // Stop only after all normative checks for the next optional split.' @'
+        // Only prune optional splits after SVT evaluated a valid unsplit inter mode.
+        // Protect high-cost residuals and the low temporal layers even when the
+        // original-frame search saw little gain from subdivision.
+        if (pcs->ppcs->vkcf_level==56 && pcs->ppcs->vkcf_map && ctx->pd_pass==PD_PASS_1 &&
+            !forced_partition && !search_none_after_rect && best_partition==PARTITION_NONE &&
+            pc_tree->rdc.valid && pc_tree->no_split_rdc.valid && !chroma_tree &&
+            !in_intra_region && !frame_is_intra_only(cm) && !pc_tree->is_region_root &&
+            is_square_block(pc_tree->bsize) && blk_size>=16 && blk_size<=128 &&
+            mi_col*MI_SIZE+blk_size<=cm->width && mi_row*MI_SIZE+blk_size<=cm->height &&
+            pc_tree->blk_data && is_inter_block(&pc_tree->blk_data->mbmi,pc_tree->tree_type)) {
+            const int64_t rd=pc_tree->no_split_rdc.rd_cost;
+            const int64_t area=(int64_t)blk_size*blk_size;
+            const unsigned cost_band=rd<0 ? 0u : rd<=(int64_t)RDCOST(full_lambda,16,area*40) ? 2u :
+                rd<=(int64_t)RDCOST(full_lambda,16,area*96) ? 1u : 0u;
+            const PictureParentControlSet *p=pcs->ppcs;
+            if(cost_band && vkcf_close_split(pcs->scs->static_config.vkcf_session,p->vkcf_map,
+                p->vkcf_pitch,p->vkcf_h,mi_col*MI_SIZE,mi_row*MI_SIZE,blk_size,p->temporal_layer_index,
+                p->is_highest_layer,cost_band,pc_tree->blk_data->block_has_coeff))break;
+        }
+        // Stop only after all normative checks for the next optional split.
+'@
 Update-Source $path 'static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,' @'
 // The reconstructed-reference probe owns the third plane in dual mode.
 // Validate every 8x8 quadrant, including the edges of rectangular blocks.

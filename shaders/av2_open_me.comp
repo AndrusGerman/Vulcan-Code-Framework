@@ -67,6 +67,21 @@ uint effortRank(uint parent,uint split,uint peak,uint counts,bool rapid){
        inter>=(rapid?8u:12u) && gap<=(rapid?7168u:3584u))return 2u;
     return 1u;
 }
+// Four invocations per tile compare a 32x32 translation with the best
+// independent 16x16 translations across all available references.
+uint splitVote(uint addr,uint quadrant){
+    uint coarse=0xfffffu;
+    uvec4 fine=uvec4(0xfffffu);
+    for(uint r=0;r<p.refs;r++){
+        uint rec=addr+85u*r;
+        coarse=min(coarse,outData[rec+1u+quadrant]&0xfffffu);
+        for(uint k=0;k<4;k++)fine[k]=min(fine[k],outData[rec+5u+4u*quadrant+k]&0xfffffu);
+    }
+    uint total=fine.x+fine.y+fine.z+fine.w;
+    uint peak=max(max(fine.x,fine.y),max(fine.z,fine.w));
+    if(coarse<total || coarse>9216u || peak>4096u || 4u*(coarse-total)>coarse+2048u)return 0u;
+    return 1u<<(19u+quadrant);
+}
 void makeTree(){
     uint i=gl_LocalInvocationIndex;
     uint nx=p.w/64,ny=p.h/64,pitch=(p.w+15)/16;
@@ -112,7 +127,7 @@ void makeTree(){
                 uvec4 parts=uvec4(0);
                 for(uint j=0;j<4;j++)parts[j]=outData[ref+21+4*id+j]&0xfffffu;
                 uint child=parts.x+parts.y+parts.z+parts.w;
-                bool rapid=p.tree==12 || p.tree==16;
+                bool rapid=p.tree==12 || p.tree==16 || p.tree==21;
                 if(child<=err && 100*(err-child)<=(rapid?18u:9u)*err+(rapid?7200u:3200u)){
                     for(uint j=0;j<4;j++)if(parts[j]<=(rapid?896u:512u))votes|=1u<<j;
                     if(votes==15u && err<=(rapid?1664u:896u) &&
@@ -122,6 +137,7 @@ void makeTree(){
             }
         }
         if(p.tree>=15u){
+            if(p.tree>=20u&&c<4u)atomicOr(coverage[q],splitVote(addr,c));
             // Three independent 5-bit counts per complete 64x64 region.
             atomicAdd(coverage[q],uint((votes&15u)==15u)+32u*uint((votes&16u)!=0u)+1024u*uint((votes&32u)!=0u));
         }
@@ -161,7 +177,7 @@ void makeTree(){
         if(valid){
             uint normal=effortRank(tileCost[q],children[q],worst[q],coverage[q],false);
             uint rapid=effortRank(tileCost[q],children[q],worst[q],coverage[q],true);
-            word=0xc5000000u|coverage[q]|(normal<<15)|(rapid<<17);
+            word=0xc5000000u|(p.tree>=20u?1u<<23:0u)|coverage[q]|(normal<<15)|(rapid<<17);
         }
         outData[base+coord.y*stride+coord.x]=word;
     }
@@ -448,7 +464,7 @@ void budget(){
 }
 void main(){
     if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
-    if((p.tree>=4 && p.tree<=10)||p.tree>=18u){makePairs();return;}
+    if((p.tree>=4 && p.tree<=10)||p.tree==18u||p.tree==19u){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

@@ -35,7 +35,7 @@ unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionContext* 
     const unsigned cells=p->vkcf_pitch*p->vkcf_h;
     if((raw_sse&&!temporal)||is_tip_ref_frame(m->ref_frame[0]))return 0;
     if(temporal){
-        if(!(table[0]&VKCF_MOMENTS_PRESENT) || ref>=7 || ref>=ctx->num_total_refs_md ||
+        if(!(table[0]&VKCF_MOMENTS_PRESENT) || ref>=7 || ctx->num_total_refs_md<=0 || ref>=(unsigned)ctx->num_total_refs_md ||
            !pcs->ref_pic_ptr_array[ref] || !pcs->ref_pic_ptr_array[ref]->object_ptr ||
            p->vkcf_capacity<1+VKCF_MOMENT_WORDS+19*cells)return 0;
     }else if(ref>=count || count>6)return 0;
