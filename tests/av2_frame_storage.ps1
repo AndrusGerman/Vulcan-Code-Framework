@@ -36,3 +36,42 @@ foreach($case in 'fallback','live','negative','missing','empty','align','excess'
     throw "Accepted corrupt frame table $case"
 }
 'Rejected 17 inconsistent frame storage measurements'
+Assert-Av2MiLayout @{} 0
+foreach($case in 'ok','disabled','mismatch','omitted','query','miss','bytes','rows','peak','total','negative','overflow','count'){
+    $p=New-FrameTrace
+    $p.mi_layout=@{mode=2;page_size=4096;query_errors=0;misses=0;pages=1104;resident=620
+        slots=@(1..4|ForEach-Object {@{stride=64;rows=32;bytes=1130496;pages=276;resident=155}})}
+    $m=$p.mi_layout
+    switch($case){
+        ok {Assert-Av2MiLayout $p 2}
+        mismatch {$m.mode=1}
+        omitted {$p.Remove('mi_layout')}
+        query {$m.query_errors++}
+        miss {$m.misses++}
+        bytes {$m.slots[0].bytes--}
+        rows {$m.slots[1].rows=31}
+        peak {$p.storage.peak_working_set=2MB}
+        total {$m.resident--}
+        negative {$m.slots[2].resident=-1}
+        overflow {$m.slots[3].resident=277;$m.resident+=122}
+        count {$m.slots=$m.slots[0..2];$m.pages=828;$m.resident=465}
+    }
+    if($case -eq 'ok'){continue}
+    try{Assert-Av2MiLayout $p (2*[int]($case -ne 'disabled'))}catch{continue}
+    throw "Accepted corrupt mode information layout $case"
+}
+'Rejected 12 inconsistent mode information measurements'
+Assert-Av2LoopInputs @('test-stop7','test-stop7-direct1') '1' '1' '1'
+Assert-Av2LoopInputs @('test','test-stop2','test-stop2-direct1') '2' '1' '1'
+Assert-Av2LoopInputs @('test') '' '' ''
+foreach($test in @(
+    {Assert-Av2LoopInputs @('test-stop7-direct1') '1' '1' '1'},
+    {Assert-Av2LoopInputs @('test-stop2','test-stop2-direct1') '1' '1' '1'},
+    {Assert-Av2LoopInputs @('test') '1' '0' '1'},
+    {Assert-Av2LoopInputs @('test') '2' '1' '0'},
+    {Assert-Av2LoopInputs @('test') '3' '1' '1'}
+)){
+    try{& $test}catch{continue}
+    throw "Invalid benchmark preflight accepted $test"
+}
+'Rejected 5 incomplete benchmark configurations'

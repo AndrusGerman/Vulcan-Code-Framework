@@ -1712,3 +1712,38 @@ Respecto a CPU, la última fila ocupa un 3,57 % más y pierde 0,456 puntos VMAF.
 El primer intento de 96 imágenes con LP 0, loop307-96, quedó sin mediciones al agotarse la espera previa de 260 s. Quedaban 5456 MiB de margen de memoria comprometida y 7830 MiB de RAM frente a 7700 y 7100 MiB solicitados. En las series previas de 96 imágenes la mayor caída del margen comprometido fue de 4714 MiB y la mayor caída de RAM libre de 8521 MiB. Para el segundo intento, loop307b-96, se elevaron las exigencias de RAM a 9300 MiB y se usaron 7050 MiB para el margen de memoria comprometida, con una espera de hasta 180 s por ejecución. Los máximos anteriores describen las pruebas y no aseguran que todas las cargas futuras queden dentro de esos límites.
 
 El segundo intento terminó antes de iniciar la CPU tras 182 s, con 6848 MiB de margen comprometible y 8936 MiB de RAM libre. Ninguno de los dos intentos largos aporta tiempos utilizables. El objetivo de 2× en 4K con CPU SIMD optimizada sigue pendiente y no se inició la conversión de Shang-Chi.
+
+## 3.08 · Residencia física de la tabla de modos en AV2
+
+Con la memoria mapeada y las tablas de 3.07 activas, `VKCF_AV2_MI_LAYOUT=1` mide la distribución normal y `2` activa la variante experimental. El valor predeterminado sigue siendo cero, sin consulta de páginas. La tabla de punteros sigue en orden de lectura. El modo 2 reordena los registros de 552 bytes dentro de cada región de 128 × 128 píxeles. Los orígenes alineados a 16 × 16 ocupan las primeras 64 posiciones y los alineados a 8 × 8 las primeras 256. Se mantienen los demás índices de SVT. Si la geometría o la asignación no son compatibles, se mantiene el orden normal y el banco rechaza la prueba.
+
+`K32QueryWorkingSetEx` consulta las páginas en grupos de 4096 después de terminar los trabajadores, antes de desmontar los archivos. Es una instantánea final de la RAM del proceso, no un máximo ni una medida de la VRAM. Para repetir la comparación de dos perfiles obtenidos con igual compilación, fuente y parámetros se usa `benchmarks/av2-frame-storage.ps1 -Control <ruta sin extensión> -Packed <ruta sin extensión> -MiLayout`. El script exige iguales reservas, geometrías e idéntico SHA-256 del vídeo.
+
+| Prueba de 16 imágenes | Normal | Reordenada |
+| --- | ---: | ---: |
+| CPU, 642 × 362, tabla residente al cierre | 8,18 MiB | 8,81 MiB |
+| RTX, 3840 × 2160, tabla residente al cierre | 272,90 MiB | 274,69 MiB |
+| RTX, 3840 × 2160, RAM máxima del proceso | 2738,78 MiB | 2741,08 MiB |
+| RTX, 3840 × 2160, memoria comprometida máxima del proceso | 1727,82 MiB | 1728,89 MiB |
+
+En la pasada 4K de LP 3 solo se tocaron páginas de una de las cuatro tablas. De sus 74 520 páginas, 69 863 estaban residentes con el orden normal y 70 320 con el experimental. SVT tiene rutas que materializan copias de luminancia para cada celda de 4 × 4, como `svt_av2_sdp_copy_luma_mi_per_4x4`. Una alta densidad de páginas ocupadas limita el ahorro posible. No se ha medido la contribución individual de esa función. La variante 2 queda fuera del perfil recomendado.
+
+El test C++ verificó cobertura y ausencia de colisiones en 28 geometrías y se ejecutó tres veces. Los controles rechazaron 12 perfiles de residencia inválidos. En 642 × 362 ambas rutas de CDEF por software conservaron el archivo de referencia. En 4K se usó preset 5, CRF 132, stop7, CDEF directo, API por fotogramas y bandas de seis filas. Tanto SwiftShader con validación de sincronización como la RTX en ambos diseños produjeron el mismo IVF de 298 859 bytes que en 3.06. Cada pasada física completó 420 lotes y mantuvo los máximos por banda en 1 136 640 bytes de subida y 184 320 de retorno. Estos ensayos de diagnóstico no miden aceleración sostenida.
+
+### Rendimiento en 4K con el orden normal
+
+La prueba inicial `loop308-96` midió CPU en 90,806 s y Vulkan directo en 66,096 s. Se omitió la ruta de control CDEF y el verificador rechazó la serie. Se añadió una comprobación previa de los controles obligatorios por sufijo y las opciones de memoria. Se mantienen las comprobaciones posteriores de los hashes, las filas y el número de envíos. Cinco configuraciones inválidas se rechazaron antes de codificar.
+
+Se repitió desde cero en `loop308b-96` con `tip96.mkv`, 96 imágenes 3840 × 2160 PQ, preset 5, CRF 132, LP 0, sin reducir el GOP, FFmpeg y perfil de energía sin cambios. Se usaron tablas de 3.07 y `VKCF_AV2_MI_LAYOUT=1` en los tres casos.
+
+| Ruta | Segundos | fps | Bytes IVF | VMAF 1080p con mapeo de tonos | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 96,592 | 0,994 | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan con stop7 | 85,326 | 1,125 | 1 093 513 | 96,695 | 52,425 dB |
+| Vulkan con stop7 y direct1 | 64,651 | 1,485 | 1 093 513 | 96,695 | 52,425 dB |
+
+Los dos vídeos híbridos tienen el mismo SHA-256, también idéntico al de la primera serie. La CPU coincide con el control de 3.01. El banco mide la calidad una vez por contenido distinto. AVM verificó la salida híbrida con 96 imágenes, cero errores, profundidad 10, CICP 9/16/9 y un mensaje MDCV idéntico al esperado.
+
+La ruta directa gana un 49,41 % en fps frente a CPU y tarda un 33,07 % menos. El tamaño aumenta un 4,35 % y la pérdida es de 0,531 puntos VMAF en la métrica convertida a SDR. La ruta directa evitó 2 836 684 800 bytes de copias de CPU durante 38 imágenes. El tiempo de decisión de modos también varió de 46,79 a 36,54 s entre las dos rutas Vulkan, de modo que el ahorro total de tiempo no se puede atribuir solo a las copias. La actividad registrada de toda la RTX tuvo una media del 3,6 %, un máximo del 42 % y un máximo de memoria de 500 MiB. La cobertura de muestras de utilización válidas durante el control CPU fue del 42,6 %.
+
+En la ruta rápida, la decisión de modos estuvo activa durante 36,54 s y fue la única etapa instrumentada activa durante 18,01 s. PD1 sumó 89,93 s de trabajo entre hilos, que se solapan. El objetivo de 2× en esta serie requería 48,30 s o menos. Solo se completó una ronda con los tres controles. La serie no supera la validación de rendimiento ni demuestra repetibilidad. Shang-Chi sigue pendiente.

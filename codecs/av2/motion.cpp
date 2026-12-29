@@ -77,6 +77,50 @@ struct Session {
     FrameTable frameTables[5]{};
     Counter tableFallback{0};
     av2::PictureStorage pictures{frameStorage};
+    // A mode-info allocation is bound to a child picture slot for the
+    // whole session. Query physical residency after all SVT workers have
+    // returned it and before closing the mapped files, without reading it.
+    const unsigned miPolicy=frameStorage?[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_MI_LAYOUT",v,2)==1 &&
+            (v[0]=='1'||v[0]=='2') ? unsigned(v[0]-'0') : 0u;
+    }():0u;
+    struct MiStore {void* base=nullptr;uint64_t bytes=0;unsigned stride=0,rows=0;};
+    std::array<MiStore,64> miStores{};
+    unsigned miCount=0,miMiss=0;
+    Json measureMi() const{
+        SYSTEM_INFO info{};
+        GetSystemInfo(&info);
+        const unsigned page=info.dwPageSize;
+        Json slots=Json::array();
+        uint64_t total=0,resident=0;
+        unsigned errors=0;
+        std::vector<PSAPI_WORKING_SET_EX_INFORMATION> batch(4096);
+        for(unsigned i=0;i<miCount;++i){
+            const auto& entry=miStores[i];
+            const uint64_t pages=(entry.bytes+page-1)/page;
+            uint64_t valid=0;
+            for(uint64_t offset=0;offset<pages;offset+=batch.size()){
+                const auto count=std::min<uint64_t>(batch.size(),pages-offset);
+                for(size_t k=0;k<count;++k){
+                    batch[k].VirtualAddress=static_cast<unsigned char*>(entry.base)+(offset+k)*page;
+                    batch[k].VirtualAttributes.Flags=0;
+                }
+                if(!K32QueryWorkingSetEx(GetCurrentProcess(),batch.data(),DWORD(count*sizeof(batch[0])))){
+                    ++errors;
+                    continue;
+                }
+                for(size_t k=0;k<count;++k)valid+=batch[k].VirtualAttributes.Valid;
+            }
+            total+=pages;
+            resident+=valid;
+            slots.push_back({{"stride",entry.stride},{"rows",entry.rows},{"bytes",entry.bytes},
+                {"pages",pages},{"resident",valid}});
+        }
+        return {{"mode",miPolicy},{"page_size",page},{"pages",total},{"resident",resident},
+                {"misses",miMiss},{"query_errors",errors},{"slots",slots}};
+    }
+
     const unsigned compactPools=[](){
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
@@ -525,6 +569,8 @@ struct Session {
     }
     bool save(){
         const int64_t outstanding=pictures.live();
+        Json layout;
+        if(miPolicy&&!report.empty())layout=measureMi();
         pictures.close();
         if(outstanding||pictures.failures)++errors;
         if(report.empty())return true;
@@ -559,6 +605,7 @@ struct Session {
                 {"failures",pictures.failures},{"peak_working_set",m.PeakWorkingSetSize},
                 {"peak_commit",m.PeakPagefileUsage},{"alignment",pictures.alignment},
                 {"process_read",io.ReadTransferCount},{"process_write",io.WriteTransferCount}};
+            if(miPolicy)j["mi_layout"]=std::move(layout);
             if(frameStorage){
                 auto& f=j["frame_storage"];
                 f["heap_fallback"]=tableFallback.load();
@@ -918,6 +965,19 @@ int vkcf_storage_take(uint64_t bytes,void** view){
     try{*view=buildingPools->pictures.take(size_t(bytes));}
     catch(...){++buildingPools->errors;}
     return 1;
+}
+int vkcf_mi_register(void* base,uint64_t bytes,unsigned stride,unsigned rows){
+    auto s=buildingPools;
+    if(!s||!s->miPolicy)return 0;
+    MEMORY_BASIC_INFORMATION info{};
+    if(!base||!stride||!rows||((stride|rows)&31u)||bytes<131072||
+       (uintptr_t(base)&4095u)||s->miCount>=s->miStores.size()||
+       !VirtualQuery(base,&info,sizeof(info))||info.Type!=MEM_MAPPED){
+        ++s->miMiss;
+        return 0;
+    }
+    s->miStores[s->miCount++]={base,bytes,stride,rows};
+    return s->miPolicy==2;
 }
 int vkcf_frame_table(void* owner,unsigned category,uint64_t bytes,void** view){
     // Startup tables are requested inside the SVT construction scope.

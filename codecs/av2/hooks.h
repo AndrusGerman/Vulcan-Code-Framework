@@ -15,6 +15,7 @@ VKCF_ME int vkcf_me_close(void*);
 VKCF_ME void* vkcf_storage_scope(void*);
 VKCF_ME int vkcf_storage_take(uint64_t,void**);
 VKCF_ME int vkcf_storage_return(void*);
+VKCF_ME int vkcf_mi_register(void*,uint64_t,unsigned,unsigned);
 VKCF_ME int vkcf_frame_table(void*,unsigned,uint64_t,void**);
 VKCF_ME int vkcf_compact_pools(void*);
 VKCF_ME unsigned vkcf_restore_filters(void*,unsigned);

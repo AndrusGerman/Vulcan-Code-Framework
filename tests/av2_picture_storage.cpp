@@ -1,12 +1,28 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "../codecs/av2/picture-storage.hpp"
+#include "../codecs/av2/mi-layout.h"
 #include <thread>
 #include <cstring>
 #include <vector>
 
 using vkcf::av2::PictureStorage;
+// Exhaustive: no aliasing, same capacity, and all aligned origins
+// inside the dense prefix of every 32x32 tile, including border tiles.
+static bool checkLayout(unsigned w,unsigned h){
+    std::vector<unsigned char> used(w*h);
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+        unsigned i=vkcf_mi_tile_slot(w,y,x);
+        if(i>=used.size()||used[i]++)return false;
+        if(i/1024!=(y/32)*(w/32)+x/32)return false;
+        if(!((x|y)&1u) && i%1024>=256)return false;
+        if(!((x|y)&3u) && i%1024>=64)return false;
+    }
+    return std::all_of(used.begin(),used.end(),[](unsigned char v){return v==1;});
+}
 int main(){
+    for(unsigned w:{32u,64u,96u,192u,960u,1024u,2048u})
+        for(unsigned h:{32u,96u,576u,1152u})if(!checkLayout(w,h))return 16;
     PictureStorage a,b;
     if(PictureStorage::release(nullptr)||PictureStorage::release(&a))return 1;
     if(a.take(0)||a.take(1ull<<32)||a.failures!=2)return 2;

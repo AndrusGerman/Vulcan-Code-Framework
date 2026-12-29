@@ -21,6 +21,7 @@ param(
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
+Assert-Av2LoopInputs $Modes $env:VKCF_AV2_MI_LAYOUT $env:VKCF_AV2_FRAME_STORAGE $env:VKCF_AV2_MAPPED
 if($env:VKCF_AV2_CDEF_ISOLATE -and $env:VKCF_AV2_CDEF_ISOLATE -ne '0'){throw 'CDEF isolation is diagnostic only'}
 if($env:VKCF_AV2_DIAGNOSTIC -eq '1'){throw 'Device tracing is diagnostic only'}
 if($env:VKCF_AV2_CDEF_FUSED -and $env:VKCF_AV2_CDEF_FUSED -notmatch '^[0-8]\z'){throw 'Expected CDEF batch 0 to 8'}
@@ -387,6 +388,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
         Assert-Av2FrameStorage $p ([int]($env:VKCF_AV2_FRAME_STORAGE -eq '1'))
+        Assert-Av2MiLayout $p ([int]$env:VKCF_AV2_MI_LAYOUT)
         Assert-Av2CdefBatch $p ([int]$env:VKCF_AV2_CDEF_FUSED) ([int]$env:VKCF_AV2_CDEF_STAGE) ([int]$env:VKCF_AV2_CDEF_COMPACT)
         $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
         if($p.cdef_gpu -and ($p.cdef_gpu.incomplete_rows -or
@@ -772,6 +774,7 @@ for($round=0;$round -lt $Rounds;$round++){
             miniGop=[int]$p.host_timing.requested_mini_gop;
             storageMapped=[int][bool]$p.storage.mapped;storageBytes=[long]$p.storage.assigned;
             storagePeakWS=[long]$p.storage.peak_working_set;
+            miLayout=[int]$p.mi_layout.mode;miPages=[long]$p.mi_layout.pages;miResident=[long]$p.mi_layout.resident
             frameStorage=[int][bool]$p.frame_storage;storagePeakCommit=[long]$p.storage.peak_commit;
             poolChildren=[int]$p.pools.children.count;
             poolPolicy=[int]$p.pools.policy;poolLazy=[int]$physical.deferred;
@@ -847,8 +850,8 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
-        $target=$Matches[1]
+    $target=Get-Av2RequiredPeer $row.mode
+    if($target){
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
            $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits){
