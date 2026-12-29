@@ -213,6 +213,21 @@ int main(){
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
     }
+    for(unsigned pass=0;pass<2;pass++){
+        if(pass)std::swap(refs[1],refs[7]);
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,2);
+        unsigned nonzero=0;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
+            unsigned v=(out[tc+12*nt+y*tx+x]>>(8*q))&255u;
+            if(v!=OpenMe::stopVote(tm,refs,tw,th,x,y,q))return 56;
+            nonzero+=v!=0;
+        }
+        if(!nonzero)return 57;
+        std::printf("Stop quadrants=%u nonzero=%u\n",4*nt,nonzero);
+        if(pass)std::swap(refs[1],refs[7]);
+    }
     for(unsigned policy:{2u,4u}){
         std::fill(out.begin(),out.end(),~0u);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
@@ -279,5 +294,21 @@ int main(){
         }
         if(!valid)return 20;
     }
+    // Extreme offsets exceed 32 bits if squared before the mean correction.
+    // Update in place, keeping the same plane addresses and identities.
+    for(unsigned pass=0;pass<3;pass++){
+        std::fill(images.begin(),images.end(),pass==0?255:0);
+        for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++)
+            images[y*ts+x]=pass==0?0:pass==1?255:uint8_t((x&1)*255);
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,4);
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
+            unsigned v=(out[tc+12*nt+y*tx+x]>>(8*q))&255u;
+            unsigned expected=(x<tm.nx && y<tm.ny && pass!=2)?1u:0u;
+            if(v!=expected||v!=OpenMe::stopVote(tm,refs,tw,th,x,y,q))return 58;
+        }
+    }
+    std::printf("Stop offsets=-255,+255,alternating quadrants=%u\n",12*nt);
     return 0;
 }

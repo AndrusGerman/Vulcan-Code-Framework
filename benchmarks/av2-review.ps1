@@ -260,6 +260,37 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
+function Assert-Av2Stop($Profile,[ValidateRange(0,4)][int]$Mode){
+    $s=$Profile.stop_gpu
+    if(!$Mode){
+        if($null -ne $s){throw 'Unexpected shortlist stop profile'}
+        return
+    }
+    foreach($n in 'mode','frames','quadrants','errors','checked'){
+        if(($s.$n -isnot [int] -and $s.$n -isnot [long]) -or $s.$n -lt 0){throw "Invalid stop counter $n"}
+    }
+    if($s.mode -ne $Mode -or $Profile.rank_gpu.mode -ne 17 -or $Profile.tx_gpu.mode -or $Profile.early_gpu -or
+       $Profile.contest_gpu.mode -ne 5 -or !$s.frames -or $s.frames -ne $Profile.open_me.frames -or
+       $s.frames -ne $Profile.contest_gpu.frames -or !$s.quadrants -or $s.quadrants -ne 4*$Profile.contest_gpu.tiles -or
+       $s.quadrants -ne 4*$Profile.rank_gpu.tiles -or $s.errors -or
+       $s.checked -ne [int]($Mode%2 -eq 0)*$s.quadrants -or $s.classes.Count -ne 3){
+        throw 'Incomplete stop coverage'
+    }
+    $total=0
+    foreach($l in $s.classes){
+        foreach($n in 'blocks','trials','excluded','rejected','better','missed'){
+            if(($l.$n -isnot [long] -and $l.$n -isnot [int]) -or $l.$n -lt 0){throw "Invalid stop count $n"}
+        }
+        $ms=$l.excluded_worker_ms
+        if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
+           $l.blocks -gt $l.trials -or $l.trials -gt 512L*$l.blocks -or $l.excluded -gt $l.trials -or
+           $l.rejected+$l.better -gt $l.excluded -or $l.missed -gt $l.blocks -or
+           $l.missed+$l.rejected -gt $l.excluded -or (!$l.excluded -and $ms) -or
+           ($Mode%2 -and ($ms -or $l.rejected -or $l.better -or $l.missed))){throw 'Invalid stop outcome'}
+        $total+=$l.excluded
+    }
+    if(!$total){throw 'No shortlist stop opportunities'}
+}
 function Assert-Av2Early($Profile,[ValidateRange(0,4)][int]$Mode){
     $e=$Profile.early_gpu
     if(!$Mode){

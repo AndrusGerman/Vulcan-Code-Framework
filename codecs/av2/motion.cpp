@@ -360,6 +360,15 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_KEY_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
     unsigned keyAngle()const{return angle()==1?keyMode:0u;}
+    const unsigned stopMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_STOP",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned stopPolicy()const{return rank()==17&&!tx()&&contest()==5&&!early()?stopMode:0u;}
+    struct StopClass {
+        Counter blocks{0},trials{0},excluded{0},rejected{0},better{0},missed{0},ns{0};
+    } stopClasses[3]{};
+    uint64_t stopChecked=0,stopErrors=0;
     const unsigned earlyMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_EARLY_REF",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
@@ -589,6 +598,14 @@ struct Session {
             for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(stopPolicy()){
+            auto& t=j["stop_gpu"];
+            t={{"mode",stopPolicy()},{"frames",contestFrames},{"quadrants",4*contestTiles},
+               {"checked",stopChecked},{"errors",stopErrors}};
+            for(auto& l:stopClasses)t["classes"].push_back({{"blocks",l.blocks.load()},
+                {"trials",l.trials.load()},{"excluded",l.excluded.load()},{"rejected",l.rejected.load()},
+                {"better",l.better.load()},{"missed",l.missed.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
         if(early()){
             auto& jEarly=j["early_gpu"];
@@ -1758,7 +1775,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1772,6 +1789,14 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>14*tiles){
                 ++s->contestFrames;s->contestTiles+=tiles;
+                if(s->stopPolicy()&&!(s->stopPolicy()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
+                        const unsigned packed=(map[12*tiles+y*nx+x]>>(8*q))&255u;
+                        bad+=packed!=av2::OpenMe::stopVote(*table,planes,w,h,x,y,q);
+                    }
+                    s->stopChecked+=4*tiles;s->checks+=4*tiles;s->stopErrors+=bad;s->errors+=bad;
+                }
                 if(s->early()&&!(s->early()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
@@ -2255,6 +2280,21 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&1)++v.empty;
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
+}
+unsigned vkcf_stop_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->stopPolicy():0u;
+}
+void vkcf_stop_record(void* opaque,unsigned group,unsigned trials,unsigned excluded,unsigned rejected,
+                      unsigned better,unsigned missed,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->stopPolicy())return;
+    if(group>=3||!trials||excluded>trials||rejected+better>excluded||missed>1||missed>excluded||
+       ((s->stopPolicy()&1u)&&(rejected||better||missed||ns))){
+        ++s->errors;return;
+    }
+    auto& l=s->stopClasses[group];
+    ++l.blocks;l.trials+=trials;l.excluded+=excluded;l.rejected+=rejected;l.better+=better;l.missed+=missed;l.ns+=ns;
 }
 unsigned vkcf_early_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

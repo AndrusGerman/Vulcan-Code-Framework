@@ -175,6 +175,8 @@ VKCF_ME void vkcf_contest_search(void*,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_contest_record(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_tx_policy(void*);
 VKCF_ME void vkcf_tx_result(void*,unsigned,unsigned,unsigned,uint64_t);
+VKCF_ME unsigned vkcf_stop_policy(void*);
+VKCF_ME void vkcf_stop_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_early_policy(void*);
 VKCF_ME void vkcf_early_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_rank_policy(void*);

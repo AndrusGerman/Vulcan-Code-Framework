@@ -1,0 +1,56 @@
+#requires -Version 7.0
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/../benchmarks/av2-review.ps1"
+function New-StopTrace([int]$mode){
+    $audit=$mode%2 -eq 0
+    $r=@{mode=$mode;frames=3;quadrants=24480;checked=24480*[int]$audit;errors=0
+         classes=@(foreach($i in 0..2){
+             @{blocks=2;trials=12;excluded=6;rejected=4*[int]$audit;better=[int]$audit
+               missed=[int]$audit;excluded_worker_ms=2.7*[int]$audit}
+         })}
+    @{open_me=@{frames=3};contest_gpu=@{mode=5;frames=3;tiles=6120};rank_gpu=@{mode=17;tiles=6120};stop_gpu=$r}
+}
+Assert-Av2Stop @{} 0
+$count=0
+foreach($mode in 1..4){
+    Assert-Av2Stop (New-StopTrace $mode) $mode
+    foreach($case in 'mode','coverage','check','errors','rank','tx','tiles','classes','tooMany',
+                     'exclude','unused','overlap','missing','disable','miss','time','negative','badTime',
+                     'contest','early','audit','badType','missOverlap','unreported'){
+        $p=New-StopTrace $mode
+        $a=$p.stop_gpu
+        $l=$a.classes[2]
+        $policy=$mode
+        switch($case){
+            mode {$a.mode++}
+            coverage {$p.open_me.frames++}
+            check {$a.checked++}
+            errors {$a.errors++}
+            rank {$p.rank_gpu.mode=14}
+            tx {$p.tx_gpu=@{mode=1}}
+            tiles {$a.quadrants++}
+            classes {$a.classes=$a.classes[0..1]}
+            tooMany {$l.trials=1025}
+            exclude {$l.excluded=13}
+            unused {foreach($entry in $a.classes){$entry.excluded=$entry.rejected=$entry.better=$entry.missed=$entry.excluded_worker_ms=0}}
+            overlap {$l.rejected=5;$l.better=2}
+            missing {$l.Remove('missed')}
+            disable {$policy=0}
+            miss {$l.missed=3}
+            time {$l.excluded_worker_ms=-0.1}
+            negative {$l.blocks=-1}
+            badTime {$l.excluded_worker_ms=[double]::NaN}
+            contest {$p.contest_gpu.mode=3}
+            early {$p.early_gpu=@{mode=1}}
+            audit {if($mode%2){$l.rejected=1}else{$l.rejected=$l.excluded}}
+            badType {$l.excluded_worker_ms='0'}
+            missOverlap {$l.missed=2;$l.rejected=5;$l.better=0}
+            unreported {$l.Remove('excluded_worker_ms')}
+        }
+        $caught=$false
+        try{Assert-Av2Stop $p $policy}catch{$caught=$true}
+        if(!$caught){throw "Accepted invalid shortlist trace for $mode/$case"}
+        ++$count
+    }
+}
+"Rejected $count inconsistent stop profiles"

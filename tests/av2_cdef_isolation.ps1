@@ -13,6 +13,7 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$MotionAudit,
       [switch]$KeyAudit,
       [switch]$EarlyAudit,
+      [switch]$StopAudit,
       [switch]$AngleAudit,
       [switch]$WarpAudit)
 $ErrorActionPreference='Stop'
@@ -20,7 +21,7 @@ $ErrorActionPreference='Stop'
 $transfer=if($StreamBands){2}else{[int][bool]$Stage}
 if($StreamBands -and !$FusedBatch){throw 'Streamed CDEF requires a fused batch'}
 if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
-if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit+[int][bool]$EarlyAudit) -gt 1){throw 'Select one motion audit at a time'}
+if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit+[int][bool]$EarlyAudit+[int][bool]$StopAudit) -gt 1){throw 'Select one motion audit at a time'}
 $icd=(Resolve-Path -LiteralPath $Driver).Path
 $src=(Resolve-Path -LiteralPath $Source).Path
 $dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -46,10 +47,11 @@ $settings=@{
     VKCF_AV2_DIAGNOSTIC='1'
     VKCF_AV2_TIMELINE='1'
     VKCF_AV2_CONTEST='7'
+    VKCF_AV2_STOP='0'
     VKCF_AV2_EARLY_REF='0'
-    VKCF_AV2_KEY_ANGLE=if($EarlyAudit){'3'}else{'0'}
-    VKCF_AV2_ANGLE=if($KeyAudit -or $EarlyAudit){'1'}else{'0'}
-    VKCF_AV2_RANK=if($AngleAudit -or $KeyAudit -or $EarlyAudit){'17'}else{'0'}
+    VKCF_AV2_KEY_ANGLE=if($EarlyAudit -or $StopAudit){'3'}else{'0'}
+    VKCF_AV2_ANGLE=if($KeyAudit -or $EarlyAudit -or $StopAudit){'1'}else{'0'}
+    VKCF_AV2_RANK=if($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){'17'}else{'0'}
     VKCF_AV2_LOCAL='3'
     VKCF_AV2_TIP='3'
     VKCF_AV2_RECON='1'
@@ -73,16 +75,17 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($AngleAudit -or $KeyAudit -or $EarlyAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
+    $runs=if($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
     foreach($run in $runs){
-        $case=if($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit){3}else{$run}
+        $case=if($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){3}else{$run}
+        if($StopAudit){$env:VKCF_AV2_STOP="$run"}
         if($EarlyAudit){$env:VKCF_AV2_EARLY_REF="$run"}
         if($KeyAudit){$env:VKCF_AV2_KEY_ANGLE="$run"}
         if($AngleAudit){$env:VKCF_AV2_ANGLE="$run"}
         if($WarpAudit){$env:VKCF_AV2_RANK="$run"}
-        $policy=if($MotionAudit){$run}elseif($WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit){5}else{7}
+        $policy=if($MotionAudit){$run}elseif($WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){5}else{7}
         $env:VKCF_AV2_CONTEST="$policy"
-        $prefix=if($EarlyAudit){"$dir/early$run"}elseif($KeyAudit){"$dir/key$run"}elseif($AngleAudit){"$dir/angle$run"}elseif($MotionAudit){"$dir/contest$run"}elseif($WarpAudit){"$dir/rank$run"}else{"$dir/route$case"}
+        $prefix=if($StopAudit){"$dir/stop$run"}elseif($EarlyAudit){"$dir/early$run"}elseif($KeyAudit){"$dir/key$run"}elseif($AngleAudit){"$dir/angle$run"}elseif($MotionAudit){"$dir/contest$run"}elseif($WarpAudit){"$dir/rank$run"}else{"$dir/route$case"}
         $env:VKCF_AV2_CDEF_ISOLATE="$case"
         & "$bin/vkcf.exe" --codec av2 $src "$prefix.ivf" --segundos $Seconds --modo dual-flujo --lp 3 --preset 5 --crf 132 --perfil --av2-frames *> "$prefix.log"
         if($LASTEXITCODE -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error') -or
@@ -104,6 +107,18 @@ try{
            [bool]$joint -eq [bool]($case -band 2) -or $p.cdef_gpu.incomplete_rows -or
            $p.queue_timing.cdef.samples -ne $map+$joint){throw "Routing mismatch in $case"}
         $hash=(Get-FileHash -LiteralPath "$prefix.ivf").Hash
+        if($StopAudit){
+            Assert-Av2Rank $p 17
+            Assert-Av2Angle $p 1
+            Assert-Av2KeyAngle $p 3
+            Assert-Av2Stop $p $run
+            if(!$run){$reference=$hash;continue}
+            if(!($run%2) -and $reference -ne $hash){throw "Shortlist stop audit changed video in $run"}
+            [pscustomobject]@{mode=$run;checked=$p.stop_gpu.checked;bytes=(Get-Item -LiteralPath "$prefix.ivf").Length
+                excluded=($p.stop_gpu.classes|Measure-Object excluded -Sum).Sum
+                missed=($p.stop_gpu.classes|Measure-Object missed -Sum).Sum}
+            continue
+        }
         if($EarlyAudit){
             Assert-Av2Rank $p 17
             Assert-Av2Angle $p 1

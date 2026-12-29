@@ -1427,3 +1427,65 @@ La velocidad aumentó un 57,48 %, equivalente a ahorrar un 36,50 % del tiempo. E
 La GPU marcó 690 792 referencias en 182 288 bloques. La protección por coste conservó 64 574. Se filtraron 457 179 referencias en uno o más grupos. La selección de modos de SVT estuvo activa durante 31,76 s, de los cuales 15,50 s fueron exclusivos de esa etapa. Los intervalos de GPU sumaron 2,23 s. Para duplicar la velocidad en esta muestra hace falta bajar a 44,81 s, una reducción adicional de 12,10 s.
 
 La prueba anterior con key3 sin filtrado anticipado tardó 54,32 s y su CPU tardó 83,43 s. Ambas rutas tardaron más en esta ronda. El cociente mejoró de 1,54× a 1,57×, pero estas mediciones separadas no permiten atribuir una mejora al filtrado. Se mantiene desactivado por defecto. El banco marcó `screenPassed=false`. Faltan rondas alternadas, varias escenas, al menos 60 s por pasada y 2× de forma sostenida.
+
+## AV2 3.03 · Cuándo detener la evaluación rápida de candidatos
+
+El shader calcula el error de la predicción entera ganadora sobre las referencias de preanálisis y la energía de la fuente, ambas centradas sobre la media. Se conserva un byte por cuadrante de 32×32. Los siete bits bajos guardan uno más el techo de la varianza del error por píxel. Cero indica una región parcial o una varianza superior a 126. El bit alto indica que el doble de la energía residual más 2048 es menor que la energía de la fuente. Con acumuladores de 32 bits, el término del cuadrado de la suma se obtiene por cociente y resto de la división entre 1024. La referencia de C++ usa 64 bits. El mapa usa cuatro bytes por baldosa en una región libre de la salida existente y reutiliza la memoria de trabajo de la búsqueda. No añade envíos.
+
+En PD1, SVT toma la cota más alta de los cuadrantes de cada bloque de al menos 16×16 y desactiva la regla si algún cuadrante carece de datos o supera el máximo de la política. Se compara con la distorsión de luminancia del mejor candidato rápido de la clase en los píxeles reconstruidos. En inter se exige una alternativa superviviente con error suficientemente bajo. En intra se exige la ventaja temporal en todos los cuadrantes y un error espacial superior al umbral. Se mantienen las pruebas de skip, TIP e intraBC. Se excluyen imágenes intra, regiones forzadas, raíces de región, segmentos sin pérdidas y árboles separados de croma.
+
+| Opción | Auditoría | Capa mínima | Varianza máxima | Margen por píxel | Intentos sin mejora |
+|---|---|---:|---:|---:|---:|
+| stop1 | stop2 | 2 o última | 24 | 2 | 4 |
+| stop3 | stop4 | 1 o última | 64 | 6 | 2 |
+
+Se usa el sufijo tras `-rank17-contest5-angle1-key3` y se excluyen las pruebas con transformadas y `early`. Las auditorías comparan cada byte con C++, dejan actuar a SVT y registran el tiempo de los candidatos que se omitirían. El recuento de ganadores se refiere a decisiones locales del bloque. La marca se asigna por índice del candidato y se comprueba al terminar la decisión. Los tiempos sumados de trabajadores se solapan entre sí. No representan segundos de vídeo ahorrados.
+
+La prueba sintética comprobó 720 cuadrantes, 576 con estimación válida, en dos órdenes de referencias, sin diferencias ni avisos de sincronización. El lector de perfiles rechazó 96 historiales inconsistentes. Con 16 cuadros de 642×362 cada auditoría contrastó 3960 cuadrantes y reprodujo los 20 939 bytes de control. Las opciones activas 1 y 3 dieron 20 999 y 21 211 bytes respectivamente.
+
+### Auditoría en los primeros 24 cuadros de tip96 a 3840×2160
+
+SwiftShader con validación, CDEF en SVT y stop4 reprodujo el vídeo de control con key3 byte por byte. Las 187 680 estimaciones coincidieron con el cálculo independiente en C++.
+
+| Clase | Candidatos elegibles | Omitibles | Ya descartados por SVT | Mejoraban su clase | Ganadores locales | Tiempo acumulado omitible |
+|---|---:|---:|---:|---:|---:|---:|
+| Intra sin líneas adicionales | 51 408 | 15 305 | 13 031 | 2 148 | 318 | 19,69 ms |
+| Inter sin vector nuevo | 227 510 | 66 706 | 47 167 | 12 540 | 8 893 | 290,29 ms |
+| Inter con vector nuevo | 435 017 | 86 981 | 53 091 | 9 023 | 2 265 | 180,01 ms |
+
+La auditoría marcó 168 992 de 713 935 candidatos elegibles. De ellos, 11 476 ganaron la decisión local en SVT. La clase inter sin un vector nuevo aporta la mayoría de esas coincidencias. El trabajo de evaluación rápida marcado sumó 0,490 s de los 25,63 s acumulados entre trabajadores de PD1. La auditoría mide qué pasaría sobre el recorrido original. Activar el recorte puede cambiar las decisiones posteriores y el árbol de particiones.
+
+### Resultado al activar la parada
+
+La herramienta `benchmarks/av2-work.ps1` compara contadores de PD1 en imágenes inter. Requiere perfiles con `VKCF_AV2_DETAIL=1`, vídeo IVF, JSON de perfil y clip.mkv en cada directorio. Verifica el flujo de vídeo de entrada con FFmpeg mediante copia de paquetes. Los cuatro clips coincidieron en el hash SHA-256 `94cbc92186abc3343e65bd5b0ac38b1e8a76e35c46b56191c1a20e9a4b48aabd`. El modo de auditoría conservó los recuentos del control.
+
+| Ruta en 24 cuadros | Vídeo en bytes | VMAF SDR 1080p | PSNR 4K | Candidatos evaluados en PD1 inter | Finalistas |
+|---|---:|---:|---:|---:|---:|
+| CPU SIMD | 423 707 | 98,563 | 51,369 | — | — |
+| key3 de control | 444 021 | 98,381 | — | 2 991 184 | 88 619 |
+| stop1 | 444 613 | 98,230 | 50,859 | 2 991 934 | 89 323 |
+| stop3 | 449 806 | 98,290 | 50,829 | 2 876 593 | 90 419 |
+
+El modo 1 omitió 27 519 intentos pero el recorrido resultante produjo 576 bloques, 750 evaluaciones rápidas y 704 finalistas adicionales respecto a key3. El modo 3 omitió 184 903 intentos y redujo el total neto en 114 591 evaluaciones y 353 435 520 píxeles. A la vez añadió 1 700 bloques y 1 800 finalistas. Frente a CPU aumentó un 6,16 % el tamaño y se descartó para producción. El modo 1 subió un 4,93 % y perdió 0,333 VMAF. Ambas opciones quedan desactivadas por defecto.
+
+Se añadieron 1080 comparaciones sintéticas adicionales con diferencias de −255, +255 y columnas alternas, reutilizando identidades y direcciones de memoria. Se comprobaron tanto los límites aritméticos como la invalidación de datos previos.
+
+### Verificación física y comparación con CPU SIMD
+
+La API de fotogramas con stop1 produjo un IVF idéntico en SwiftShader y en la RTX 5070 Laptop para los primeros 16 cuadros 4K de tip96, LP 3, CRF 132 y preset 5. El vídeo de 298 064 bytes tiene SHA-256 `C5A42FAFF844F03865E0B82FA3500E17A235FB9E83E03807E6BA4E1501E9126C`. Se completaron los 420 envíos. El mayor intervalo de GPU registrado fue 13,82 ms. AVM confirmó los 16 cuadros con 10 bits, rango limitado, CICP 9/16/9 y masterización HDR10.
+
+Se midieron después 96 cuadros de tip96 a 3840×2160 en la misma serie, por orden CPU, key3 y key3-stop1. Se usó FFmpeg con LP 0, preset 5, CRF 132, memoria mapeada y filtro CDEF por bandas. Los tiempos incluyen el arranque de cada proceso y excluyen la evaluación posterior de calidad. La comparación de PSNR se hizo en resolución original y la de VMAF tras el mapeo a SDR de 1080p.
+
+| Ruta | Segundos | fps | Velocidad frente a CPU | Bytes de vídeo | PSNR 4K | VMAF |
+|---|---:|---:|---:|---:|---:|---:|
+| CPU SIMD | 81,773 | 1,174 | 1,000× | 1 047 909 | 53,035 | 97,226 |
+| key3 | 53,036 | 1,810 | 1,542× | 1 091 870 | 52,424 | 96,652 |
+| key3-stop1 | 55,798 | 1,720 | 1,466× | 1 093 918 | 52,426 | 96,696 |
+
+La salida de CPU y la de key3 conservaron los respectivos hashes de la serie 3.01. AVM verificó los dos vídeos híbridos de 96 cuadros con 10 bits, rango limitado y masterización HDR10 sin errores. Frente a CPU, key3 subió un 4,20 % de tamaño y perdió 0,573 VMAF. Con stop1 subió un 4,39 % y perdió 0,530 VMAF. La cobertura válida de las muestras de GPU durante el control CPU fue del 37,78 %.
+
+Con stop1 se omitieron 75 209 candidatos, pero la selección de modos estuvo activa 31,61 s frente a 29,89 s de la ruta habitual. El tiempo total subió un 5,21 % y el tamaño creció en 2048 bytes. Esta ronda no demuestra una ventaja de stop1. Para mejorar el tiempo total conviene evitar ramas completas de la evaluación final y medir cambios en el número de finalistas. Las dos variantes siguen siendo experimentales.
+
+La telemetría de la RTX para key3 tuvo 102 muestras válidas, media del 4,60 %, pico del 38 % y máximo de 508 MiB. En stop1 tuvo 105 muestras válidas, media del 4,51 %, pico del 37 % y máximo de 506 MiB. Son lecturas de todo el dispositivo. En la GPU los intervalos medidos sumaron 2,35 y 2,22 s respectivamente.
+
+Para 2× con este control CPU se requiere bajar a 40,89 s. Al perfil más rápido de la serie le faltan 12,15 s. La prueba fue una sola ronda en una escena y ambas pasadas híbridas duraron menos de un minuto. El objetivo de velocidad y estabilidad sostenidas sigue pendiente.

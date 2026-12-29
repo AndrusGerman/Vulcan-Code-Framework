@@ -550,6 +550,25 @@ struct OpenMe {
         for(unsigned k=0;k<4;++k)if(costs[k]>best+best/8+128)veto|=1u<<k;
         return veto;
     }
+    static unsigned stopVote(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned bx,unsigned by,unsigned q){
+        const auto* words=table.block(bx,by);
+        if(!words||!table.refs)return 0;
+        unsigned r=0;
+        for(unsigned k=1;k<table.refs;k++)
+            if(MotionTable::cost(words[85*k+1+q])<MotionTable::cost(words[85*r+1+q]))r=k;
+        const auto mv=MotionTable::vectorBits(words[85*r+1+q]);
+        const int dx=int16_t(mv),dy=int16_t(mv>>16);
+        const auto& ref=planes[r+1];
+        int64_t s=0,d=0,ss=0,dd=0;
+        for(int j=0;j<32;j++)for(int i=0;i<32;i++){
+            const int x=int(bx*64+(q&1)*32)+i,y=int(by*64+(q>>1)*32)+j;
+            const int u=std::clamp(x+dx,0,int(w)-1),v=std::clamp(y+dy,0,int(h)-1);
+            const int p=planes[0].data[y*planes[0].stride+x],a=p-int(ref.data[v*ref.stride+u]);
+            s+=p;d+=a;ss+=p*p;dd+=a*a;
+        }
+        const int64_t e=dd-d*d/1024,variance=(e+1023)/1024;
+        return variance>126?0u:unsigned(variance+1)|(unsigned(2*e+2048<ss-s*s/1024)<<7);
+    }
     static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false,bool consistent=false){
         auto block=table.block(bx,by);
         const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
@@ -595,7 +614,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -608,6 +627,7 @@ struct OpenMe {
         if(!proposals||!vectors||tree!=3||warp!=10||count<=14*tiles)contestMode=0;
         // The TX map owns this slice when enabled.
         if(txMode||rankMode!=17||!contestMode)earlyMode=0;
+        if(txMode||rankMode!=17||!contestMode||earlyMode)stopMode=0;
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -641,7 +661,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|(stopMode?16384u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);
@@ -692,6 +712,7 @@ struct OpenMe {
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
                 if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
+                if(stopMode)std::memcpy(proposals+12*tiles,map+cells+12*tiles+1,tiles*4);
                 if(earlyMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*4);
                 if(txMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*8);
                 if(rankMode)std::memcpy(proposals+10*tiles,map+cells+10*tiles+1,tiles*4);
