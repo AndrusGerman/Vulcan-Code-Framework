@@ -43,7 +43,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorRecon=$env:VKCF_AV2_RECON
         $reconMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-local[1-4])?-tip[13])-recon([1-4])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-local[1-4])?-tip[13])-recon([1-8])$'){
             $mode=$Matches[1]
             $reconMode=[int]$Matches[2]
         }
@@ -141,7 +141,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         $tip=$p.tip_gpu
         $recon=$p.recon_gpu
-        $auditRecon=$reconMode -in 2,4
+        $auditRecon=$reconMode -in 2,4,6,8
         if($reconMode -ne [int]$recon.mode -or ($reconMode -and
            (!$recon.frames -or $recon.frames -ne $tip.compute.calls -or $recon.votes -gt $tip.blocks -or
             $recon.clean -gt $recon.votes -or $recon.motion -gt $recon.blocks -or $recon.refine -gt $recon.blocks -or
@@ -152,6 +152,13 @@ for($round=0;$round -lt $Rounds;$round++){
         if($usesPlanes -ne [bool]$saved -or ($saved -and
            ($saved.lr.copy_bytes -gt $saved.lr.allocation_bytes -or $saved.dlf.copy_bytes -gt $saved.dlf.allocation_bytes))){
             throw "Invalid plane savings $prefix"
+        }
+        if(($reconMode -ge 5 -and ($recon.satd_blocks -ne $tip.blocks -or
+              $recon.satd_votes -gt $tip.blocks -or $recon.satd_queries -gt $recon.blocks -or
+              $recon.satd_shortcuts -gt $recon.satd_queries -or
+              ($auditRecon -and $recon.satd_queries))) -or
+           ($reconMode -lt 5 -and ($recon.satd_blocks -or $recon.satd_votes -or $recon.satd_queries -or $recon.satd_shortcuts))){
+            throw "Invalid temporal SATD counts $prefix"
         }
         if($tipMode -eq 4){
             if($tip.mode -ne 4 -or !$tip.bypassed -or $tip.compute.calls -or $tip.checked -or $tip.skipped -or
@@ -368,6 +375,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            satdBlocks=$recon.satd_blocks;satdVotes=$recon.satd_votes;satdQueries=$recon.satd_queries;satdShortcuts=$recon.satd_shortcuts;
             reconMode=$reconMode;reconFrames=$recon.frames;reconVotes=$recon.votes;reconBlocks=$recon.blocks;reconMotion=$recon.motion;reconRefine=$recon.refine;
             tipBypassed=$tip.bypassed;tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
@@ -389,7 +397,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-recon[24]$'){
+    if($row.mode -match '^(.+)-recon[2468]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
         if($peer -and $row.sha256 -ne $peer.sha256){throw "Unexpected reconstruction audit difference for $target"}

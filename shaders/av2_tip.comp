@@ -4,11 +4,14 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 costs[];};
-layout(push_constant) uniform Params {uint start,w,h,mv;} p;
+layout(push_constant) uniform Params {uint start,w,h,mv,transform;} p;
 shared uvec4 partial[64];
 // Sum horizontal and vertical pair contrasts within this block. This fits
 // in 16 bits after reduction, as does each of the four 10-bit SAD values.
 shared uint edges[64];
+// In each 8x8 workgroup, four independent 4x4 Walsh transforms for
+// unshifted past, future and equal blend. All lanes take the same barriers.
+shared ivec3 residual[64];
 uint pixel(uint base,ivec2 pos){
     uvec2 xy=uvec2(clamp(pos,ivec2(0),ivec2(p.w-1,p.h-1)));
     uint k=xy.y*p.w+xy.x;
@@ -32,9 +35,26 @@ void main(){
     partial[i]=uvec4(abs(src-a),abs(src-b),abs(src-((a+b+1)>>1)),abs(a-b));
     ivec2 adjacent=xy^((((i^(i>>3))&1u)==0u)?ivec2(1,0):ivec2(0,1));
     edges[i]=uint(abs(src-int(pixel(p.start,adjacent))));
+    if(p.transform!=0u){
+        int u=int(pixel(p.start+p.w*p.h/2,xy));
+        int v=int(pixel(p.start+p.w*p.h,xy));
+        residual[i]=ivec3(src)-ivec3(u,v,(u+v+1)>>1);
+        barrier();
+        for(uint step=1u;step<=16u;step<<=1){
+            if(step==4u)continue;
+            ivec3 x=residual[i],y=residual[i^step];
+            barrier();
+            residual[i]=(i&step)==0u?x+y:y-x;
+            barrier();
+        }
+        residual[i]=abs(residual[i]);
+    }
     barrier();
     for(uint n=32;n!=0;n>>=1){
-        if(i<n){partial[i]+=partial[i+n];edges[i]+=edges[i+n];}
+        if(i<n){
+            partial[i]+=partial[i+n];edges[i]+=edges[i+n];
+            if(p.transform!=0u)residual[i]+=residual[i+n];
+        }
         barrier();
     }
     if(i==0){
@@ -46,6 +66,12 @@ void main(){
         bool rapid=best<=512u+texture/2u && best-blend<=96u && c.w<=1536u;
         bool clean=best<=128u+texture/8u && best-blend<=16u && c.w<=384u;
         uint flags=uint(stable)|(uint(rapid)<<1)|(uint(clean)<<2);
+        if(p.transform!=0u){
+            uvec3 satd=min(uvec3(65535u),uvec3(residual[0]+1)>>1);
+            uint limit=p.transform==1u?360u:720u;
+            for(uint r=0;r<3;r++)if(satd[r]<=limit)flags|=8u<<r;
+            c.xyz|=satd<<16;
+        }
         c.w|=flags<<16;
         costs[id]=c;
     }

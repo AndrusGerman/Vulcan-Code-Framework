@@ -8,11 +8,11 @@ static unsigned vkcf_recon_vote(const PictureParentControlSet* p,const ModeDecis
     const unsigned cells=p->vkcf_pitch*p->vkcf_h;
     if(!p->vkcf_map||!cells||3*cells+1>p->vkcf_capacity)return 0;
     const uint32_t *data=p->vkcf_map+2*cells;
-    if((data[0]&~12u)!=VKCF_RECON_TAG)return 0;
+    if((data[0]&~60u)!=VKCF_RECON_TAG)return 0;
     const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     if(w<8||h<8||((x|y|w|h)&7u)||x+w>p->enhanced_pic->width||y+h>p->enhanced_pic->height||
        x+w>16*p->vkcf_pitch||y+h>16*p->vkcf_h)return 0;
-    unsigned clean=1;
+    unsigned clean=1,zero=7;
     for(unsigned j=y/16;j<=(y+h-1)/16;j++)for(unsigned i=x/16;i<=(x+w-1)/16;i++){
         const unsigned bits=data[1+j*p->vkcf_pitch+i];
         unsigned need=15u;
@@ -22,8 +22,11 @@ static unsigned vkcf_recon_vote(const PictureParentControlSet* p,const ModeDecis
         if(j==(y+h-1)/16 && ((y+h)&8))need&=3u;
         if((bits&need)!=need)return 0;
         clean&=((bits>>4)&need)==need;
+        if((bits&(need<<8))!=(need<<8))zero&=~1u;
+        if((bits&(need<<12))!=(need<<12))zero&=~2u;
+        if((bits&(need<<16))!=(need<<16))zero&=~4u;
     }
-    return 1u | (clean<<1) | ((data[0]&8u)>>1);
+    return 1u | (clean<<1) | ((data[0]&8u)>>1) | (zero<<3);
 }
 // Bits 10..15 are produced only for full 64x64 ME tiles in the local profile.
 // All covered 8x8 quadrants have to agree. Intra and refinement decisions

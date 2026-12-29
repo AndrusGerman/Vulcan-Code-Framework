@@ -38,7 +38,7 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
-if($runMode -match '^(.+)-recon([13])$'){
+if($runMode -match '^(.+)-recon([1357])$'){
     $runMode=$Matches[1]
     if([int]$gpu.recon_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched reconstruction mode'}
 }
@@ -58,7 +58,7 @@ $settings=[ordered]@{
     VKCF_AV2_LOCAL=[int]$gpu.local_gpu.mode
     VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
 }
-if($settings.VKCF_AV2_RECON -in 2,4 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+if($settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
     throw 'Select a direct GPU mode for calibration'
 }
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName

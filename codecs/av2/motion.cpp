@@ -175,10 +175,10 @@ struct Session {
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
     const unsigned reconMode=[](){
         char v[2]{};
-        if(GetEnvironmentVariableA("VKCF_AV2_RECON",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        if(GetEnvironmentVariableA("VKCF_AV2_RECON",v,2)!=1||v[0]<'1'||v[0]>'8')return 0u;
         return unsigned(v[0]-'0');
     }();
-    Counter reconFrames{0},reconVotes{0},reconClean{0},reconUsed[3]{};
+    Counter reconFrames{0},reconVotes{0},reconClean{0},reconUsed[5]{},satdBlocks{0},satdVotes{0};
     Counter tipChecks{0},tipErrors{0},tipBidir{0};
     const unsigned localMode=[](){
         char v[2]{};
@@ -282,7 +282,9 @@ struct Session {
         }
         if(reconMode)j["recon_gpu"]={{"mode",reconMode},{"frames",reconFrames.load()},
             {"votes",reconVotes.load()},{"clean",reconClean.load()},{"blocks",reconUsed[0].load()},
-            {"motion",reconUsed[1].load()},{"refine",reconUsed[2].load()}};
+            {"motion",reconUsed[1].load()},{"refine",reconUsed[2].load()},
+            {"satd_blocks",satdBlocks.load()},{"satd_votes",satdVotes.load()},
+            {"satd_queries",reconUsed[3].load()},{"satd_shortcuts",reconUsed[4].load()}};
         if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"bypassed",tipBypassed.load()},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
             {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
             {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
@@ -540,7 +542,7 @@ int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsign
 }
 void vkcf_recon_used(void* opaque,unsigned kind){
     auto s=static_cast<Session*>(opaque);
-    if(s&&kind<3)++s->reconUsed[kind];
+    if(s&&kind<5)++s->reconUsed[kind];
 }
 int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
                  const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
@@ -576,34 +578,39 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
         g.startTiming(compute::Search::Tip);
         cmd.bindPipeline(cp,*s->tipPipe);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
-        const uint32_t args[]={offset,w,h,motion};
+        const unsigned transform=s->reconMode>=7?2u:s->reconMode>=5?1u:0u;
+        const uint32_t args[]={offset,w,h,motion,transform};
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
         cmd.dispatch(w/8,h/8,1);
         g.finish();
         auto scores=static_cast<const uint32_t*>(g.output.ptr);
         const bool reuse=map&&s->reconMode&&w==16*pitch&&h==16*rows&&!vkcf_center_enabled(s);
         const bool audit=s->tipMode==2 || (reuse&&!(s->reconMode&1u));
-        unsigned votes=0,clean=0;
+        unsigned votes=0,clean=0,shortlist=0;
         uint64_t single=0,gain=0,disagree=0,differences=0;
         for(unsigned i=0;i<blocks;i++){
             const auto raw=scores+4*i;
             const unsigned flags=raw[3]>>16;
-            const unsigned cost[]={raw[0],raw[1],raw[2],raw[3]&65535u};
-            if(flags>7){++s->failures;return 0;}
+            const unsigned cost[]={raw[0]&65535u,raw[1]&65535u,raw[2]&65535u,raw[3]&65535u};
+            if(flags>(transform?63u:7u)){++s->failures;return 0;}
             if(reuse){
                 const unsigned x=i%(w/8),y=i/(w/8);
-                const bool predicted=flags&(s->reconMode>=3?2u:1u);
+                const bool predicted=flags&(((s->reconMode-1)&2u)?2u:1u);
+                shortlist+=bool(flags&56u);
                 votes+=predicted;clean+=bool(flags&4u);
                 if(!audit){
                     auto& cell=map[1+(y/2)*pitch+x/2];
                     const unsigned bit=(x&1u)+2*(y&1u);
                     if(!bit)cell=0;
-                    cell|=(unsigned(predicted)|((flags&4u)<<2))<<bit;
+                    const unsigned packed=unsigned(predicted)|((flags&4u)<<2)|
+                        ((flags&8u)<<5)|((flags&16u)<<8)|((flags&32u)<<11);
+                    cell|=packed<<bit;
                 }
             }
             if(*std::max_element(cost,cost+4)>64*1023){++s->failures;return 0;}
             if(audit){
                 unsigned cpu[4]={},edges=0;
+                int samples[3][64];
                 for(int dy=0;dy<8;dy++)for(int dx=0;dx<8;dx++){
                     int x=(i%(w/8))*8+dx,y=(i/(w/8))*8+dy;
                     auto predict=[&](unsigned j,const uint16_t* ref,unsigned stride){
@@ -618,6 +625,12 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
                         return sum/64;
                     };
                     int l=predict(0,a,as),r=predict(1,b,bs),sample=src[size_t(y)*ss+x];
+                    if(transform){
+                        const int u=a[size_t(y)*as+x],v=b[size_t(y)*bs+x];
+                        samples[0][dy*8+dx]=sample-u;
+                        samples[1][dy*8+dx]=sample-v;
+                        samples[2][dy*8+dx]=sample-(u+v+1)/2;
+                    }
                     bool horizontal=(dx&1)==(dy&1);
                     edges+=std::abs(sample-int(src[size_t(y^int(!horizontal))*ss+(x^int(horizontal))]));
                     cpu[0]+=std::abs(sample-l);cpu[1]+=std::abs(sample-r);
@@ -629,7 +642,27 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
                 if(best<=256+edges/4&&saved<=32&&cpu[3]<=768)mask|=1;
                 if(best<=512+edges/2&&saved<=96&&cpu[3]<=1536)mask|=2;
                 if(best<=128+edges/8&&saved<=16&&cpu[3]<=384)mask|=4;
-                differences+=!std::equal(cpu,cpu+4,cost)||mask!=flags;
+                bool incorrect=false;
+                if(transform){
+                    // Independent four-point row/column transform for auditing.
+                    auto walsh=[](int* v,unsigned step){
+                        const int a=v[0]+v[step],b=v[0]-v[step];
+                        const int c=v[2*step]+v[3*step],d=v[2*step]-v[3*step];
+                        v[0]=a+c;v[step]=b+d;v[2*step]=a-c;v[3*step]=b-d;
+                    };
+                    for(unsigned r=0;r<3;r++){
+                        for(unsigned k=0;k<64;k+=4)walsh(samples[r]+k,1);
+                        for(unsigned k=0;k<8;k++){
+                            walsh(samples[r]+k,8);walsh(samples[r]+32+k,8);
+                        }
+                        unsigned sum=0;
+                        for(int v:samples[r])sum+=std::abs(v);
+                        unsigned satd=std::min(65535u,(sum+1)/2);
+                        incorrect|=satd!=(raw[r]>>16);
+                        if(satd<=(transform==1?360u:720u))mask|=8u<<r;
+                    }
+                }
+                differences+=incorrect||!std::equal(cpu,cpu+4,cost)||mask!=flags;
             }
             unsigned best=std::min(cost[0],cost[1]);
             single+=best;
@@ -641,6 +674,7 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
         if(bidir)++s->tipBidir;
         if(reuse){
             ++s->reconFrames;s->reconVotes+=votes;s->reconClean+=clean;
+            if(transform){s->satdBlocks+=blocks;s->satdVotes+=shortlist;}
             // Publish only after the complete GPU result has passed bounds checks.
             if(!audit)map[0]=VKCF_RECON_TAG|(s->reconMode<<2);
         }

@@ -57,7 +57,8 @@ static bool mapTest(unsigned mode){
     ok&=probe(pitch)&&map.back()==0xabcdu;
     const bool live=(mode&1u)!=0;
     ok&=map[0]==(live?(VKCF_RECON_TAG|(mode<<2)):0u);
-    for(unsigned i=1;i<=pitch*rows;i++)ok&=map[i]==(live?(mode==1?0x13u:0x17u):0u);
+    const unsigned expected=(((mode-1)&2)?0x17u:0x13u)|(mode>=5?0xfff00u:0u);
+    for(unsigned i=1;i<=pitch*rows;i++)ok&=map[i]==(live?expected:0u);
     for(unsigned i=0;i<mv.size();i++)mv[i]=i*36789431u;
     for(unsigned i=0;i<src.size();i++)src[i]=(i*3455u^(i>>3))%1024;
     probe(pitch);
@@ -83,7 +84,7 @@ static bool isolation(){
     return ok&&!closed;
 }
 int main(){
-    for(unsigned i=1;i<=4;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
+    for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
     if(!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;
 }

@@ -77,15 +77,18 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid TIP configuration $base"
             }
             $recon=[int]$row.reconMode
-            if($recon -ne [int]$p.recon_gpu.mode -or $recon -notin 0,1,3 -or
+            if($recon -ne [int]$p.recon_gpu.mode -or $recon -notin 0,1,3,5,7 -or
+               ($recon -ge 5 -and ($p.recon_gpu.satd_blocks -ne $p.tip_gpu.blocks -or
+                 !$p.recon_gpu.satd_shortcuts -or $p.recon_gpu.satd_shortcuts -ne [long]$row.satdShortcuts -or
+                 $p.recon_gpu.satd_shortcuts -gt $p.recon_gpu.satd_queries)) -or
                ($null -ne $reconSetting -and $reconSetting -ne $recon) -or
                ($recon -and (!$p.recon_gpu.blocks -or $p.tip_gpu.checked -or
                 $p.recon_gpu.frames -ne $p.tip_gpu.compute.calls -or $p.recon_gpu.blocks -ne [long]$row.reconBlocks)) -or
-               ($Mode -match '-recon([1-4])$' -and [int]$Matches[1] -ne $recon)){
+               ($Mode -match '-recon([1-8])$' -and [int]$Matches[1] -ne $recon)){
                 throw "Invalid reconstruction map $base"
             }
             $reconSetting=$recon
-            if($Mode -match '-tip([1-3])(?:-recon[1-4])?$' -and [int]$Matches[1] -ne [int]$row.tipMode){
+            if($Mode -match '-tip([1-3])(?:-recon[1-8])?$' -and [int]$Matches[1] -ne [int]$row.tipMode){
                 throw "TIP profile label disagrees with the encoder $base"
             }
             $tipSetting=[int]$row.tipMode
