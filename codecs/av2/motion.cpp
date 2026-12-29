@@ -524,9 +524,10 @@ struct Session {
             stopPolicy()==13 && keyAngle()==3 && !intraGateMode && !dip() && !tx()?quotaMode:0u;
     }
     uint64_t quotaFrames=0,quotaTiles=0,quotaChecked=0,quotaErrors=0;
+    uint64_t responseFrames=0,responseTiles=0;
     const unsigned phaseMode=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_PHASE",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+        return GetEnvironmentVariableA("VKCF_AV2_PHASE",v,2)==1&&v[0]>='1'&&v[0]<='8'?
             unsigned(v[0]-'0'):0u;
     }();
     unsigned phasePolicy()const{
@@ -826,6 +827,10 @@ struct Session {
         if(phasePolicy()){
             auto& r=j["phase_gpu"];
             r["mode"]=phasePolicy();
+            if(phasePolicy()>=7 && open){
+                r["response"]={{"frames",responseFrames},{"tiles",responseTiles},
+                    {"checked",open->responseChecks},{"errors",open->responseErrors}};
+            }
             for(unsigned i=0;i<2;++i){
                 auto& s=halfStats[i];
                 r[i?"pme":"me"]={{"calls",s.calls.load()},{"pixels",s.area.load()},
@@ -2126,7 +2131,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0);
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7);
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -2181,6 +2186,15 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                         bad+=mask!=map[11*tiles+y*nx+x];
                     }
                     s->earlyChecked+=tiles;s->checks+=tiles;s->earlyErrors+=bad;s->errors+=bad;
+                }
+                if(s->phasePolicy()>=7){
+                    ++s->responseFrames;s->responseTiles+=tiles;
+                    if(s->phasePolicy()==8){
+                        auto& kernel=*s->open;
+                        const auto checked=kernel.responseChecks,bad=kernel.responseErrors;
+                        kernel.auditPrecision(*table,planes,map,w,h,true,map+11*tiles);
+                        s->checks+=kernel.responseChecks-checked;s->errors+=kernel.responseErrors-bad;
+                    }
                 }
                 if(s->quota()){
                     ++s->quotaFrames;s->quotaTiles+=tiles;

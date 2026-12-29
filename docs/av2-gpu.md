@@ -2260,3 +2260,51 @@ En `probe320-phase6` la RTX 5070 Laptop reprodujo la huella de control con valid
 | phase5 | 52,724 | +49,05 % | 1 092 977 | 96,698 | 52,423 dB |
 
 En `loop320-tip96` con preset 5, LP 0, API de fotogramas y CRF 132, phase5 aplicó 23 586 propuestas. Con el mapeo tonal a SDR 1080p perdió 0,527 puntos de VMAF frente a CPU y añadió un 4,30 % de bytes. Su tiempo superó al del híbrido de control. Una sola ronda no acredita estabilidad ni permite atribuir con precisión la diferencia. La opción sigue desactivada por defecto. La prueba C++ cubre referencias, movimiento negativo, redondeo, consenso y capacidad. El validador rechazó 114 informes alterados. AVM decodificó cada salida de 96 imágenes sin errores, en 10 bits de rango limitado, CICP 9/16/9 y con el MDCV esperado.
+
+## 3.21 — Precisión adaptativa para las rondas de cuarto y octavo de píxel
+
+El nuevo modo de `av2_open_me.comp` calcula el intervalo de los nueve SAD muestreados a medio píxel y su mínimo por referencia. Dos bits por referencia indican la precisión sugerida. Se almacena una palabra por región de 64×64 en la sección 11 del búfer de salida existente. Se transfiere únicamente esa sección adicional, sin otro envío. Cada comparación requiere un bloque PD1 de 10 bits con más de 1024 píxeles, al menos 16 por eje, y referencias válidas en todas las regiones que cubre. Los bordes parciales anulan el voto.
+
+| Nivel | Máximo del mínimo SAD | Máximo del intervalo | Capa base | Otras capas |
+| --- | ---: | ---: | --- | --- |
+| 3 | 448 | 32 | Cuarto | Medio |
+| 2 | 1024 | 96 | Completa | Medio |
+| 1 | 2048 | 256 | Completa | Cuarto |
+| 0 | Resto | Resto | Completa | Completa |
+
+Se usa el nivel más restrictivo entre las regiones. SVT conserva el coste del centro y realiza al menos una ronda de medio píxel sobre la reconstrucción. La política respeta los límites de precisión ya fijados por SVT. El sufijo `-phase8` mantiene la búsqueda completa y comprueba cuántas propuestas reproducen el coste y el vector finales. `-phase7` detiene la búsqueda después de la ronda elegida. Ambas son experimentales y requieren el mismo perfil base de 3.20.
+
+### Verificación
+
+La prueba inicial de textura aleatoria solo activó el nivel cero y se rechazó por cobertura insuficiente. Se añadieron franjas planas con diferencias de luma controladas. Dos órdenes de siete referencias, pasos de fila irregulares y bordes parciales cubrieron los cuatro niveles en 180 regiones con SwiftShader y validación de sincronización. Todas las regiones coincidieron con el cálculo escalar de C++ y las demás secciones permanecieron idénticas. El validador de perfiles rechazó 192 informes alterados.
+
+En la RTX 5070 Laptop, `probe321-phase8` produjo la misma huella que el control. El shader escribió 193 800 regiones de 95 imágenes inter. Se cotejaron con C++ 25 270 regiones de borde o muestreadas, sin discrepancias. De 264 945 búsquedas, se propuso acortar 70 046. Cubrieron el 30,22 % del área consultada. Los 29 124 resultados idénticos en coste y vector corresponden al 41,58 % de esas propuestas. Es una aproximación al buscador de SVT. La verificación del cálculo del mapa y la coincidencia del resultado final son mediciones distintas.
+
+### Prueba de velocidad
+
+En `loop321-tip96` se ejecutó una ronda de 96 imágenes 4K HDR10 con LP 0, preset 5, CRF 132, API de fotogramas y GOP normal. Los tiempos incluyen la preparación de cada proceso y excluyen la posterior decodificación para las métricas. El VMAF usa mapeo tonal a SDR de 1080p.
+
+| Ruta | Segundos | Mejora en fps | Bytes | VMAF SDR | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 82,471 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Híbrido de control | 51,708 | +59,49 % | 1 092 824 | 96,675 | 52,428 dB |
+| phase7 | 53,147 | +55,18 % | 1 094 366 | 96,694 | 52,420 dB |
+
+En la ruta activa se acortaron 39 915 búsquedas ME y 30 400 PME. El tamaño aumentó un 4,43 % frente a CPU y la pérdida fue de 0,532 puntos de VMAF. El control y phase7 realizaron 2563 envíos Vulkan cada uno. Open ME ocupó 350,97 y 355,19 ms de GPU respectivamente. En phase7 se midieron 2042,66 ms totales en la cola y un 3,76 % medio de actividad de todo el dispositivo, con pico del 30 %. Los tiempos de decisión de modos fueron 30,02 y 30,84 segundos de actividad en tiempo real, incluidos solapamientos. El objetivo de duplicar los fps en esta ronda exigía acabar en 41,235 segundos. No se promociona este perfil.
+
+AVM decodificó los 96 fotogramas de phase7 sin errores, CICP 9/16/9, 10 bits de rango limitado y MDCV esperado. Las salidas de CPU y control tienen las huellas de 3.20.
+
+### Repetición con perfil detallado
+
+La sonda activa `probe321-phase7` reprodujo los 70 315 cortes y la misma salida SHA-256 que la conversión de velocidad. El lote máximo en esta repetición fue de 17,72 ms. Estas cifras de trabajo de los hilos se solapan. La auditoría además ejecuta una comprobación escalar del mapa, por lo que no sirve como referencia de velocidad.
+
+| Medida | Auditoría phase8 | Activa phase7 |
+| --- | ---: | ---: |
+| ME y PME fraccionarios acumulados | 9296,86 ms | 7955,44 ms |
+| Nanosegundos por píxel de bloque consultado | 4,615 | 3,957 |
+| Bloques de preparación PD1 inter | 219 026 | 219 181 |
+| Candidatos del bucle final instrumentado | 236 155 | 236 596 |
+| PD1 acumulado | 76 529,02 ms | 71 540,21 ms |
+| Aplicación del desbloqueo | 1719,63 ms | 1456,75 ms |
+
+En estas sondas también bajaron etapas que el cambio no acelera directamente. Los tiempos de los trabajadores por sí solos no aíslan el efecto del nuevo mapa. La diferencia de 441 candidatos en la etapa final muestra que el cambio de precisión también modifica trabajo posterior. Para la siguiente iteración conviene medir los candidatos que llegan a evaluación rápida y final, cuyo trabajo en phase7 sumó 23,19 y 22,43 segundos de trabajadores respectivamente.

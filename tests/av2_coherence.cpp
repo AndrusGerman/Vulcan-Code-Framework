@@ -223,6 +223,11 @@ int main(){
             if(x>=320 && i==1+(x/64+1)%7 && noise==1)p[off]=images[off];
         }
     }
+    // Flat bands at controlled residuals hit all precision grades. The
+    // textured region below tests rejection even at a good integer match.
+    constexpr unsigned deltaLuma[8]={0,0,1,2,4,5,8,9};
+    for(unsigned i=0;i<8;i++)for(unsigned y=0;y<96;y++)
+        std::fill_n(images.data()+i*ts*th+y*ts,tw,uint8_t(64+deltaLuma[i]));
     // Test incomplete edge tiles, Morton conversion and disjoint output
     // ranges with both orders of the temporal references.
     for(unsigned turn=0;turn<2;turn++){
@@ -243,6 +248,19 @@ int main(){
             for(unsigned k=0;k<16;k++)levels|=1u<<((word>>(2*k))&3u);
         }
         if(levels!=15u)return 85;
+        std::fill(out.begin()+tc+11*nt,out.begin()+tc+12*nt,~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+            false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,false,true);
+        for(unsigned k=0;k<out.size();k++)if((k<tc+11*nt||k>=tc+12*nt)&&out[k]!=old[k])return 86;
+        auto* response=out.data()+tc+11*nt;
+        const auto prior=txMe.responseChecks;
+        txMe.auditPrecision(tm,refs,out.data()+tc,tw,th,true,response,true);
+        if(txMe.responseErrors||txMe.responseChecks-prior!=nt)return 87;
+        unsigned histogram=0;
+        for(unsigned i=0;i<nt;i++)for(unsigned r=0;r<7;r++)
+            histogram|=1u<<((response[i]>>(2*r))&3u);
+        std::printf("Phase response tiles=%u levels=%u\n",nt,histogram);
+        if(histogram!=15u)return 88;
         std::printf("Quota map tiles=%u codes=%u\n",nt,levels);
     }
     // Check all eight directions, including the clipped corner and partial

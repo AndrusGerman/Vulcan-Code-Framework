@@ -1,6 +1,26 @@
 #pragma once
 #include <stdint.h>
 
+// Reject partially covered regions and unavailable references. Every
+// overlapping tile must agree that a finer search is optional.
+static inline unsigned vkcf_response_steps(const uint32_t* map,unsigned capacity,unsigned pitch16,unsigned rows16,
+        unsigned x,unsigned y,unsigned width,unsigned height,unsigned ref,unsigned layer){
+    if(!map || !pitch16 || !rows16 || pitch16>512 || rows16>512 || ref>=7 ||
+       width<16 || height<16 || width>256 || height>256 || width*height<=1024 ||
+       x>=pitch16*16 || y>=rows16*16 || width>pitch16*16-x || height>rows16*16-y)return 0;
+    const unsigned stride=(pitch16+3)/4,tiles=stride*((rows16+3)/4);
+    if(capacity<2*pitch16*rows16 || 14*tiles>=pitch16*rows16)return 0;
+    unsigned level=3;
+    for(unsigned j=y/64;j<=(y+height-1)/64;++j)for(unsigned i=x/64;i<=(x+width-1)/64;++i){
+        const unsigned word=map[11*tiles+j*stride+i];
+        if(word>>14)return 0;
+        const unsigned vote=(word>>(2*ref))&3;
+        if(vote<level)level=vote;
+    }
+    if(!level || (!layer && level<3))return 0;
+    return layer && level>=2 ? 1 : 2;
+}
+
 // Packed anchors produced by av2_open_me.comp. The values are signed
 // eighth-pixel coordinates biased by 256 and a sampled SAD in the high bits.
 static inline int vkcf_phase_pick(const uint32_t* map,unsigned capacity,unsigned pitch16,unsigned rows16,

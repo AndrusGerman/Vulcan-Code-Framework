@@ -62,7 +62,7 @@ $intraGate=$branch.intra
 $fan=$branch.fan
 $quota=$branch.quota
 $phase=$branch.phase
-if($phase -in 2,4,6){throw 'Phase audit is diagnostic only'}
+if($phase -in 2,4,6,8){throw 'Phase audit is diagnostic only'}
 Assert-Av2Phase $gpu $phase
 if($intraGate -in 2,4,6){throw 'Intra audit is diagnostic only'}
 Assert-Av2IntraGate $gpu $intraGate

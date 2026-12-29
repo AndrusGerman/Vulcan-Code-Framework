@@ -39,5 +39,16 @@ int main(){
     REQUIRE(!vkcf_phase_pick(m.data(),128,8,8,0,65,64,64,0,2,0,0,&dx,&dy));
     m[31]=packed(4,-4);
     REQUIRE(vkcf_phase_pick(m.data(),128,8,8,64,64,64,64,6,2,0,0,&dx,&dy)&&dx==4&&dy==-4);
+    m[44]=3u; m[45]=2u;
+    REQUIRE(vkcf_response_steps(m.data(),128,8,8,0,0,64,64,0,0)==2);
+    REQUIRE(vkcf_response_steps(m.data(),128,8,8,0,0,128,64,0,0)==0);
+    REQUIRE(vkcf_response_steps(m.data(),128,8,8,0,0,128,64,0,1)==1);
+    m[45]=1u;
+    REQUIRE(vkcf_response_steps(m.data(),128,8,8,0,0,128,64,0,1)==2);
+    REQUIRE(!vkcf_response_steps(m.data(),128,8,8,0,0,128,64,1,1));
+    REQUIRE(!vkcf_response_steps(m.data(),127,8,8,0,0,64,64,0,1));
+    REQUIRE(!vkcf_response_steps(m.data(),128,8,8,0,0,64,64,7,1));
+    m[44]=0x4003u;
+    REQUIRE(!vkcf_response_steps(m.data(),128,8,8,0,0,64,64,0,1));
     return 0;
 }
