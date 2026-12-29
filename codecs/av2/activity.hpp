@@ -36,7 +36,7 @@ public:
     static void fence(void* context,uint64_t start,uint64_t end) noexcept {
         static_cast<Activity*>(context)->record(fenceWait,start,end);
     }
-    nlohmann::json report(){
+    nlohmann::json report(uint64_t gapBegin=0,uint64_t gapEnd=0){
         using J=nlohmann::json;
         std::lock_guard<std::mutex> lock(guard);
         std::sort(events.begin(),events.end(),[](const Event& a,const Event& b){
@@ -46,6 +46,9 @@ public:
         std::array<uint64_t,kinds> worker{},covered{},alone{},count{};
         std::array<int,kinds> active{},peak{};
         std::array<uint64_t,6> levels{};
+        std::array<uint64_t,kinds> gapWorkers{},gapCovered{},gapAlone{};
+        uint64_t busy=0,parallel=0;
+        const bool inspect=gapEnd>gapBegin;
         uint64_t elapsed=0,wait=0,waitNoMd=0,mdOnlyOne=0;
         uint64_t prev=events.empty()?0:events.front().tick;
         for(auto e:events){
@@ -58,6 +61,18 @@ public:
                     if(k<lockWait){++groups;tasks+=active[k];last=k;}
                 }
                 if(groups==1)alone[last]+=dt;
+                // Match the monotonic clock used by queue submissions. Count
+                // overlapping workers once for elapsed time, once each for cost.
+                if(inspect&&prev<gapEnd&&e.tick>gapBegin){
+                    const auto span=std::min(e.tick,gapEnd)-std::max(prev,gapBegin);
+                    if(groups)busy+=span;
+                    if(groups>1)parallel+=span;
+                    if(groups==1)gapAlone[last]+=span;
+                    for(unsigned k=0;k<kinds;k++)if(active[k]>0){
+                        gapWorkers[k]+=span*active[k];
+                        gapCovered[k]+=span;
+                    }
+                }
                 if(tasks==1&&active[3])mdOnlyOne+=dt;
                 const bool waiting=active[lockWait]||active[fenceWait];
                 if(waiting){wait+=dt;if(!active[3])waitNoMd+=dt;}
@@ -78,6 +93,16 @@ public:
             auto& record=result["areas"][names[k]];
             record={{"count",count[k]},{"wall_ms",covered[k]/1e6},{"worker_ms",worker[k]/1e6},{"peak",peak[k]}};
             if(k<lockWait)record["alone_ms"]=alone[k]/1e6;
+        }
+        if(inspect){
+            auto& gap=result["longest_queue_gap"];
+            gap={{"ms",(gapEnd-gapBegin)/1e6},{"uncovered_ms",(gapEnd-gapBegin-busy)/1e6},
+                 {"overlap_ms",parallel/1e6},{"areas",J::object()}};
+            for(unsigned k=0;k<kinds;k++)if(gapCovered[k]){
+                auto& row=gap["areas"][names[k]];
+                row={{"wall_ms",gapCovered[k]/1e6},{"worker_ms",gapWorkers[k]/1e6}};
+                if(k<lockWait)row["alone_ms"]=gapAlone[k]/1e6;
+            }
         }
         return result;
     }

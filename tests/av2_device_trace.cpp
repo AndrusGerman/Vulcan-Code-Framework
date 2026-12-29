@@ -35,6 +35,8 @@ int main(){
     check(!cookie&&!faults&&!reads);
     t.requested=true;
     t.begin(nullptr,4);t.point(nullptr,DeviceTrace::Chroma);
+    t.mapWork(7,0,24,3,49766400,0);
+    t.starting(1000);
     t.host="wait";t.submitted=1;
     t.lost(nullptr,nullptr,f);t.lost(nullptr,nullptr,f);
     check(valid&&t.reported&&reads==1&&faults==2);
@@ -51,5 +53,31 @@ int main(){
     check(std::strstr(log,"vendor code=782"));
     check(std::strstr(log,"checkpoints=0 fault=0"));
     check(!std::strstr(log,"987654321"));
+    check(std::strstr(log,"map=7 first=0 rows=24 planes=3 upload=49766400 download=0"));
+    check(std::strstr(log,"done=0 timed=0"));
+    DeviceTrace seq;
+    seq.requested=true;
+    int64_t tick=0;
+    for(unsigned k=1;k<=34;++k){
+        seq.begin(nullptr,k%9);
+        tick+=k==5?9000000:1000000;
+        seq.starting(tick);
+        if(k==31)seq.jointWork(100,900);
+        const unsigned us=k==4?7000:125;
+        tick+=us*1000;
+        seq.ended(tick,us/1000.0);
+        seq.finishSample(true,0.1);
+    }
+    check(seq.slowest.id==4&&seq.slowest.waitMs==7);
+    check(seq.longestGap.id==5&&seq.longestGap.gapMs==9);
+    unsigned id=18;
+    seq.visit([&](const auto& h){
+        check(h.id==++id&&h.done&&h.timed&&h.gapMs==1&&h.gpuMs==0.1);
+        check(h.blocks==(h.id==31?100u:0u)&&h.pairs==(h.id==31?900u:0u));
+    });
+    check(id==34);
+    seq.begin(nullptr,4);
+    check(!seq.current().done&&!seq.current().timed&&!seq.current().pairs);
+    check(seq.current().points==(1u<<DeviceTrace::Begin));
     return 0;
 }

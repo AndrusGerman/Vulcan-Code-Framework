@@ -19,6 +19,58 @@ struct DeviceTrace {
     uint32_t batch=0,submitted=0,completed=0;
     unsigned stage=0;
     const char* host="idle";
+    // Bounded host history. Marker bits mean "recorded", never "executed".
+    // Keep command dimensions, not pixel data or driver pointers.
+    struct Sample {
+        uint32_t id=0,engine=0,points=0;
+        uint32_t mapIndex=0,firstRow=0,rows=0,planes=0,blocks=0,pairs=0;
+        uint64_t upload=0,download=0;
+        double gapMs=0,waitMs=0,gpuMs=0;
+        int64_t gapBegin=0,gapEnd=0;
+        bool done=false,timed=false;
+    };
+    static constexpr unsigned retained=16;
+    std::array<Sample,retained> history{};
+    Sample slowest{},longestGap{};
+    int64_t previousNs=0;
+    Sample& current()noexcept{return history[(batch-1u)%retained];}
+    template<class Fn> void visit(Fn fn)const{
+        const unsigned count=std::min(retained,batch);
+        for(unsigned k=0;k<count;++k)fn(history[(batch-count+k)%retained]);
+    }
+    void mapWork(unsigned number,unsigned first,unsigned rows,unsigned planes,
+                 uint64_t upload,uint64_t download)noexcept{
+        if(!requested||!batch)return;
+        auto& h=current();
+        h.mapIndex=number;h.firstRow=first;h.rows=rows;h.planes=planes;
+        h.upload=upload;h.download=download;
+    }
+    void jointWork(unsigned blocks,unsigned pairs)noexcept{
+        if(!requested||!batch)return;
+        current().blocks=blocks;current().pairs=pairs;
+    }
+    void starting(int64_t now)noexcept{
+        if(!requested||!batch)return;
+        host="submit";
+        if(previousNs&&now>previousNs){
+            current().gapBegin=previousNs;current().gapEnd=now;
+            current().gapMs=double(now-previousNs)/1e6;
+        }
+    }
+    void ended(int64_t now,double waited)noexcept{
+        if(!requested||!batch)return;
+        previousNs=now;
+        auto& h=current();
+        h.done=true;h.waitMs=waited;
+    }
+    void finishSample(bool timed,double gpu)noexcept{
+        if(!requested||!batch)return;
+        auto& h=current();
+        h.timed=timed;h.gpuMs=gpu;
+        if(!slowest.id||h.waitMs>slowest.waitMs)slowest=h;
+        if(!longestGap.id||h.gapMs>longestGap.gapMs)longestGap=h;
+        host="idle";
+    }
     static const char* label(unsigned id) noexcept{
         switch(id){
         case Begin:return "begin"; case Direction:return "direction";
@@ -61,7 +113,9 @@ struct DeviceTrace {
             fault=reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(vkGetDeviceProcAddr(*d,"vkGetDeviceFaultInfoEXT"));
         return d;
     }
-    void point(VkCommandBuffer cmd,Point p)const noexcept{
+    void point(VkCommandBuffer cmd,Point p)noexcept{
+        if(!requested||!batch)return;
+        current().points|=1u<<p;
         // Opaque 48-bit cookie containing the batch, engine and milestone.
         const uintptr_t key=(uintptr_t(batch)<<16)|(stage<<8)|p;
         if(mark)mark(cmd,reinterpret_cast<const void*>(key));
@@ -69,6 +123,8 @@ struct DeviceTrace {
     void begin(VkCommandBuffer cmd,unsigned engine)noexcept{
         if(!requested)return;
         ++batch;stage=engine;host="record";
+        current()=Sample{};
+        current().id=batch;current().engine=engine;
         point(cmd,Begin);
     }
     void lost(VkDevice device,VkQueue queue,FILE* stream=stderr)noexcept{
@@ -76,6 +132,12 @@ struct DeviceTrace {
         reported=true;
         std::fprintf(stream,"VKCF device lost engine=%u batch=%u submitted=%u completed=%u host=%s checkpoints=%d fault=%d\n",
                      stage,batch,submitted,completed,host,int(read!=nullptr),int(fault!=nullptr));
+        visit([stream](const Sample& h){
+            std::fprintf(stream,"VKCF history batch=%u engine=%u recorded=%x done=%d timed=%d gap_ms=%.3f host_ms=%.3f gpu_ms=%.3f map=%u first=%u rows=%u planes=%u upload=%llu download=%llu blocks=%u pairs=%u\n",
+                h.id,h.engine,h.points,int(h.done),int(h.timed),h.gapMs,h.waitMs,h.gpuMs,h.mapIndex,
+                h.firstRow,h.rows,h.planes,(unsigned long long)h.upload,(unsigned long long)h.download,h.blocks,h.pairs);
+        });
+        std::fflush(stream);
         if(read){
             std::array<VkCheckpointDataNV,16> points{};
             for(auto& p:points)p.sType=VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV;

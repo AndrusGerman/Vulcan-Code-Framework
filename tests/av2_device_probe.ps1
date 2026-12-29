@@ -35,6 +35,7 @@ $settings=@{
     VKCF_AV2_JOINT='1'
     VKCF_AV2_CDEF_ISOLATE="$Isolation"
     VKCF_AV2_DIAGNOSTIC='1'
+    VKCF_AV2_ACTIVITY='1'
     VKCF_AV2_TIMELINE='1'
     VKCF_AV2_ANGLE="$Angle"
     VKCF_AV2_RANK="$Rank"
@@ -83,6 +84,8 @@ try{
        !$p.open_me.frames -or !$trace.batch -or $trace.batch -ne $trace.completed -or
        $trace.submitted -ne $trace.batch -or $trace.device_lost -or $trace.host -ne 'idle' -or
        [bool]$p.host_timing.frame_api -ne [bool]$FrameApi){throw 'Incomplete NVIDIA trace'}
+    Assert-Av2History $p
+    Assert-Av2Gap $p
     Assert-Av2Storage $p 1
     Assert-Av2Contest $p $Policy
     Assert-Av2Rank $p $Rank

@@ -1279,3 +1279,28 @@ El diagnóstico físico se limitó al centro de los primeros 16 cuadros de tip96
 & ./tests/av2_angle.ps1
 & ./tests/av2_cdef_isolation.ps1 -AngleAudit -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
 ```
+
+## 2.99 · Pausas de la cola Vulkan y actividad de SVT
+
+Se añadió una segunda escena de acción UHD al control de calidad de la regla direccional 1. Sobre los primeros 24 cuadros de action240, el flujo AV2 de CPU SIMD ocupó 202 197 bytes y el de la ruta Vulkan con SwiftShader 209 179 (+3,45 %). Se registraron 110 003 descartes y 219 envíos completos. El PSNR pasó de 53,525 a 53,284 dB y el VMAF de 95,227 a 95,246 tras el mapeo a SDR 1080p. AVM verificó los 24 cuadros y la masterización. Esta prueba comprueba calidad y formato. Para medir rendimiento se necesita la RTX física.
+
+Con VKCF_AV2_DIAGNOSTIC se conservan los últimos 16 envíos, el de mayor tiempo hasta la confirmación y el que siguió a la pausa más larga de la cola de búsqueda. Cada entrada incluye las etapas grabadas, la geometría CDEF o la carga de búsqueda conjunta, los bytes transferidos por el mapa y los tiempos de CPU y GPU. Al perder el dispositivo se imprime el historial antes de consultar los diagnósticos del fabricante. Las marcas de grabación indican comandos previstos. Solo la confirmación demuestra que el lote terminó.
+
+Con VKCF_AV2_ACTIVITY se cruza la pausa máxima con las tareas de SVT mediante el mismo reloj monotónico. El intervalo va desde el retorno de la espera anterior hasta el siguiente envío. Se contabilizan por separado la duración de actividad de cada etapa, su tiempo como única etapa activa y la suma entre trabajadores. Las esperas del host se muestran aparte. El validador comprueba que el tiempo exclusivo más los solapamientos y el tiempo sin cubrir reconstruyan la pausa sin sumar dos veces el trabajo paralelo. Las pruebas rechazaron 25 historiales corruptos. Pasaron los cuatro controles unitarios de actividad, almacenamiento, memoria de segmentos y traza.
+
+| RTX 5070 Laptop, 16 cuadros con validación | Envíos | Mayor pausa entre envíos | Mayor tiempo hasta confirmación |
+|---|---:|---:|---:|
+| 1280×720 | 90/90 | 198,41 ms | 2,08 ms |
+| 1920×1088 | 107/107 | 3455,32 ms | 9,36 ms |
+| 1920×1088 con registro de actividad | 107/107 | 1571,98 ms | 3,35 ms |
+
+En ambas pruebas a 1920×1088, la mayor pausa precedió al envío 34, que abre el primer mapa CDEF. Se usó la API por cuadros, preset 5, CRF 132, LP 3, rank17, contest5, angle1, mapa compacto y subida por etapas con lotes de cuatro bandas. Los flujos coincidieron con los 140 940 bytes del control SwiftShader por SHA-256. AVM verificó los 16 cuadros de 10 bits, HDR10 y masterización. No se detectaron incidentes en estas ejecuciones. La variación de tiempos no demuestra una mejora de velocidad.
+
+En la repetición se registraron 4455 intervalos sin pérdidas. De 1571,9845 ms, selección de modos estuvo sola 1522,779 ms, desbloqueo de bordes 44,0753 ms, el solapamiento ocupó 5,1189 ms y quedaron 0,0113 ms sin cubrir. En los 8607,25 ms de actividad total, selección de modos fue la única etapa activa durante 4369,18 ms. Los tiempos de GPU sumaron 48,93 ms y desde envío hasta confirmación 82,84 ms. Las tareas medidas pueden incluir esperas y no acreditan ocupación física del procesador.
+
+La prioridad es identificar el trabajo de selección de modos anterior al primer mapa. Sigue pendiente explicar la pérdida del dispositivo durante el séptimo cuadro de la sonda UHD anterior. Las pruebas de menor resolución no acreditan estabilidad en UHD.
+
+```powershell
+ctest --test-dir build -R '^av2_(activity|picture_storage|segment_memory|device_trace)$' --output-on-failure -j 1
+& ./tests/av2_history.ps1
+```

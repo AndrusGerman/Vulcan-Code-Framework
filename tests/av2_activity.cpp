@@ -26,6 +26,14 @@ int main(){
         std::cerr<<report.dump(2)<<'\n';
         return 2;
     }
+    const auto gap=trace.report(5*ms,12*ms).at("longest_queue_gap");
+    const auto& parts=gap.at("areas");
+    if(gap.at("ms")!=7||gap.at("uncovered_ms")!=0||gap.at("overlap_ms")!=4||
+       parts.at("mode_decision").at("wall_ms")!=5||parts.at("mode_decision").at("worker_ms")!=8||
+       parts.at("mode_decision").at("alone_ms")!=1||parts.at("cdef").at("alone_ms")!=2||
+       parts.contains("submit_fence"))return 5;
+    if(trace.report(12*ms,17*ms).at("longest_queue_gap").at("uncovered_ms")!=5)return 6;
+    if(trace.report(5*ms,5*ms).contains("longest_queue_gap"))return 7;
     trace.record(1,5,4);
     trace.record(Activity::fenceWait+1,4,6);
     trace.record(11,10*ms,13*ms);

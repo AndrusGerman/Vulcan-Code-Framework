@@ -509,7 +509,12 @@ struct Session {
                 j["pools"][names[i]]={{"count",pool[i].count},{"commit",pool[i].commit}};
         }
         if(failures)j["first_failure"]=firstFailure;
-        if(activity)j["activity"]=activity->report();
+        if(activity){
+            if(field&&field->engine.trace.requested){
+                const auto& gap=field->engine.trace.longestGap;
+                j["activity"]=activity->report(gap.gapBegin,gap.gapEnd);
+            }else j["activity"]=activity->report();
+        }
         if(rate)j["rate_trace"]=rate->report();
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         for(unsigned i=0;i<9;i++)j["stages"][av2::Activity::stageName(i)]=stage[4+i].dump();
@@ -721,6 +726,21 @@ struct Session {
             if(g.trace.requested)j["device_trace"]={{"checkpoints",bool(g.trace.read)},
                 {"fault",bool(g.trace.fault)},{"batch",g.trace.batch},{"submitted",g.trace.submitted},
                 {"completed",g.trace.completed},{"host",g.trace.host},{"device_lost",g.trace.reported}};
+            if(g.trace.requested){
+                auto sample=[](const compute::DeviceTrace::Sample& h){
+                    return Json{{"batch",h.id},{"engine",h.engine},{"recorded_mask",h.points},
+                        {"complete",h.done},{"timed",h.timed},{"gap_ms",h.gapMs},
+                        {"submit_to_fence_ms",h.waitMs},{"gpu_ms",h.gpuMs},
+                        {"map",h.mapIndex},{"first_row",h.firstRow},{"rows",h.rows},{"planes",h.planes},
+                        {"upload_bytes",h.upload},{"readback_bytes",h.download},
+                        {"joint_blocks",h.blocks},{"joint_pairs",h.pairs}};
+                };
+                auto& trace=j["device_trace"];
+                trace["recent"]=Json::array();
+                g.trace.visit([&](const auto& h){trace["recent"].push_back(sample(h));});
+                if(g.trace.slowest.id)trace["slowest_fence"]=sample(g.trace.slowest);
+                if(g.trace.longestGap.id)trace["longest_gap"]=sample(g.trace.longestGap);
+            }
             if(g.timestamps){
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;

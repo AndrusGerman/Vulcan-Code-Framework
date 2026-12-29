@@ -26,6 +26,7 @@ struct Joint {
         cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::Cdef);
         g.trace.point(cmd,compute::DeviceTrace::Joint);
+        g.trace.jointWork(blocks,ny*nu);
         auto cp=vk::PipelineBindPoint::eCompute;
         cmd.bindPipeline(cp,*pipe);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);

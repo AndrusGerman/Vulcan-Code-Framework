@@ -84,6 +84,7 @@ try{
         $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
         Assert-Av2Contest $p $policy
         Assert-Av2CdefBatch $p $FusedBatch ([int][bool]$Stage) ([int][bool]$Compact)
+        Assert-Av2History $p
         $trace=$p.device_trace
         if(!$trace.batch -or $trace.batch -ne $trace.submitted -or $trace.batch -ne $trace.completed -or
            $trace.device_lost -or $trace.host -ne 'idle'){throw "Trace mismatch in $case"}

@@ -180,14 +180,17 @@ struct Search {
         device->resetFences(*fence);
         vk::SubmitInfo submit(0,nullptr,nullptr,1,&cb);
         using Clock=std::chrono::steady_clock;
-        auto started=(timing||observeWait)?Clock::now():Clock::time_point{};
-        if(trace.requested)trace.host="submit";
+        auto started=(timing||observeWait||trace.requested)?Clock::now():Clock::time_point{};
+        if(trace.requested)trace.starting(std::chrono::duration_cast<std::chrono::nanoseconds>(started.time_since_epoch()).count());
         queue.submit(submit,*fence);
         if(trace.requested){trace.submitted=trace.batch;trace.host="wait";}
         if(device->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
             throw std::runtime_error("search fence");
         if(trace.requested){trace.completed=trace.batch;trace.host="timestamp";}
-        auto completed=(timing||observeWait)?Clock::now():Clock::time_point{};
+        auto completed=(timing||observeWait||trace.requested)?Clock::now():Clock::time_point{};
+        double traceGpuMs=0;
+        if(trace.requested)trace.ended(std::chrono::duration_cast<std::chrono::nanoseconds>(completed.time_since_epoch()).count(),
+                                       std::chrono::duration<double,std::milli>(completed-started).count());
         if(observeWait){
             using Ns=std::chrono::nanoseconds;
             observeWait(waitOwner,std::chrono::duration_cast<Ns>(started.time_since_epoch()).count(),
@@ -201,12 +204,13 @@ struct Search {
             if(result!=vk::Result::eSuccess)throw std::runtime_error("Vulkan timestamp read");
             const uint64_t mask=timestampBits==64 ? UINT64_MAX : (uint64_t(1)<<timestampBits)-1;
             const double ms=double((values[1]-values[0])&mask)*nsPerTick/1e6;
+            traceGpuMs=ms;
             auto& item=times[activeTimer];
             ++item.samples;item.gpuMs+=ms;item.submitMs+=waited;
             if(ms>item.maxMs)item.maxMs=ms;
             activeTimer=StageCount;
         }
-        if(trace.requested)trace.host="idle";
+        if(trace.requested)trace.finishSample(timing,traceGpuMs);
     }catch(const vk::DeviceLostError&){
         trace.lost(*device,queue);
         throw;

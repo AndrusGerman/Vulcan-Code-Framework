@@ -11,6 +11,80 @@ function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
         throw 'Incomplete direct frame profile'
     }
 }
+function Assert-Av2Gap($Profile){
+    $activity=$Profile.activity
+    $gap=$activity.longest_queue_gap
+    $epsilon=0.000001
+    if($null -eq $activity.dropped -or $activity.dropped -or $activity.intervals -lt 1 -or
+       !$gap -or !$gap.areas -or $gap.ms -le 0 -or
+       [math]::Abs($gap.ms-$Profile.device_trace.longest_gap.gap_ms) -gt $epsilon){
+        throw 'Incomplete activity coverage'
+    }
+    foreach($time in $gap.ms,$gap.uncovered_ms,$gap.overlap_ms){
+        if($null -eq $time -or ![double]::IsFinite($time) -or $time -lt 0){throw 'Invalid gap time'}
+    }
+    $covered=$gap.overlap_ms+$gap.uncovered_ms
+    $shared=0.0
+    foreach($item in $gap.areas.psobject.Properties){
+        $row=$item.Value
+        foreach($time in $row.wall_ms,$row.worker_ms){
+            if($null -eq $time -or ![double]::IsFinite($time) -or $time -le 0){throw 'Invalid stage time'}
+        }
+        if($row.wall_ms -gt $gap.ms+$epsilon -or $row.worker_ms+$epsilon -lt $row.wall_ms){
+            throw 'Stage outside gap'
+        }
+        if($item.Name -in 'lock_wait','submit_fence'){continue}
+        if($null -eq $row.alone_ms -or ![double]::IsFinite($row.alone_ms) -or $row.alone_ms -lt 0 -or
+           $row.alone_ms -gt $row.wall_ms+$epsilon -or $row.wall_ms-$row.alone_ms -gt $gap.overlap_ms+$epsilon){
+            throw 'Invalid exclusive stage time'
+        }
+        $covered+=$row.alone_ms
+        $shared+=$row.wall_ms-$row.alone_ms
+    }
+    if([math]::Abs($covered-$gap.ms) -gt $epsilon -or $shared+$epsilon -lt 2*$gap.overlap_ms){
+        throw 'Invalid gap accounting'
+    }
+}
+function Assert-Av2History($Profile){
+    $t=$Profile.device_trace
+    if(!$t.batch -or $t.batch -ne $t.completed -or $t.submitted -ne $t.completed -or
+       $t.device_lost -or $t.host -ne 'idle' -or $t.recent.Count -ne [math]::Min(16,[int]$t.batch)){
+        throw 'Incomplete device history'
+    }
+    $id=$t.batch-$t.recent.Count
+    foreach($sample in $t.recent){
+        $id++
+        if($sample.batch -ne $id){throw 'Nonconsecutive queue history'}
+    }
+    foreach($s in @($t.recent)+@($t.slowest_fence,$t.longest_gap)){
+        foreach($v in $s.engine,$s.batch,$s.recorded_mask,$s.map,$s.first_row,$s.rows,$s.planes,
+                       $s.upload_bytes,$s.readback_bytes,$s.joint_blocks,$s.joint_pairs){
+            if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw 'Invalid device history counter'}
+        }
+        if($s.complete -isnot [bool] -or $s.timed -isnot [bool]){throw 'Invalid device history state'}
+        if(!$s.complete -or !$s.timed -or $s.batch -lt 1 -or $s.batch -gt $t.batch -or
+           ($s.recorded_mask -band 130) -ne 130 -or $s.engine -lt 0 -or $s.engine -gt 8){
+            throw 'Unfinished device sample'
+        }
+        foreach($time in $s.gap_ms,$s.submit_to_fence_ms,$s.gpu_ms){
+            if($null -eq $time -or ![double]::IsFinite($time) -or $time -lt 0){throw 'Invalid queue time'}
+        }
+        if($s.gap_ms -gt $t.longest_gap.gap_ms -or $s.submit_to_fence_ms -gt $t.slowest_fence.submit_to_fence_ms){
+            throw 'Invalid queue maximum'
+        }
+        if($s.map){
+            if($s.engine -ne 4 -or $s.rows -lt 1 -or $s.first_row -lt 0 -or $s.planes -notin 1,2,3 -or
+               $s.joint_pairs -or $s.joint_blocks -or !($s.recorded_mask -band 260) -or
+               [bool]$s.upload_bytes -ne [bool]($s.recorded_mask -band 512) -or
+               [bool]$s.readback_bytes -ne [bool]($s.recorded_mask -band 32) -or
+               ($s.upload_bytes -and $s.first_row)){throw 'Incomplete CDEF map history'}
+        }elseif($s.recorded_mask -band 64){
+            if($s.engine -ne 4 -or $s.joint_pairs -lt 1 -or $s.joint_pairs -gt 1024 -or
+               $s.joint_blocks -lt 1 -or $s.joint_blocks -gt 4096){throw 'Incomplete joint history'}
+        }elseif($s.engine -eq 4 -or $s.joint_pairs -or $s.joint_blocks -or $s.upload_bytes -or $s.readback_bytes -or $s.rows -or
+                ($s.recorded_mask -band 804)){throw 'Mixed device history'}
+    }
+}
 function Assert-Av2JointRounds($j){
     if(!$j){return}
     # Older binaries predate the GPU convergence counter.

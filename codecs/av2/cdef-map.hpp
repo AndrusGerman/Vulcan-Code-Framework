@@ -207,6 +207,8 @@ struct CdefMap {
                 cmd.copyBuffer(*output,pixelCapacity?*readback.buf:*g.output.buf,1,&region);
                 phase="last_band_and_copy";
             }
+            g.trace.mapWork(copies+1,first,count,chroma?3u:trial?2u:1u,
+                            pixelCapacity&&!first?size:0u,copy?bytes:0u);
             g.finish(copy);
             if(pixelCapacity&&!first){++uploads;uploadedBytes+=size;}
             if(copy){++copies;copiedBytes+=bytes;denseBytes+=dense;}
