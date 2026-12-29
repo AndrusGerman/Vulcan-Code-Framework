@@ -182,6 +182,8 @@ VKCF_ME unsigned vkcf_tx_policy(void*);
 VKCF_ME void vkcf_tx_result(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_seed_policy(void*);
 VKCF_ME void vkcf_seed_record(void*,unsigned,unsigned,unsigned,const unsigned*,unsigned,uint64_t);
+VKCF_ME unsigned vkcf_finish_policy(void*);
+VKCF_ME void vkcf_finish_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_stop_policy(void*);
 VKCF_ME void vkcf_stop_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_early_policy(void*);

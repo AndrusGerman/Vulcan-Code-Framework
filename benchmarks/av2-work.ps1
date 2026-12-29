@@ -3,6 +3,7 @@
 # Profiles require VKCF_AV2_DETAIL=1. Each directory contains clip.mkv.
 param([Parameter(Mandatory)][string]$Baseline,
       [Parameter(Mandatory)][string[]]$Candidates,
+      [switch]$Final,
       [string]$FFmpeg="$PSScriptRoot/../ffmpeg/bin/ffmpeg.exe")
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-review.ps1"
@@ -38,6 +39,12 @@ foreach($file in @($Baseline)+$Candidates){
     $seed=[int]$p.seed_gpu.mode
     Assert-Av2Seed $p $seed
     $audit=($policy -gt 0 -and $policy%2 -eq 0) -or ($seed -in 2,4,6)
+    $finalMode=[int]$p.final_gpu.mode
+    Assert-Av2Final $p $finalMode
+    if($Final){
+        if($policy -ne 9 -or $p.key_angle_gpu.mode -ne 3 -or $seed){throw 'Finalist comparison requires key3 and stop9'}
+        $audit=$finalMode -in 2,4
+    }elseif($finalMode){throw 'Use -Final with a stop9 control'}
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
     $rd=$p.decisions.pd1.inter_picture.psobject.Properties.Value
@@ -55,14 +62,28 @@ foreach($file in @($Baseline)+$Candidates){
        $entry.warpedPixels -gt $entry.pixels){throw 'Invalid motion counts'}
     if($policy -ge 5){
         $entry.excluded=Get-WorkCount $p.stop_gpu.classes excluded
-        if($audit){
+        if($audit -and !$Final){
             $entry.missed=Get-WorkCount $p.stop_gpu.classes missed
             $entry.rejected=Get-WorkCount $p.stop_gpu.classes rejected
             $entry.excludedWorkerMs=($p.stop_gpu.classes|Measure-Object excluded_worker_ms -Sum).Sum
         }
     }
+    if($Final){
+        $entry.finalMode=$finalMode
+        if($finalMode){
+            $layers=$p.final_gpu.layers
+            $entry.eligible=Get-WorkCount $layers eligible
+            $entry.votes=Get-WorkCount $layers votes
+            $entry.removed=Get-WorkCount $layers removed
+            if($entry.eligible -gt $entry.blocks){throw 'Too many block decisions'}
+            if($audit){
+                $entry.changed=Get-WorkCount $layers changed
+                $entry.workerMs=($layers|Measure-Object worker_ms -Sum).Sum
+            }
+        }elseif($control){throw 'Missing final policy on candidate'}
+    }
     if(!$control){
-        if($policy -or $seed){throw 'Select a baseline with seed and stop disabled'}
+        if($finalMode -or (!$Final -and ($policy -or $seed))){throw 'Select a baseline with the tested policy disabled'}
         $control=$entry
         $reference=$hash
     }

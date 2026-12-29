@@ -51,11 +51,17 @@ if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagn
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
 $direct=0
-if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579])?)-direct1$'){
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579](?:-final[13])?)?)-direct1$'){
     $runMode=$Matches[1]
     $direct=1
 }
 Assert-Av2Direct $gpu $direct
+$finalMode=0
+if($runMode -match '^(.+-rank17-contest5-angle1-key3-stop9)-final([13])$'){
+    $runMode=$Matches[1]
+    $finalMode=[int]$Matches[2]
+}
+Assert-Av2Final $gpu $finalMode
 $stopMode=0
 if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13579])$'){
     $runMode=$Matches[1]
@@ -180,6 +186,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_STAGE=([int]$gpu.cdef_gpu.staged+[int]$gpu.cdef_gpu.streamed)
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_CDEF_DIRECT=$direct
+    VKCF_AV2_FINAL=$finalMode
     VKCF_AV2_STOP=$stopMode
     VKCF_AV2_SEED=$seedMode
     VKCF_AV2_EARLY_REF=$earlyMode
@@ -241,6 +248,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2WorkerStorage $p $settings.VKCF_AV2_WORKER_STORAGE
     Assert-Av2MiLayout $p $settings.VKCF_AV2_MI_LAYOUT
     Assert-Av2Direct $p $direct
+    Assert-Av2Final $p $finalMode
     Assert-Av2Stop $p $stopMode
     Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode

@@ -64,9 +64,15 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorDirect=$env:VKCF_AV2_CDEF_DIRECT
         $direct=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579])?)-direct1$'){
+        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579](?:-final[13])?)?)-direct1$'){
             $mode=$Matches[1]
             $direct=1
+        }
+        $priorFinal=$env:VKCF_AV2_FINAL
+        $finalMode=0
+        if($mode -match '^(.+-rank17-contest5-angle1-key3-stop9)-final([1-4])$'){
+            $mode=$Matches[1]
+            $finalMode=[int]$Matches[2]
         }
         $priorStop=$env:VKCF_AV2_STOP
         $stopMode=0
@@ -274,6 +280,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_FINAL="$finalMode"
             $env:VKCF_AV2_STOP="$stopMode"
             $env:VKCF_AV2_CDEF_DIRECT="$direct"
             $env:VKCF_AV2_SEED="$seedMode"
@@ -318,8 +325,17 @@ for($round=0;$round -lt $Rounds;$round++){
             $gopArgs=if($MiniGop16){@('--mini-gop','16')}else{@()}
             & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil @gopArgs @frameArgs *> "$prefix.log"
             $watch.Stop()
-            if($LASTEXITCODE){throw "Encode $prefix"}
+            if($LASTEXITCODE){
+                $rc=$LASTEXITCODE
+                $clockGuard.Dispose()
+                [pscustomobject]@{mode=$label;round=$round;exitCode=$rc;hex=('0x{0:X8}' -f $rc)
+                    elapsedMs=$watch.ElapsedMilliseconds;clock=$clockGuard} |
+                    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$prefix.failed.json"
+                $clockGuard=$null
+                throw "Encode $prefix ($rc)"
+            }
         }finally{
+            $env:VKCF_AV2_FINAL=$priorFinal
             $env:VKCF_AV2_STOP=$priorStop
             $env:VKCF_AV2_CDEF_DIRECT=$priorDirect
             $env:VKCF_AV2_SEED=$priorSeed
@@ -439,6 +455,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         Assert-Av2Angle $p $angleMode
         Assert-Av2KeyAngle $p $keyAngleMode
+        Assert-Av2Final $p $finalMode
         Assert-Av2Stop $p $stopMode
         Assert-Av2Direct $p $direct
         Assert-Av2Seed $p $seedMode
@@ -805,6 +822,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefFused=[int]$p.cdef_gpu.fused_batch;cdefBands=[long]$p.cdef_gpu.bands;cdefDispatches=[long]$p.cdef_gpu.dispatches
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
+            finalMode=$finalMode;finalQuadrants=[long]$p.final_gpu.quadrants
             stopMode=$stopMode;stopQuadrants=[long]$p.stop_gpu.quadrants
             directMode=$direct;directBytes=[long]$p.cdef_view.host_copy_bytes_saved
             seedMode=$seedMode;seedRoots=[long]$p.seed_gpu.roots

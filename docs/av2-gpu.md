@@ -1823,3 +1823,40 @@ Ambas variantes híbridas dieron la misma huella SHA-256. AVM decodificó los 96
 La variante más rápida registró un uso de toda la RTX del 4 % de media, un 38 % de pico y 632 MiB máximos, frente al 5,28 %, 66 % y 652 MiB con CDEF directo. El margen mínimo de memoria comprometida del sistema bajó a 961 MiB en la ruta más rápida. El control CPU registró 0 % de GPU con cobertura válida del 95,97 %. CDEF directo evitó 2 836 684 800 bytes de copias de CPU pero la selección de modos estuvo activa 34,03 s frente a 31,40 s en la otra ejecución. Esta serie no aísla el efecto de CDEF ni el de la memoria sobre la velocidad. También cambió el mecanismo de entrega de fotogramas respecto de la comparación de 3.08.
 
 En la ejecución de 55,421 s el intervalo instrumentado fue de 52,654 s. La selección de modos estuvo activa durante el 59,64 % de ese intervalo y fue la única etapa registrada durante 15,93 s. Las esperas de GPU fuera de selección de modos ocuparon 2,79 s. Para llegar al doble de velocidad faltaba reducir 13,36 s. La serie no pasa el umbral de 2×, ni el mínimo de 60 segundos por pasada, ni la exigencia de repetición. Se mantiene la conversión completa de Shang-Chi pendiente.
+
+## 3.11 · Votos de Vulkan para el refinamiento de modos inter
+
+`VKCF_AV2_FINAL` está desactivado por defecto. Requiere la variante dual-flujo con `rank17-contest5-angle1-key3-stop9` sin revisión. Los sufijos `-final1` y `-final3` aplican la política estricta o amplia. `-final2` y `-final4` solo auditan las propuestas y requieren el control sin sufijo en la misma serie. El banco no admite una auditoría como candidata a producción.
+
+La búsqueda ya calcula los SAD de 32 × 32 y de sus cuatro subdivisiones de 16 × 16 para hasta siete referencias. El shader aprovecha esos datos y compara el coste por referencia con el mínimo del cuadrante y con la suma de los mejores costes de sus hijos. Empaqueta cuatro máscaras en una palabra de 32 bits por región de 64 × 64 en el área 11 del mapa. Se copia una palabra adicional por región sin nuevos envíos. En auditoría, C++ reconstruye las máscaras y cuenta las discrepancias. Los ensayos sintéticos con SwiftShader y validación de sincronización cubrieron ambas políticas y el control. La prueba de perfiles rechazó 84 inconsistencias.
+
+En PD1, SVT conserva la búsqueda rápida MDS0 con las referencias reconstruidas. Solo se considera un ganador de traslación simple, en bloques de al menos 16 × 16, con varios supervivientes y refinamiento habilitado. La política estricta requiere apoyo en todos los cuadrantes para todas sus referencias, margen de coste del 25 % truncado, distorsión rápida de luma por píxel de hasta 64 y capa temporal ≥2 o superior del GOP. La amplia acepta una referencia común a todos los cuadrantes, margen truncado del 6,25 %, distorsión hasta 256 y capa ≥1 o superior del GOP. Los empates siguen el camino habitual. En modo activo se conserva un superviviente y se omite MDS1. La evaluación final y la reconstrucción siguen en SVT. La auditoría comprueba la identidad del candidato ganador. La identidad por sí sola no garantiza que sus parámetros permanezcan inalterados.
+
+### Verificación de la política amplia
+
+Fragmento 4K HDR10 de 16 fotogramas, preset 5, CRF 132, LP 3, CDEF directo. La auditoría verificó 122 400 cuadrantes en 15 imágenes inter sin diferencias de máscara. Reprodujo los 297 607 bytes del control. De 15 405 bloques elegibles propuso 2 659 atajos. En 798 de esos casos (30,01 %) SVT terminó seleccionando otro candidato. Los 152,19 ms acumulados por los trabajadores tras esos votos incluyen cálculo que sigue siendo necesario y no representan ahorro de tiempo de pared.
+
+| Ruta | Bloques inter PD1 | Evaluaciones finales | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control y auditoría | 49 734 | 56 631 | 297 607 | 97,8880 | 50,701 dB |
+| Activa | 50 252 | 56 993 | 298 472 | 97,8790 | 50,703 dB |
+
+La política activa retiró 3 789 candidatos intermedios en 2 704 bloques, pero la trayectoria de particiones cambió y hubo 362 evaluaciones finales adicionales. La RTX 5070 Laptop completó 420 de 420 lotes con un máximo de 16,30 ms GPU por lote y reprodujo el SHA-256 de SwiftShader. AVM verificó los 16 fotogramas, BT.2020, PQ, rango limitado, 10 bits y MDCV sin errores.
+
+### Serie de 96 fotogramas
+
+El primer intento `loop311-96` terminó con error en CPU antes de publicar el perfil. El IVF temporal coincide por SHA-256 con el control de 3.10. Se excluyó la pasada completa. El banco ahora registra código de salida, reloj y memoria en `*.failed.json` para los errores del codificador. El registro de SVT indica el índice interno 180 asociado al CRF 132 solicitado y al desplazamiento de 48 por profundidad de 10 bits.
+
+Repetición `loop311b-96` sobre `tip96.mkv`, 3840 × 2160, LP 0, preset 5, CRF 132, GOP normal, API de fotogramas y política de energía sin cambios. Los tiempos incluyen inicialización, excluyen la espera de memoria previa y corresponden a una sola ronda.
+
+| Ruta | Segundos | fps | Ventaja en fps | Bytes de vídeo | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 80,847 | 1,187 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan stop9 | 45,008 | 2,133 | +79,63 % | 1 092 716 | 96,684 | 52,425 dB |
+| Vulkan stop9-final3 | 47,985 | 2,001 | +68,48 % | 1 093 203 | 96,728 | 52,427 dB |
+
+AVM decodificó ambas salidas híbridas completas sin errores, con CICP 9/16/9, 10 bits, rango limitado y un MDCV con los valores de origen. CPU y stop9 conservaron las huellas de 3.01 y 3.10 respectivamente. La ruta stop9 creció un 4,28 % y perdió 0,542 puntos VMAF respecto de CPU. La variante final3 creció un 4,32 % y perdió 0,498 puntos. VMAF se midió tras el mapeo tonal a SDR 1080p, sin evaluar la percepción en HDR nativo.
+
+En 95 imágenes inter la variante amplia aplicó 7 644 atajos de 73 295 oportunidades y retiró 10 605 candidatos intermedios. El tiempo con selección de modos activa pasó de 23,85 a 27,67 s, y su tiempo sin solapamiento con otras etapas registradas pasó de 11,57 a 13,54 s. El tiempo GPU registrado bajó de 2,23 a 2,10 s. El uso medio y máximo de la tarjeta completa fue del 6,14 % y 48 % con stop9 (954 MiB máximos), y del 9,16 % y 50 % con final3 (1 054 MiB máximos).
+
+**Resultado orientativo.** El codificador CPU informó cero regiones GPU pero el uso medio global de la tarjeta fue del 9,73 %, por encima del 5 % permitido. Faltan repeticiones, las pasadas híbridas duraron menos de 60 s y ninguna alcanzó 2×. Los 45,008 s de stop9 aún exceden en 4,585 s la mitad del tiempo CPU. No se atribuye a la nueva regla una mejora frente a la serie de 3.10. Se conserva stop9 como referencia híbrida y final3 queda experimental. La siguiente medición debe centrarse en los costes de predicción anteriores al refinamiento y en evitar generar predicciones repetidas. La conversión de Shang-Chi sigue pendiente.

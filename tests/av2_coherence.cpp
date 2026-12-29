@@ -253,6 +253,20 @@ int main(){
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
     }
+    for(unsigned policy:{2u,4u}){
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,9,0,policy);
+        unsigned supported=0;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
+            const unsigned value=out[tc+11*nt+y*tx+x];
+            if(value!=OpenMe::finishMask(tm.block(x,y),7,policy==4)||(value&0x80808080u))return 80;
+            supported+=value!=0;
+            if(out[tc+12*nt+y*tx+x]!=OpenMe::translationMask(tm.block(x,y),7,true,true))return 81;
+        }
+        if(!supported||OpenMe::finishMask(nullptr,7,true))return 82;
+        std::printf("Final policy=%u tiles=%u supported=%u\n",policy,nt,supported);
+    }
     for(unsigned policy:{6u,8u,10u}){
         std::fill(out.begin(),out.end(),~0u);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,

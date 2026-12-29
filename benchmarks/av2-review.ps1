@@ -242,7 +242,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|final[24]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -373,6 +373,35 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
         $total+=$l.excluded
     }
     if(!$total){throw 'Unused angular shortcut'}
+}
+function Assert-Av2Final($Profile,[ValidateRange(0,4)][int]$Mode){
+    $f=$Profile.final_gpu
+    if(!$Mode){
+        if($null -ne $f){throw 'Unexpected final refinement policy'}
+        return
+    }
+    foreach($key in 'mode','frames','quadrants','checked','errors'){
+        if(($f.$key -isnot [int] -and $f.$key -isnot [long]) -or $f.$key -lt 0){throw "Invalid final counter $key"}
+    }
+    if($f.mode -ne $Mode -or $Profile.stop_gpu.mode -ne 9 -or $Profile.key_angle_gpu.mode -ne 3 -or
+       !$f.frames -or $f.frames -ne $Profile.stop_gpu.frames -or $f.errors -or
+       !$f.quadrants -or $f.quadrants -ne $Profile.stop_gpu.quadrants -or
+       $f.checked -ne [int]($Mode%2 -eq 0)*$f.quadrants -or $f.layers.Count -ne 8){
+        throw 'Incomplete final refinement coverage'
+    }
+    $votes=0L
+    foreach($l in $f.layers){
+        foreach($key in 'eligible','votes','removed','changed'){
+            if(($l.$key -isnot [int] -and $l.$key -isnot [long]) -or $l.$key -lt 0){throw "Invalid final layer $key"}
+        }
+        $ms=$l.worker_ms
+        if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
+           $l.votes -gt $l.eligible -or $l.removed -lt $l.votes -or $l.removed -gt 512L*$l.votes -or
+           $l.changed -gt $l.votes -or (!$l.votes -and $ms) -or ($Mode%2 -and ($ms -or $l.changed)) -or
+           (!($Mode%2) -and $l.votes -and !$ms)){throw 'Invalid final refinement counts'}
+        $votes+=$l.votes
+    }
+    if(!$votes){throw 'No final refinement opportunity'}
 }
 function Assert-Av2Stop($Profile,[ValidateRange(0,10)][int]$Mode){
     $s=$Profile.stop_gpu

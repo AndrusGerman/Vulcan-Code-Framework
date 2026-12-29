@@ -9,6 +9,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateSet(5,7,9)][int]$Policy=5,
       [ValidateRange(0,18)][int]$Rank=0,
       [ValidateRange(0,10)][int]$StopMode=0,
+      [ValidateRange(0,4)][int]$FinalMode=0,
       [switch]$FrameStorage,
       [switch]$WorkerStorage,
       [ValidateRange(0,2)][int]$MiLayout=0,
@@ -47,6 +48,7 @@ $settings=@{
     VKCF_AV2_DIAGNOSTIC='1'
     VKCF_AV2_ACTIVITY='1'
     VKCF_AV2_TIMELINE='1'
+    VKCF_AV2_FINAL="$FinalMode"
     VKCF_AV2_STOP="$StopMode"
     VKCF_AV2_CDEF_DIRECT="$([int][bool]$Direct)"
     VKCF_AV2_SEED="$SeedMode"
@@ -111,6 +113,7 @@ try{
     Assert-Av2Contest $p $Policy
     Assert-Av2Rank $p $Rank
     Assert-Av2Angle $p $Angle
+    Assert-Av2Final $p $FinalMode
     Assert-Av2Stop $p $StopMode
     Assert-Av2Direct $p ([int][bool]$Direct)
     Assert-Av2Seed $p $SeedMode
