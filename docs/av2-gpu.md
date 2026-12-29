@@ -841,3 +841,46 @@ audit281-uhd utilizó tip96 con 15 filas de CDEF, DIP6 y VKCF_AV2_DETAIL=1. La s
 La selección inicial acumuló 33 316,95 ms de trabajadores. Los bloques de más de 1024 píxeles concentraron 25 889,96 ms (77,71 %). Entre las predicciones de una referencia, el grupo de movimiento deformado y otros modos complejos consumió 4891 ms y SVT descartó 700 750 de 797 251 candidatos al realizar la selección inicial. Las predicciones compuestas acumularon 7724 ms. Se priorizarán las decisiones sobre bloques grandes. DIP permanece desactivado en el perfil de conversión.
 
 Pasaron 15 pruebas de CTest, la validación de sincronización de Khronos, spirv-val y la comprobación de 18 perfiles manipulados. Las pruebas sintéticas usan matrices independientes, empates, rectángulos, bordes, relleno y centinelas de memoria.
+
+
+## 2.82. Comparación de pares a medio píxel en Vulkan
+
+Los modos de prueba -rank9 a -rank12 reutilizan la palabra reservada a la clasificación de referencias. La GPU lee los vectores que eligió el análisis de movimiento después de una barrera de escritura a lectura. Interpola 256 muestras por referencia, comparte los resultados entre los hilos y contrasta hasta 21 medias de dos referencias con los predictores individuales. Se añade un despacho dentro del mismo envío. No se transfieren predicciones a la CPU ni se reserva memoria adicional para mapas.
+
+Las regiones parciales y las de una sola referencia producen una máscara vacía. La regla exige un SAD individual mínimo de hasta 1536 en la región y unanimidad de todas las regiones cubiertas por el bloque. Se consideran bloques de más de 1024 píxeles con lados de al menos 16, candidatos de traslación compuesta en las clases inter 1 y 2 y al menos un superviviente previo de la clase. Se conservan TIP y skip. Se usan los píxeles originales del preanálisis, con precisión de 8 bits. La elección final de SVT usa referencias reconstruidas y costes de señalización.
+
+| Ejecución | Auditoría | Condición del descarte propuesto |
+| --- | --- | --- |
+| -rank9 | -rank10 | El coste supera al mejor de los dos individuales y al mejor par en más del 12,5 % más 32. Cada componente de ambos vectores está a un píxel o menos del previsto. |
+| -rank11 | -rank12 | El coste iguala o supera al mejor de los dos individuales y supera al mejor par en más del 6,25 % más 16. Se admite cualquier distancia entre vectores. |
+
+En las auditorías el código escalar recalcula la máscara desde los planos y los vectores publicados. La identidad SHA-256 se compara con el mismo perfil sin el filtro. VKCF_AV2_DETAIL permite separar el tiempo de predicción compuesta entre skip, refinamiento de movimiento, otros movimientos, flujo óptico diferido y traslación fraccionaria o entera. La fila rank_proposed representa un subconjunto y se excluye de la suma.
+
+### Auditoría rank12 en tip96
+
+Se verificaron 193 800 regiones de 95 imágenes inter sin discrepancias. El vídeo coincidió con TPL7 de loop280-uhd. La auditoría de las selecciones iniciales de PD1 encontró los siguientes resultados sobre 1 167 989 candidatos compuestos.
+
+| Coincidencia con el vector GPU | Propuestas de exclusión | Descartados por SVT en la primera selección | Ganadores de bloque |
+| --- | ---: | ---: | ---: |
+| Cercano | 83 | 46 | 2 |
+| Distante | 18 346 | 12 401 | 904 |
+| Cercano con refinamiento | 31 | 22 | 0 |
+| Distante con refinamiento | 13 492 | 9 979 | 694 |
+| Total | 31 952 | 22 448 | 1600 |
+
+Los candidatos señalados acumularon 421,87 ms de trabajadores, el 0,51 % de los 82 772,27 ms de decisiones PD1 inter. El 5,01 % de las propuestas ganó su bloque, que aún puede perder en el árbol definitivo. La fase de predicción de los 192 451 compuestos con refinamiento y sin skip consumió 3688,51 de los 7177,06 ms de predicción compuesta. Se distingue así el coste de refinemv del coste de evaluar pares. Las cifras de trabajadores pueden solaparse, por lo que no equivalen a segundos ahorrados en la conversión.
+
+
+### Comparación 4K de la versión 2.82
+
+El ensayo loop282-uhd usó tip96, preset 5, CRF 132, LP automático, CDEF en grupos de 15 filas y el perfil Silent. Se hizo una ronda secuencial con la misma compilación y los mismos 96 fotogramas. La columna de VMAF corresponde al mapeo a SDR de 1080p.
+
+| Ruta | Tiempo (s) | fps | Ventaja frente a CPU | Bytes | VMAF | PSNR (dB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU AVX-512 ICL | 86,449 | 1,110 | Referencia | 1 047 377 | 97,206 | 52,205 |
+| Vulkan y CPU, TPL7 | 54,629 | 1,757 | +58,25 % | 1 073 228 | 96,644 | 51,697 |
+| TPL7 con rank11 | 56,022 | 1,714 | +54,31 % | 1 076 710 | 96,679 | 51,693 |
+
+El perfil habitual redujo el tiempo en el 36,81 % y requeriría otros 11,405 s de ahorro para duplicar los fps de esta CPU. La RTX registró 3,75 % de uso medio con pico del 35 % en 104 muestras. Rank11 omitió 32 162 candidatos y tardó 1,393 s más. Registró 5,14 % medio y 50 % de pico en 109 muestras. Ambos perfiles llegaron a 448 MiB según la telemetría del dispositivo. El control CPU registró 0 % en las 36 de 95 muestras disponibles. Los tiempos GPU de la búsqueda abierta fueron 347,90 ms con TPL7 y 427,62 ms con rank11.
+
+El verificador independiente decodificó 96 imágenes por salida sin errores y confirmó CICP 9/16/9, rango limitado, 10 bits y un mensaje MDCV coincidente por vídeo. La validación de sincronización de Khronos y las 15 pruebas de CTest pasaron. Las pruebas de datos rechazaron 40 perfiles inconsistentes. El perfilador se consulta con benchmarks/av2-md.ps1 -Compound -Profile y las propuestas con benchmarks/av2-rank.ps1 -Profile. La opción experimental permanece desactivada. La ronda corta no demuestra 2× sostenido y no habilita la conversión completa.
