@@ -120,6 +120,7 @@ $settings=[ordered]@{
     VKCF_AV2_REVIEW=0
     VKCF_AV2_RESTORE=[int]$gpu.restore_filters.mode
     VKCF_AV2_GATE=[int]$gpu.gate_gpu.mode
+    VKCF_AV2_MAPPED=[int][bool]$gpu.storage.mapped
     VKCF_AV2_POOLS=[int]$gpu.pools.policy
     VKCF_AV2_TPL=[int]$gpu.tpl_gpu.mode
     VKCF_AV2_SPLIT=[int]$gpu.split_gpu.mode
@@ -166,6 +167,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
        [int]$p.coherence.mode -ne $settings.VKCF_AV2_COHERENCE -or
        [int]$p.restore_filters.mode -ne $settings.VKCF_AV2_RESTORE -or
        ($settings.VKCF_AV2_RESTORE -and !$p.restore_filters.highest) -or
+       [int][bool]$p.storage.mapped -ne $settings.VKCF_AV2_MAPPED -or
        [int]$p.gate_gpu.mode -ne $settings.VKCF_AV2_GATE -or [int]$p.pools.policy -ne $settings.VKCF_AV2_POOLS -or
        [int]$p.tpl_gpu.mode -ne $settings.VKCF_AV2_TPL -or $p.tpl_gpu.differences -or $p.tpl_gpu.sad_errors -or
        [int]$p.split_gpu.mode -ne $settings.VKCF_AV2_SPLIT -or $p.split_gpu.differences -or

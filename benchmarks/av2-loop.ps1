@@ -277,6 +277,7 @@ for($round=0;$round -lt $Rounds;$round++){
             !(Select-String -LiteralPath "$prefix.log" -Pattern 'mini-gop size.*:\s*\d+\s*/\s*16\s*/'))){
             throw "Compact mini-GOP not confirmed for $prefix"
         }
+        Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
         $physical=$p.pools.recon
         if($env:VKCF_AV2_POOLS -eq '3' -and ($p.pools.children.count -ne 2 -or $p.pools.encdec.count -ne 2)){
             throw "Two-picture diagnostic not applied for $prefix"
@@ -641,6 +642,8 @@ for($round=0;$round -lt $Rounds;$round++){
             anchors=$p.open_me.anchors;rank_far=$p.open_me.rank_far;rank_groups=$p.open_me.rank_groups;rank_weak=$p.open_me.rank_weak;rank_stationary=$p.open_me.rank_stationary;rank_pixels=$p.open_me.rank_pixels;
             direction_costs=$p.open_me.direction_costs;angular_blocks=$p.open_me.angular_blocks;angular_rejected=$p.open_me.angular_rejected;
             miniGop=[int]$p.host_timing.requested_mini_gop;
+            storageMapped=[int][bool]$p.storage.mapped;storageBytes=[long]$p.storage.assigned;
+            storagePeakWS=[long]$p.storage.peak_working_set;
             poolChildren=[int]$p.pools.children.count;
             poolPolicy=[int]$p.pools.policy;poolLazy=[int]$physical.deferred;
             poolLive=[int]$physical.allocated;poolReuse=[int]$physical.reused;

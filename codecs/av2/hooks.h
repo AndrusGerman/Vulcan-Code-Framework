@@ -12,6 +12,9 @@ typedef void (*vkcf_sad_cpu)(uint8_t*,uint32_t,uint8_t*,uint32_t,uint32_t,uint32
                             uint64_t*,int16_t*,int16_t*,uint32_t,uint8_t,int16_t,int16_t);
 VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
+VKCF_ME void* vkcf_storage_scope(void*);
+VKCF_ME int vkcf_storage_take(uint64_t,void**);
+VKCF_ME int vkcf_storage_return(void*);
 VKCF_ME int vkcf_compact_pools(void*);
 VKCF_ME unsigned vkcf_restore_filters(void*,unsigned);
 // Request the standard SVT search instead of a particular shortcut.

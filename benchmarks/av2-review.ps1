@@ -1,3 +1,11 @@
+function Assert-Av2Storage($Profile,[int]$Expected){
+    $s=$Profile.storage
+    if($Expected -notin 0,1 -or [int][bool]$s.mapped -ne $Expected){throw 'Storage policy mismatch'}
+    if(!$Expected){return}
+    if($s.failures -ne 0 -or $s.outstanding -ne 0 -or $s.chunks -lt 1 -or $s.chunks -gt 64 -or
+       $s.allocations -lt $s.chunks -or $s.assigned -lt 131072 -or $s.reserved -gt 12GB -or
+       $s.reserved -lt $s.assigned -or !$s.peak_working_set){throw 'Incomplete mapped picture storage'}
+}
 function Assert-Av2Rank($Profile,[int]$Mode){
     $r=$Profile.rank_gpu
     if([int]$r.mode -ne $Mode -or $Mode -notin 0..8){throw 'Rank mode mismatch'}

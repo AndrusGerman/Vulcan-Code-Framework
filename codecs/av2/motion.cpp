@@ -16,6 +16,7 @@
 #include "../../core/scheduler/batch.hpp"
 #include <windows.h>
 #include <psapi.h>
+#include "picture-storage.hpp"
 #ifdef MemoryBarrier
 #undef MemoryBarrier
 #endif
@@ -62,6 +63,11 @@ struct alignas(64) CandidateProfile {
     }
 };
 struct Session {
+    const bool mappedPictures=[](){
+        char b[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_MAPPED",b,2)==1&&b[0]=='1';
+    }();
+    av2::PictureStorage pictures;
     const unsigned compactPools=[](){
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
@@ -370,6 +376,9 @@ struct Session {
         return true;
     }
     bool save(){
+        const int64_t outstanding=pictures.live();
+        pictures.close();
+        if(outstanding||pictures.failures)++errors;
         if(report.empty())return true;
         Json j={{"schema",2},{"mode",mode},{"gpu",gpu?gpu->name:""},{"setup_ms",setup/1e6},
             {"hme",stage[0].dump()},{"integer_search",stage[1].dump()},{"simd",simd.dump()},
@@ -393,6 +402,15 @@ struct Session {
         }
         if(restoreMode&&(mode==69||mode==71))j["restore_filters"]={{"mode",restoreMode},
             {"pictures",restorePictures.load()},{"highest",restoreHighest.load()}};
+        if(mappedPictures){
+            IO_COUNTERS io{};GetProcessIoCounters(GetCurrentProcess(),&io);
+            PROCESS_MEMORY_COUNTERS_EX m{};
+            GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m),sizeof(m));
+            j["storage"]={{"mapped",true},{"chunks",pictures.count},{"reserved",pictures.reserved},
+                {"assigned",pictures.assigned},{"allocations",pictures.allocations},{"outstanding",outstanding},
+                {"failures",pictures.failures},{"peak_working_set",m.PeakWorkingSetSize},
+                {"process_read",io.ReadTransferCount},{"process_write",io.WriteTransferCount}};
+        }
         if(pool[1].count){
             j["pools"]["policy"]=compactPools;
             j["pools"]["recon"]={{"deferred",poolRefs[0]},{"allocated",poolRefs[1]},
@@ -602,6 +620,21 @@ unsigned vkcf_restore_filters(void* opaque,unsigned highest){
     if(highest)++s->restoreHighest;
     return s->restoreMode;
 }
+namespace { thread_local Session* buildingPools=nullptr; }
+void* vkcf_storage_scope(void* opaque){
+    auto previous=buildingPools;
+    auto current=static_cast<Session*>(opaque);
+    buildingPools=current&&current->mappedPictures?current:nullptr;
+    return previous;
+}
+int vkcf_storage_take(uint64_t bytes,void** view){
+    if(!buildingPools||bytes<131072||!view)return 0;
+    *view=nullptr;
+    try{*view=buildingPools->pictures.take(size_t(bytes));}
+    catch(...){++buildingPools->errors;}
+    return 1;
+}
+int vkcf_storage_return(void* p){return av2::PictureStorage::release(p);}
 int vkcf_compact_pools(void* opaque){
     return opaque ? int(static_cast<Session*>(opaque)->compactPools) : 0;
 }

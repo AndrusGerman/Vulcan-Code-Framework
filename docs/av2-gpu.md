@@ -710,3 +710,33 @@ Se repitió el control híbrido dentro de loop278. Una sola ronda, tiempos con a
 | Descarte 7 | 16,380 | 1,381× | 16 482 | +1,31 % | 1,046 |
 
 Al activar la poda pueden cambiar los candidatos posteriores y las particiones, de ahí las diferencias de recuento con las auditorías. Las auditorías sin poda también variaron en tiempo. La prueba de una pasada no aísla una ganancia atribuible al cambio. Los modos 5 y 7 se decodificaron con 96 cuadros, sin errores y con 10 bits, rango limitado, 9/16/9 y MDCV correcto. Las 14 pruebas CTest, la validación de sincronización y spirv-val pasaron. Se rechazaron seis perfiles alterados deliberadamente. Los controles de CPU e híbrido coinciden por SHA-256 con 2.77. Ninguna variante cumple el objetivo completo de calidad y velocidad. Pendiente de repetir en la ruta completa de 4K.
+
+## 2.79. Almacenamiento temporal para la conversión completa 4K
+
+VKCF_AV2_MAPPED=1 activa en Windows un almacén de imágenes por sesión. Se aplica a CPU y Vulkan con las mismas reglas. Afecta a los planos de imágenes, resultados de movimiento, estadísticas TPL, matrices de modos y coeficientes de tamaño fijo a partir de 128 KiB. Las cargas ordinarias siguen desactivándolo de forma predeterminada. La opción no cambia la cantidad de referencias, la profundidad del grupo de imágenes ni la cantidad de trabajadores.
+
+Durante los constructores de SVT, incluida la construcción diferida de reconstrucciones, un puntero local al hilo identifica la sesión. El puntero previo se restaura al salir. Las vistas se crean en un volumen local fijo dentro de la carpeta temporal de Windows, mediante archivos nuevos de uso exclusivo, FILE_ATTRIBUTE_TEMPORARY y FILE_FLAG_DELETE_ON_CLOSE. Se usan secciones de al menos 256 MiB alineadas a 64 KiB y se conservan hasta cerrar SVT. El almacén admite hasta 12 GiB por sesión y comprueba que tras cada ampliación se mantendrían 4 GiB de espacio libre. Si el sistema no puede crear una sección se devuelve un error. No cambia el archivo de paginación del sistema.
+
+La finalidad es reducir la memoria privada comprometida. Windows sigue necesitando RAM para páginas activas y puede escribir al disco bajo presión. El espacio de archivos reservado no mide la cantidad de escrituras. Los contadores de E/S del proceso incluyen la entrada y la salida y no contabilizan de forma aislada la paginación. Las comparaciones comprueban el mismo tipo de almacenamiento en ambas rutas y excluyen fallos y vistas pendientes. El verificador benchmarks/av2-storage.ps1 comprueba los informes y la identidad del vídeo entre dos configuraciones de almacenamiento. Debe recibir controles con las mismas opciones de entrada.
+
+### Memoria en tipHD96
+
+Comparación frente a loop267 de 2.67 con el mismo clip de 96 imágenes a 1920×1088, 10 bits, preset 5, CRF 132, LP 0, política de grupos 2, 42 trabajadores y 4 imágenes simultáneas. Esta comparación entre versiones mide capacidad y equivalencia de salida.
+
+| Ruta | Pico de compromiso anterior en MiB | Pico con mapeo en MiB | Pico de RAM del proceso en MiB | Vídeo |
+| --- | ---: | ---: | ---: | --- |
+| SIMD | 2415,6 | 750,1 | 1808,0 | Idéntico |
+| Híbrida TPL7 | 2782,0 | 1020,9 | 1999,9 | Idéntico |
+
+En cada sesión se devolvieron las 679 asignaciones. También se verificó la devolución de 447 asignaciones en un ensayo de 192 imágenes a 642×362. Pasaron las 15 pruebas de CTest, incluida la de dos almacenes independientes con asignaciones concurrentes, alineamiento, límites y ceros iniciales. Pasó la validación de sincronización Vulkan en av2_coherence_test. El verificador rechazó seis trazas de almacenamiento alteradas.
+
+### Conversión completa del fragmento UHD tip96
+
+Se utilizó el perfil dual-flujo-local3-tip3-recon1-budget1-rows6-lr1-moments1-fit3-rd1-tpl7. En loop279 ejecutaron ambos motores una pasada de 96 fotogramas de 3840×2160, 10 bits, preset 5, CRF 132, LP automático, política 2 y almacenamiento mapeado. Se mantuvieron 110 trabajadores configurados y cuatro imágenes en paralelo. El control SIMD seleccionó AVX-512 ICL y registró actividad de GPU nula. Se midió el tiempo de pared desde la entrada FFV1 hasta el vídeo AV02 en IVF, con arranque y vaciado. Se excluyen audio y multiplexado final.
+
+| Ruta | Segundos | fps | Bytes de vídeo | VMAF | Compromiso máximo MiB | RAM máxima MiB | Compromiso libre mínimo MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SIMD | 90,059 | 1,066 | 1 047 377 | 97,206 | 2400 | 6514 | 3510 |
+| Híbrida TPL7 | 56,658 | 1,694 | 1 073 228 | 96,644 | 2709 | 6881 | 3372 |
+
+El híbrido consiguió 1,5895× (+58,95 %), +2,47 % de bytes y −0,562 VMAF tras el mapeo de tonos a 1080p. La GPU registró 3,91 % medio, 44 % de pico y 438 MiB máximos del dispositivo. Se devolvieron las 783 asignaciones de CPU y las 781 del híbrido. Cada sesión reservó 7309 MiB de archivos temporales en 28 secciones. La decodificación independiente confirmó 96 imágenes en cada vídeo, 10 bits, rango limitado, 9/16/9 y el MDCV esperado. Los dos vídeos coincidieron por SHA-256 con sus equivalentes CPU y TPL1 de loop263. La prueba no satisface el criterio sostenido de dos rondas, dos escenas y 2× en cada par.
