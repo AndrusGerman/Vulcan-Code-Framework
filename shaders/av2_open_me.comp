@@ -372,7 +372,7 @@ uint weakMask(uint start,uint quadrant){
 shared uint phaseSad[7*9];
 void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
-    if(p.rankMode!=0u && lane<4u)weakRefs[lane]=weakMask(start,lane);
+    if(p.rankMode!=0u && p.rankMode<=8u && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if(lane<63)phaseSad[lane]=0;
     if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
     barrier();
@@ -404,7 +404,7 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     }
     barrier();
     if(lane==0){
-        if(p.rankMode!=0u){
+        if(p.rankMode!=0u && p.rankMode<=8u){
             uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
             outData[dest+10u*tiles+1u]=weakRefs[0]|(weakRefs[1]<<8)|(weakRefs[2]<<16)|(weakRefs[3]<<24);
         }
@@ -489,7 +489,14 @@ void makePairs(){
     uvec2 tile=gl_WorkGroupID.xy;
     uint nx=p.w/64,ny=p.h/64;
     uint dest=nx*ny*p.refs*85+((p.w+15)/16)*((p.h+15)/16)+tile.y*gl_NumWorkGroups.x+tile.x;
-    if(p.tree>=7){
+    bool blend=p.tree==23u;
+    uint stride=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
+    uint tid=tile.y*gl_NumWorkGroups.x+tile.x;
+    if(blend && (tile.x>=nx || tile.y>=ny || p.refs<2u)){
+        if(lane==0)outData[dest+10u*stride+1u]=0u;
+        return;
+    }
+    if(p.tree>=7 && !blend){
         // Seven fixed slots per tile. Mark unused references and partial
         // edge tiles invalid before publishing the table to SVT.
         uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
@@ -501,12 +508,12 @@ void makePairs(){
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
             outData[dest]=0;
-            if(p.rankMode!=0u)outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
+            if(p.rankMode!=0u && p.rankMode<=8u)outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
         }
         return;
     }
     uint start=(tile.y*nx+tile.x)*p.refs*85;
-    if(p.tree==6||p.tree>=7){probeSubpel(ivec2(tile),start,dest);return;}
+    if(!blend && p.tree>=6u){probeSubpel(ivec2(tile),start,dest);return;}
     for(uint i=lane;i<256;i+=128){
         ivec2 xy=ivec2(tile*64+uvec2(i%16,i/16)*4+2);
         pairPixels[7*256+i]=load8(p.base,xy);
@@ -515,7 +522,14 @@ void makePairs(){
             uint rec=outData[start+85*r];
             ivec2 v=ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6));
             uint ref=p.base+((p.slots>>(4*r))&15)*p.plane;
-            pairPixels[r*256+i]=load8(ref,xy+v);
+            if(blend){
+                // Reuse the chosen half-pel phase from the previous dispatch.
+                uint recMv=outData[dest+stride+6u*tid+r];
+                ivec2 m=ivec2(recMv&511u,(recMv>>9)&511u)-256;
+                ivec2 a=xy+(m>>3),b=a+((m>>2)&1);
+                int value=load8(ref,a)+load8(ref,b)+load8(ref,ivec2(a.x,b.y))+load8(ref,ivec2(b.x,a.y));
+                pairPixels[r*256+i]=(value+2)>>2;
+            }else pairPixels[r*256+i]=load8(ref,xy+v);
         }
     }
     barrier();
@@ -545,6 +559,20 @@ void makePairs(){
         uint bestPair=65535,bestSingle=65535,keep=1,refs=3;
         for(uint i=0;i<n;i++)bestPair=min(bestPair,uint(pairPixels[i]));
         for(uint r=0;r<p.refs;r++)bestSingle=min(bestSingle,uint(pairPixels[n+r]));
+        if(blend){
+            uint weak=0u;
+            for(uint b=1u;b<p.refs;b++)for(uint a=0u;a<b;a++){
+                uint idx=b*(b-1u)/2u+a;
+                uint cost=uint(pairPixels[idx]);
+                uint singleCost=uint(min(pairPixels[n+a],pairPixels[n+b]));
+                bool dominated=p.rankMode<=10u?
+                    cost>singleCost+singleCost/8u+32u && cost>bestPair+bestPair/8u+32u:
+                    cost>=singleCost && cost>bestPair+bestPair/16u+16u;
+                if(dominated && bestSingle<=1536u)weak|=1u<<idx;
+            }
+            outData[dest+10u*stride+1u]=weak;
+            return;
+        }
         for(uint i=0;i<n;i++)if(uint(pairPixels[i])<=bestPair+bestPair/8+40)keep|=1u<<i;
         for(uint r=0;r<p.refs;r++)if(uint(pairPixels[n+r])<=bestSingle+bestSingle/6+40)refs|=1u<<r;
         // Zero invalidates the recommendation for uncovered or hard blocks.
@@ -587,7 +615,7 @@ uint sadFour(uint a,uint b){
 }
 void main(){
     if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
-    if((p.tree>=4 && p.tree<=10)||p.tree==18u||p.tree==19u){makePairs();return;}
+    if((p.tree>=4 && p.tree<=10)||p.tree==18u||p.tree==19u||p.tree==23u){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

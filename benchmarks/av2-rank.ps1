@@ -9,7 +9,8 @@ $m=[int]$p.rank_gpu.mode
 if(!$m -or $p.failures -or $p.mismatches){throw 'Missing or invalid AV2 reference rank trace'}
 Assert-Av2Rank $p $m
 $audit=$m%2 -eq 0
-$groups='single','non_translation','mixed_pair','weak_pair'
+$groups=if($m -ge 9){'matched','distant','refinemv_matched','refinemv_distant'}
+        else{'single','non_translation','mixed_pair','weak_pair'}
 $rows=foreach($i in 0..7){
     $layer=$p.rank_gpu.layers[$i]
     foreach($k in 0..3){

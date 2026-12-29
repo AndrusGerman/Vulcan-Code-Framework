@@ -91,7 +91,7 @@ struct Session {
     unsigned poolRefs[4]{};
     struct Pool { unsigned count=0; uint64_t commit=0; };
     Pool pool[11]{};
-    CandidateProfile fast[2][2][25];
+    CandidateProfile fast[2][2][32];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
     int mode,route;
@@ -320,8 +320,10 @@ struct Session {
     } txReports[4]{};
     uint64_t txFrames=0,txChecked=0,txBad=0,txVotes=0,txStrict=0;
     const unsigned rankMode=[](){
-        char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_RANK",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+        char v[3]{};
+        auto n=GetEnvironmentVariableA("VKCF_AV2_RANK",v,3);
+        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='2')return 10u+unsigned(v[1]-'0');
+        return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned rank()const{return (mode==69||mode==71)&&!gateMode?rankMode:0u;}
     struct RankLayer {Counter blocks{0},unknown{0},trials[4]{},rejected[4]{},winners[4]{};};
@@ -584,6 +586,9 @@ struct Session {
             const char* groups[]={"intra_other","intra_directional","intra_mrl","inter_single","inter_compound","intrabc"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<6;g++)
                 j["shortlist"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][groups[g]]=fast[p][i][g].dump();
+            const char* pairs[]={"skip","refinemv","other_motion","deferred_opfl","fractional","integer","rank_proposed"};
+            for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<7;g++)
+                j["compound_motion"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][pairs[g]]=fast[p][i][g+25].dump();
             const char* kinds[]={"tools","other_ref","unaligned","zero","integer","half_axis","half_diag",
                                  "quarter","eighth","anchor_match","within_one","tip","bawp","interintra",
                                  "warped_or_other","refinemv","skip","other_mode","filter_search"};
@@ -1575,7 +1580,8 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                 if(!(s->rank()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
-                        const unsigned expected=av2::OpenMe::weakMask(table->block(x,y),table->refs,s->rank()>=3);
+                        const unsigned expected=s->rank()>=9?av2::OpenMe::blendMask(planes,table->refs,w,h,x,y,
+                            map+tiles+7*(y*nx+x),s->rank()>=11):av2::OpenMe::weakMask(table->block(x,y),table->refs,s->rank()>=3);
                         bad+=expected!=map[10*tiles+y*nx+x];
                     }
                     s->rankVerified+=tiles;s->rankErrors+=bad;s->checks+=tiles;s->errors+=bad;
@@ -1791,7 +1797,7 @@ void vkcf_av2_open_release(void* opaque,const void* key){
 }
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
 void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned group,const uint64_t* totals){
-    if(!opaque||group>=25||!totals)return;
+    if(!opaque||group>=32||!totals)return;
     auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
     for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
 }

@@ -98,10 +98,10 @@ Update-Source $path '            if(recommendation){' @'
             }
             if(recommendation){
 '@
-Update-Source $path '    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])' @'
+Update-Source $path '    if(measure)for(unsigned group=0;group<32;group++)if(totals[group][0])' @'
     if(local_warp)vkcf_local_record(profile_owner,0,local_warp);
     if(local_compound)vkcf_local_record(profile_owner,3,local_compound);
-    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])
+    if(measure)for(unsigned group=0;group<32;group++)if(totals[group][0])
 '@
 Update-Source $path '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     const unsigned recon_vote=pcs->ppcs->vkcf_level==56 && vkcf_fast_layer && ctx->pd_pass==PD_PASS_1 &&

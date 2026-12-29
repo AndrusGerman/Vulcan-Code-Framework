@@ -45,7 +45,7 @@ foreach($row in @($base)+@($prior)){
 $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
-if($runMode -match '^(.+)-rank([1357])$'){
+if($runMode -match '^(.+)-rank([13579]|11)$'){
     $runMode=$Matches[1]
     if([int]$gpu.rank_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched rank policy'}
 }elseif($gpu.rank_gpu.mode){throw 'Missing or diagnostic rank policy'}

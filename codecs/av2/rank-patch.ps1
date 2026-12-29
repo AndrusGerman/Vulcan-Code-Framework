@@ -8,6 +8,26 @@ typedef struct VkcfRankTrace {
     uint8_t tag[512];
 } VkcfRankTrace;
 
+static unsigned vkcf_blend_mask(const PictureParentControlSet* p,const ModeDecisionContext* ctx,
+                                const MB_MODE_INFO* m){
+    const unsigned nx=(p->vkcf_pitch+3)/4,tiles=nx*((p->vkcf_h+3)/4);
+    const unsigned cells=p->vkcf_pitch*p->vkcf_h;
+    const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+    if(!p->vkcf_map || !tiles || cells<=11*tiles || p->vkcf_capacity<2*cells ||
+       w*h<=1024 || w<16 || h<16 || x+w>p->enhanced_pic->width || y+h>p->enhanced_pic->height ||
+       x+w>nx*64 || y+h>(p->vkcf_h+3)/4*64 || ctx->num_total_refs_md<2 || ctx->num_total_refs_md>7)return 0;
+    unsigned mask=0x1fffffu;
+    for(unsigned j=y/64;j<=(y+h-1)/64 && mask;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++){
+        const unsigned tile=j*nx+i;
+        mask&=p->vkcf_map[10*tiles+tile];
+        if(m)for(unsigned k=0;k<2;k++){
+            unsigned v=p->vkcf_map[tiles+7*tile+(unsigned)m->ref_frame[k]];
+            if(v==UINT32_MAX || abs((int)(v&511)-256-m->mv[k].as_mv.col)>8 ||
+               abs((int)((v>>9)&511)-256-m->mv[k].as_mv.row)>8)return 0;
+        }
+    }
+    return mask;
+}
 static unsigned vkcf_weak_refs(const PictureParentControlSet* p,const ModeDecisionContext* ctx){
     const unsigned nx=(p->vkcf_pitch+3)/4,ny=(p->vkcf_h+3)/4,tiles=nx*ny;
     const unsigned cells=p->vkcf_pitch*p->vkcf_h;
@@ -35,7 +55,7 @@ Update-Source $path '    uint32_t fast_candidate_total_count;
         (pcs->ppcs->is_highest_layer || pcs->ppcs->temporal_layer_index>=3)?
         vkcf_rank_policy(detail_owner):0;
     if(trace.mode){
-        trace.mask=vkcf_weak_refs(pcs->ppcs,ctx);
+        trace.mask=trace.mode>=9?vkcf_blend_mask(pcs->ppcs,ctx,NULL):vkcf_weak_refs(pcs->ppcs,ctx);
         if(!trace.mask)trace.mode=0;
         else{
             memset(trace.trials,0,sizeof(trace.trials));
@@ -53,7 +73,7 @@ Update-Source $path '    uint64_t gate_translation=UINT64_MAX;' @'
 '@
 Update-Source $path '            bool gate_trial=false;' @'
             unsigned rank_tag=0;
-            if(rank && cand_idx<sizeof(rank->tag) && tot_processed_cand>=2 &&
+            if(rank && rank->mode<=8 && cand_idx<sizeof(rank->tag) && tot_processed_cand>=2 &&
                (gate_class==CAND_CLASS_1 || gate_class==CAND_CLASS_2)){
                 const MB_MODE_INFO* m=&fast_candidate_array[cand_idx].mbmi;
                 unsigned a=(unsigned)m->ref_frame[0],b=(unsigned)m->ref_frame[1];

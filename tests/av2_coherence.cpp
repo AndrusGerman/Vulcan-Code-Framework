@@ -92,6 +92,24 @@ int main(){
             else if((word&0x01010101u)||!(word&64u)||bool(word&2u)!=(policy>=3))return 8;
         }
     }
+    // The blend pass consumes the preceding dispatch's selected phases,
+    // and replaces only the optional rank word, including on partial tiles.
+    for(unsigned policy:{9u,12u})for(unsigned n:{1u,2u,7u}){
+        av2::MotionTable blend(rw,rh,n);
+        std::fill(tmp.begin(),tmp.end(),~0u);
+        rankMe.run(rankGpu,0,blend,refs,rw,rh,false,3,tmp.data(),tmp.data()+count,
+                   false,true,true,10,3,5,true,3,true,3,policy);
+        if((tmp.back()>>24)!=0xb1u)return 30;
+        unsigned marked=0;
+        for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+            const auto t=y*nx+x;
+            auto mask=tmp[count+10*tiles+t];
+            if(mask!=OpenMe::blendMask(refs,n,rw,rh,x,y,tmp.data()+count+tiles+7*t,policy>=11))return 31;
+            if((x>=rw/64||y>=rh/64||n<3)&&mask)return 32;
+            marked+=mask!=0;
+        }
+        if(n==7&&!marked)return 33;
+    }
     // The TX map needs two more words per tile and must not collide
     // with the frame budget. Check a fallback and a padded, odd tile grid.
     if(count>13*tiles)return 9;

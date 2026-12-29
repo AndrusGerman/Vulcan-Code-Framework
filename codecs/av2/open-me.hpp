@@ -91,6 +91,42 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    // Scalar audit of the blended luma ranking. Decode the published MV
+    // table in eighth-pel units, including negative half-sample positions.
+    static unsigned blendMask(const VkcfMePlane* planes,unsigned refs,unsigned w,unsigned h,
+                              unsigned x,unsigned y,const uint32_t* anchors,bool broad){
+        if(refs<2||refs>7||x>=w/64||y>=h/64)return 0;
+        unsigned single[7]{},pair[21]{};
+        for(unsigned j=2;j<64;j+=4)for(unsigned i=2;i<64;i+=4){
+            const int sx=int(64*x+i),sy=int(64*y+j);
+            const int target=planes[0].data[sy*planes[0].stride+sx];
+            int value[7];
+            for(unsigned r=0;r<refs;r++){
+                const auto& p=planes[r+1];
+                int mx=int(anchors[r]&511)-256,my=int(anchors[r]>>9&511)-256;
+                int sum=0;
+                for(int dy:{0,4})for(int dx:{0,4}){
+                    // Round toward the two adjacent samples, using positive
+                    // biased coordinates so truncation also works left of 0.
+                    int xx=std::clamp(sx+(mx+256+dx)/8-32,0,int(w)-1);
+                    int yy=std::clamp(sy+(my+256+dy)/8-32,0,int(h)-1);
+                    sum+=p.data[yy*p.stride+xx];
+                }
+                value[r]=(sum+2)/4;
+                single[r]+=std::abs(value[r]-target);
+                for(unsigned a=0;a<r;a++)pair[r*(r-1)/2+a]+=std::abs((value[r]+value[a]+1)/2-target);
+            }
+        }
+        if(*std::min_element(single,single+refs)>1536)return 0;
+        unsigned best=*std::min_element(pair,pair+refs*(refs-1)/2),mask=0,k=0;
+        for(unsigned b=1;b<refs;b++)for(unsigned a=0;a<b;a++,k++){
+            unsigned solo=std::min(single[a],single[b]);
+            bool weak=broad?(pair[k]>=solo && pair[k]>best+best/16+16):
+                (pair[k]>solo+solo/8+32 && pair[k]>best+best/8+32);
+            if(weak)mask|=1u<<k;
+        }
+        return mask;
+    }
     static unsigned weakMask(const uint32_t* block,unsigned refs,bool broad){
         if(!block)return 0;
         unsigned word=0;
@@ -511,6 +547,12 @@ struct OpenMe {
                 if(pc.tree==10 && fit)pc.tree=fit>=3?19u:18u;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
+                if(rankMode>=9){
+                    g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
+                    pc.tree=23;
+                    g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+                    g.cb.dispatch((w+63)/64,(h+63)/64,1);
+                }
                 if(rate){
                     g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
                     pc.tree=budget>=5?17u:budget>=3?14u:13u;

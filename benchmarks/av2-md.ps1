@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Profile,
     [ValidateSet('pd0','pd1')][string]$Pass='pd1',
     [ValidateSet('inter_picture','intra_picture')][string]$Picture='inter_picture',
-    [switch]$ByArea
+    [switch]$ByArea,
+    [switch]$Compound
 )
 $ErrorActionPreference='Stop'
 $j=Get-Content -Raw -LiteralPath $Profile|ConvertFrom-Json
@@ -26,6 +27,34 @@ $rows=foreach($size in $areas){
 }
 $total=($rows|Measure-Object ms -Sum).Sum
 if(!$total){throw 'Empty measurement for selected picture type'}
+if($Compound){
+    if($ByArea){throw 'Compound motion categories are aggregated over all areas'}
+    $parts=$j.compound_motion.$Pass.$Picture
+    $target=$j.shortlist.$Pass.$Picture.inter_compound
+    $names='skip','refinemv','other_motion','deferred_opfl','fractional','integer'
+    foreach($field in 'tested','pruned','pixels','decision_ms','prediction_ms','distortion_ms','pruned_ms'){
+        $sum=0
+        foreach($name in $names){
+            $v=$parts.$name.$field
+            if($null -eq $v -or $v -lt 0 -or ![double]::IsFinite($v)){throw "Invalid $name $field"}
+            $sum+=$v
+        }
+        if([math]::Abs($sum-$target.$field) -gt 0.001){throw "Compound total mismatch for $field"}
+    }
+    if(!$target.tested){throw 'No compound motion in the selected pass'}
+    if($parts.rank_proposed.tested){$names+='rank_proposed'}
+    foreach($name in $names){
+        $part=$parts.$name
+        if($part.pruned -gt $part.tested -or $part.tested -gt $target.tested){throw "Invalid count for $name"}
+        $ms=$part.prediction_ms+$part.distortion_ms+$part.decision_ms
+        [pscustomobject]@{
+            category=$name;subset=($name -eq 'rank_proposed');tested=$part.tested;rejected=$part.pruned
+            predictionMs=[math]::Round($part.prediction_ms,2);workerMs=[math]::Round($ms,2)
+            percentOfMeasured=[math]::Round(100*$ms/$total,3)
+        }
+    }
+    return
+}
 $keys=if($ByArea){'phase','area'}else{'phase'}
 $summary=foreach($group in ($rows|Group-Object -Property $keys)){
     $ms=($group.Group|Measure-Object ms -Sum).Sum

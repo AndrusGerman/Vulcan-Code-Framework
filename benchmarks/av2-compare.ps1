@@ -80,6 +80,15 @@ $cases=foreach($directory in $Directories){
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $rank=[int]$row.rankMode
+        Assert-Av2Rank $p $rank
+        if($rank){
+            $nx=[math]::Ceiling([BitConverter]::ToUInt16($head,12)/64)
+            $ny=[math]::Ceiling([BitConverter]::ToUInt16($head,14)/64)
+            if($row.mode -in 'cpu','cpu-reference' -or $p.rank_gpu.tiles -ne $nx*$ny*$p.rank_gpu.frames){
+                throw "Incorrect rank coverage $base"
+            }
+        }
         $dip=[int]$row.dipMode
         Assert-Av2Dip $p $dip
         if([long]$row.dipBlocks -ne [long]$p.dip_gpu.blocks -or ($row.mode -in 'cpu','cpu-reference' -and $dip)){
@@ -146,9 +155,7 @@ $cases=foreach($directory in $Directories){
             }
             $withoutTx=$withoutDip -replace '-tx[1-8]$',''
             if(($tx -and $withoutDip -ne "$withoutTx-tx$tx") -or (!$tx -and $withoutTx -ne $withoutDip)){throw "Invalid TX label $base"}
-            $withoutRank=$withoutTx -replace '-rank[1-8]$',''
-            $rank=[int]$row.rankMode
-            Assert-Av2Rank $p $rank
+            $withoutRank=$withoutTx -replace '-rank(?:[1-9]|1[0-2])$',''
             if(($rank -and ($withoutTx -ne "$withoutRank-rank$rank" -or [long]$row.rankTiles -ne $p.rank_gpu.tiles)) -or
                (!$rank -and $withoutRank -ne $withoutTx)){throw "Invalid rank label $base"}
             $withoutReview=$withoutRank -replace '-review[1-6]$',''
@@ -366,7 +373,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

@@ -51,7 +51,7 @@ Update-Source $path '    // Extended SDP: the best luma prediction of the intra 
 Update-Source $path '    // Set MD Staging fast_loop_core settings' @'
     void* profile_owner=pcs->scs->static_config.vkcf_session;
     const bool measure=vkcf_av2_md_enabled(profile_owner)!=0;
-    uint64_t totals[25][7];
+    uint64_t totals[32][7];
     if(measure)memset(totals,0,sizeof(totals));
     // Set MD Staging fast_loop_core settings
 '@
@@ -65,6 +65,13 @@ Update-Source $path '            if (fast_loop_core(cand_bf, pcs, ctx, input_pic
                     cand->cand_class==CAND_CLASS_5?2:av2_is_directional_mode(cand->mbmi.mode)?1:0;
                 const unsigned pixels=ctx->blk_geom->bwidth*ctx->blk_geom->bheight;
                 vkcf_record_sample(totals[group],samples,end,pixels,rejected);
+                if(group==4){
+                    const MB_MODE_INFO* m=&cand->mbmi;
+                    const unsigned kind=m->skip_mode?25:m->refinemv_flag?26:
+                        m->motion_mode!=SIMPLE_TRANSLATION?27:cand_bf->pred_without_opfl?28:
+                        ((m->mv[0].as_int|m->mv[1].as_int)&0x70007u)?29:30;
+                    vkcf_record_sample(totals[kind],samples,end,pixels,rejected);
+                }
                 if(group==3){
                     const unsigned kind=vkcf_motion_kind(&cand->mbmi,ctx);
                     vkcf_record_sample(totals[kind],samples,end,pixels,rejected);
@@ -78,7 +85,7 @@ Update-Source $path '            if (fast_loop_core(cand_bf, pcs, ctx, input_pic
 '@
 Update-Source $path '            fast_loop_core(cand_bf, pcs, ctx, input_pic, loc);' '            fast_loop_core(cand_bf, pcs, ctx, input_pic, loc, NULL);'
 Update-Source $path '    //if pruning happened, update MDS1 count accordingly to not process invalid candidates in subsequent MD stages' @'
-    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])
+    if(measure)for(unsigned group=0;group<32;group++)if(totals[group][0])
         vkcf_av2_fast_record(profile_owner,ctx->pd_pass==PD_PASS_1,pcs->slice_type==I_SLICE,group,totals[group]);
     //if pruning happened, update MDS1 count accordingly to not process invalid candidates in subsequent MD stages
 '@
@@ -212,10 +219,10 @@ Update-Source $path '            ModeDecisionCandidateBuffer* cand_bf = cand_bf_
             ModeDecisionCandidateBuffer* cand_bf = cand_bf_ptr_array_base[highest_cost_index];
             ModeDecisionCandidate*       cand = cand_bf->cand = &fast_candidate_array[cand_idx];
 '@
-Update-Source $path '    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])' @'
+Update-Source $path '    if(measure)for(unsigned group=0;group<32;group++)if(totals[group][0])' @'
     if(far_mv)vkcf_av2_far(profile_owner,far_mv,
         (uint64_t)far_mv*ctx->blk_geom->bwidth*ctx->blk_geom->bheight);
     if(recommendation)vkcf_av2_admitted(profile_owner,weak_refs,stationary,
         (uint64_t)(weak_refs+stationary)*ctx->blk_geom->bwidth*ctx->blk_geom->bheight);
-    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])
+    if(measure)for(unsigned group=0;group<32;group++)if(totals[group][0])
 '@
