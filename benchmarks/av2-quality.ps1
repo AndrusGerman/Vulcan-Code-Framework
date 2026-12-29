@@ -27,6 +27,7 @@ try{
     $psnr=Select-String metrics.log -Pattern 'average:([0-9.]+)'
     if($scores.frames.Count -ne $Frames -or (Get-Content psnr.txt).Count -ne $Frames -or !$psnr){throw 'Incomplete metrics'}
     $data=[ordered]@{frames=$Frames;bytes=(Get-Item $Video).Length;psnr=[double]$psnr.Matches[0].Groups[1].Value;
+        detail=$temp.Name;detailHash=(Get-FileHash -LiteralPath 'vmaf.json').Hash;
         vmaf=$scores.pooled_metrics.vmaf.mean;tonemapped1080p=[bool]$PQ;source=$Source;video=$Video}
     $data|ConvertTo-Json |Tee-Object -FilePath $result
     Remove-Item -LiteralPath 'frames.y4m'

@@ -19,6 +19,7 @@ if($ReferenceCrf -ge 0){$profiles+='cpu-reference'}
 $seen=@{}
 $binary=$null
 $params=$null
+$planesSetting=$null
 $tipSetting=$null
 $localSetting=$null
 $gdfSetting=$null
@@ -78,6 +79,11 @@ $cases=foreach($directory in $Directories){
                 throw "TIP profile label disagrees with the encoder $base"
             }
             $tipSetting=[int]$row.tipMode
+            if([int]$row.planes -ne [int][bool]$p.planes_saved -or
+               ($null -ne $planesSetting -and $planesSetting -ne [int]$row.planes)){
+                throw "Mixed plane settings $base"
+            }
+            $planesSetting=[int]$row.planes
             if([int]$row.gdfReuse -ne [int]$p.gdf_reuse.mode -or $p.gdf_reuse.differences -or
                $p.gdf_reuse.mode -eq 2 -or ($null -ne $gdfSetting -and $gdfSetting -ne [int]$row.gdfReuse)){
                 throw "Invalid GDF reconstruction profile $base"
@@ -85,7 +91,7 @@ $cases=foreach($directory in $Directories){
             $gdfSetting=[int]$row.gdfReuse
         }
         if($row.mode -ne $Mode){
-            if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
+            if($p.mode -ne 0 -or $p.gpu -or $p.planes_saved -or $p.tip_gpu.bypassed -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
         }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}
         if(Test-Path -LiteralPath "$base.quality.json"){
             $metric=Get-Content -LiteralPath "$base.quality.json" -Raw|ConvertFrom-Json

@@ -10,6 +10,8 @@ Update-Source $t 'void av2_enc_setup_tip_frame(AV2_COMMON *const cm,
 // Sample the unmodified motion field. If TIP is rejected, the normal AV2
 // fallback must still see the original vectors and reference distances.
 static int vkcf_skip_tip(AV2_COMMON *cm, PictureBufferDesc *src, void *owner) {
+  // A separate ablation, counted independently of all shader activity.
+  if (vkcf_tip_bypass(owner)) return 1;
   if (!vkcf_tip_enabled(owner) || !src || !src->y_buffer ||
       cm->seq_params.bit_depth != AVM_BITS_10 || TMVP_MI_SZ_LOG2 != 3 ||
       cm->tmvp_sample_step != 1 || !cm->tpl_mvs_rows) return 0;

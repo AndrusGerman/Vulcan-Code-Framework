@@ -43,7 +43,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorTip=$env:VKCF_AV2_TIP
         $tipMode=0
-        if($label -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([123])$'){
+        if($label -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([1234])$'){
             $mode=$Matches[1]
             $tipMode=[int]$Matches[2]
         }elseif($mode -in 'dual','dual-flujo' -or $mode -match '^dual(?:-flujo)?-local'){
@@ -132,7 +132,16 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         $tip=$p.tip_gpu
-        if($tipMode -ne [int]$tip.mode -or $tip.differences -or
+        $saved=$p.planes_saved
+        $usesPlanes=$mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_PLANES -eq '1'
+        if($usesPlanes -ne [bool]$saved -or ($saved -and
+           ($saved.lr.copy_bytes -gt $saved.lr.allocation_bytes -or $saved.dlf.copy_bytes -gt $saved.dlf.allocation_bytes))){
+            throw "Invalid plane savings $prefix"
+        }
+        if($tipMode -eq 4){
+            if($tip.mode -ne 4 -or !$tip.bypassed -or $tip.compute.calls -or $tip.checked -or $tip.skipped -or
+               $p.mode_config.tip_bidir.calls -or $p.mode_config.tip_single_side.calls){throw "Invalid TIP bypass $prefix"}
+        }elseif($tipMode -ne [int]$tip.mode -or $tip.differences -or $tip.bypassed -or
            ($tipMode -and (!$tip.compute.calls -or !$tip.blocks -or $tip.skipped -gt $tip.compute.calls -or
               ($tipMode -eq 2 -and ($tip.checked -ne $tip.blocks -or $tip.skipped)) -or
               ($tipMode -ne 2 -and ($tip.checked -or $tip.skipped -ne $tip.proposed))))){
@@ -343,7 +352,8 @@ for($round=0;$round -lt $Rounds;$round++){
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
-            tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
+            planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            tipBypassed=$tip.bypassed;tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
             localIntraSkip=$localGpu.intra_skipped;localRdSkip=$localGpu.refine_skipped;localPairSkip=$localGpu.compound_skipped;
@@ -360,6 +370,15 @@ for($round=0;$round -lt $Rounds;$round++){
     }
 }
 if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame count mismatch'}
+# In a full-rejection test, bypassing the shader must give identical
+# output. Also check audit parity when the unmodified path is in the run.
+foreach($row in $rows){
+    if($row.mode -notmatch '^(.+)-tip([1-3])$'){continue}
+    $stem=$Matches[1]
+    $target=if($row.tipMode -eq 2){$stem}elseif($row.tipCalls -and $row.tipCalls -eq $row.tipSkipped){"$stem-tip4"}else{continue}
+    $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+    if($peer -and $row.sha256 -ne $peer.sha256){throw "Unexpected TIP difference for $($row.mode) vs $target"}
+}
 foreach($row in $rows){
     if(!$metrics.ContainsKey($row.sha256)){
         & "$PSScriptRoot/av2-quality.ps1" -Decoder $Decoder -FFmpeg $FFmpeg -Source $Source -Video $row.video -Frames $row.frames -PQ:$PQ|Out-Null

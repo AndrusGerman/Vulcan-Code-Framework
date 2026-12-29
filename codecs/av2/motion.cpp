@@ -123,10 +123,15 @@ struct Session {
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
     Profile jointExec,jointWide,tipExec;
+    const bool trimPlanes=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_PLANES",v,2)==1&&v[0]=='1';
+    }();
+    Counter planePairs[2]{},planeAllocated[2]{},planeCopied[2]{},tipBypassed{0};
     const int tipMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_TIP",v,2)!=1)return 0;
-        return v[0]>='1'&&v[0]<='3'?v[0]-'0':0;
+        return v[0]>='1'&&v[0]<='4'?v[0]-'0':0;
     }();
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
     Counter tipChecks{0},tipErrors{0},tipBidir{0};
@@ -223,7 +228,12 @@ struct Session {
             {"differences",localErrors.load()},{"stable",localStable.load()},{"inter",localInter.load()},
             {"clear",localClear.load()},{"warp_skipped",localDropped[0].load()},{"intra_skipped",localDropped[1].load()},
             {"refine_skipped",localDropped[2].load()},{"compound_skipped",localDropped[3].load()}};
-        if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
+        if(trimPlanes&&(mode==69||mode==71)){
+            for(unsigned i=0;i<2;i++)
+                j["planes_saved"][i?"lr":"dlf"]={{"pairs",planePairs[i].load()},
+                    {"allocation_bytes",planeAllocated[i].load()},{"copy_bytes",planeCopied[i].load()}};
+        }
+        if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"bypassed",tipBypassed.load()},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
             {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
             {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
             {"checked",tipChecks.load()},{"differences",tipErrors.load()}};
@@ -454,9 +464,24 @@ void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,un
     s->halfPixels+=pixels;
     if(s->mode==61){++s->checks;s->errors+=errors;s->halfErrors+=errors;}
 }
+int vkcf_planes_enabled(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->trimPlanes&&(s->mode==69||s->mode==71);
+}
+void vkcf_planes_saved(void* opaque,unsigned stage,uint64_t allocated,uint64_t copied){
+    if(!vkcf_planes_enabled(opaque)||stage>1)return;
+    auto s=static_cast<Session*>(opaque);
+    ++s->planePairs[stage];s->planeAllocated[stage]+=allocated;s->planeCopied[stage]+=copied;
+}
+int vkcf_tip_bypass(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->tipMode!=4||(s->mode!=69&&s->mode!=71)||s->failures)return 0;
+    ++s->tipBypassed;
+    return 1;
+}
 int vkcf_tip_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
-    return s&&s->tipMode&&(s->mode==69||s->mode==71)&&!s->failures;
+    return s&&s->tipMode&&s->tipMode!=4&&(s->mode==69||s->mode==71)&&!s->failures;
 }
 int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
                    const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,

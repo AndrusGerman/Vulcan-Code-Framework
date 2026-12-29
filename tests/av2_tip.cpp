@@ -34,7 +34,25 @@ static bool run(unsigned mode){
     ok&=!vkcf_tip_probe(s,w,h,src.data(),p,a.data(),p,b.data(),p,nullptr,1);
     return !vkcf_me_close(s)&&ok;
 }
+static bool isolation(){
+    SetEnvironmentVariableA("VKCF_AV2_PLANES","1");
+    SetEnvironmentVariableA("VKCF_AV2_TIP","4");
+    void* bypass=vkcf_me_open(71,nullptr);
+    void* cpu=vkcf_me_open(0,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_PLANES","0");
+    SetEnvironmentVariableA("VKCF_AV2_TIP","1");
+    void* active=vkcf_me_open(71,nullptr);
+    bool ok=bypass&&cpu&&active&&vkcf_tip_bypass(bypass)&&!vkcf_tip_enabled(bypass)&&
+        !vkcf_tip_bypass(active)&&vkcf_tip_enabled(active)&&!vkcf_tip_bypass(cpu)&&!vkcf_tip_enabled(cpu)&&
+        vkcf_planes_enabled(bypass)&&!vkcf_planes_enabled(active)&&!vkcf_planes_enabled(cpu);
+    vkcf_planes_saved(bypass,0,128,96);
+    vkcf_planes_saved(active,0,128,96);
+    vkcf_planes_saved(cpu,1,128,96);
+    vkcf_planes_saved(bypass,2,128,96);
+    const int closed=vkcf_me_close(active)|vkcf_me_close(bypass)|vkcf_me_close(cpu);
+    return ok&&!closed;
+}
 int main(){
-    if(!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
+    if(!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;
 }
