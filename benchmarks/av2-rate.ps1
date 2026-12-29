@@ -68,7 +68,7 @@ if($runMode -match '^(.+)-contest([13579])$'){
     $contestMode=[int]$Matches[2]
 }
 Assert-Av2Contest $gpu $contestMode
-Assert-Av2CdefBatch $gpu ([int]$gpu.cdef_gpu.fused_batch) ([int]$gpu.cdef_gpu.staged) ([int]$gpu.cdef_gpu.compact)
+Assert-Av2CdefBatch $gpu ([int]$gpu.cdef_gpu.fused_batch) (([int]$gpu.cdef_gpu.staged+[int]$gpu.cdef_gpu.streamed)) ([int]$gpu.cdef_gpu.compact)
 $tip8Mode=0
 if($runMode -match '^(.+)-tip8x1$'){
     $runMode=$Matches[1]
@@ -153,7 +153,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_ISOLATE=0
     VKCF_AV2_CDEF_ROWS=[int]($gpu.cdef_gpu.requested_rows ?? $gpu.cdef_gpu.band_rows)
     VKCF_AV2_CDEF_COMPACT=[int]$gpu.cdef_gpu.compact
-    VKCF_AV2_CDEF_STAGE=[int]$gpu.cdef_gpu.staged
+    VKCF_AV2_CDEF_STAGE=([int]$gpu.cdef_gpu.staged+[int]$gpu.cdef_gpu.streamed)
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_KEY_ANGLE=$keyAngleMode
     VKCF_AV2_ANGLE=$angleMode

@@ -26,7 +26,8 @@ if($env:VKCF_AV2_DIAGNOSTIC -eq '1'){throw 'Device tracing is diagnostic only'}
 if($env:VKCF_AV2_CDEF_FUSED -and $env:VKCF_AV2_CDEF_FUSED -notmatch '^[0-8]\z'){throw 'Expected CDEF batch 0 to 8'}
 if($env:VKCF_AV2_CDEF_COMPACT -and $env:VKCF_AV2_CDEF_COMPACT -notmatch '^[01]\z'){throw 'Expected CDEF compact 0 or 1'}
 if([int]$env:VKCF_AV2_CDEF_COMPACT -and ![int]$env:VKCF_AV2_CDEF_FUSED){throw 'Compact CDEF requires a fused batch'}
-if($env:VKCF_AV2_CDEF_STAGE -and $env:VKCF_AV2_CDEF_STAGE -notmatch '^[01]\z'){throw 'CDEF staging must be 0 or 1'}
+if($env:VKCF_AV2_CDEF_STAGE -and $env:VKCF_AV2_CDEF_STAGE -notmatch '^[012]\z'){throw 'CDEF staging must be 0, 1 or 2'}
+if($env:VKCF_AV2_CDEF_STAGE -eq '2' -and ![int]$env:VKCF_AV2_CDEF_FUSED){throw 'Streaming requires fused CDEF'}
 $initialPowerLine=$null
 $initialScheme=$null
 $invalid=@()
@@ -369,7 +370,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $t=$p.queue_timing
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne ([int]$p.gdf.compute.calls+[int]$p.gdf_reuse.compute.calls) -or
-               $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
+               $t.open_me.samples -ne ([int]$p.open_me.frames+[int]$p.key_angle_gpu.frames) -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
                $t.cdef.samples -ne ([int]$cdefSubmits+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
                $t.tip.samples -ne [int]$p.tip_gpu.compute.calls -or
                [int]$t.tpl.samples -ne [int]$p.tpl_gpu.submits -or
@@ -748,7 +749,7 @@ for($round=0;$round -lt $Rounds;$round++){
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
             cdefCompact=[int]$p.cdef_gpu.compact;cdefDenseBytes=[long]$p.cdef_gpu.dense_bytes;cdefCopiedBytes=[long]$p.cdef_gpu.copied_bytes
-            cdefStaged=[int]$p.cdef_gpu.staged;cdefUploadBytes=[long]$p.cdef_gpu.uploaded_bytes
+            cdefStaged=([int]$p.cdef_gpu.staged+[int]$p.cdef_gpu.streamed);cdefUploadBytes=[long]$p.cdef_gpu.uploaded_bytes
             cdefFused=[int]$p.cdef_gpu.fused_batch;cdefBands=[long]$p.cdef_gpu.bands;cdefDispatches=[long]$p.cdef_gpu.dispatches
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;

@@ -7,9 +7,12 @@ param([Parameter(Mandatory)][string]$Driver,
       [ValidateRange(0,8)][int]$FusedBatch=0,
       [switch]$Compact,
       [switch]$Stage,
+      [switch]$StreamBands,
       [string]$Build="$PSScriptRoot/../build")
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
+$transfer=if($StreamBands){2}else{[int][bool]$Stage}
+if($StreamBands -and !$FusedBatch){throw 'Streamed CDEF requires a fused batch'}
 if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
 $driverFile=(Resolve-Path -LiteralPath $Driver).Path
 $src=(Resolve-Path -LiteralPath $Source).Path
@@ -31,7 +34,7 @@ try{
     $env:VK_LOADER_DEBUG='layer'
     $env:VKCF_AV2_CDEF_ROWS='6'
     $env:VKCF_AV2_CDEF_COMPACT=[int][bool]$Compact
-    $env:VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
+    $env:VKCF_AV2_CDEF_STAGE=$transfer
     $env:VKCF_AV2_CDEF_FUSED="$FusedBatch"
     foreach($mode in 'cpu','auditar-yuv','cdef-yuv'){
         $prefix="$dir/$mode"
@@ -45,7 +48,7 @@ try{
         if($p.mismatches -or $p.failures){throw "Unexpected failure in $mode"}
         if($mode -eq 'cpu'){$control=$hash;continue}
         if($hash -ne $control){throw "CDEF changed the bitstream in $mode"}
-        Assert-Av2CdefBatch $p $FusedBatch ([int][bool]$Stage) ([int][bool]$Compact)
+        Assert-Av2CdefBatch $p $FusedBatch $transfer ([int][bool]$Compact)
         $m=$p.cdef_gpu
         $audit=$mode -eq 'auditar-yuv'
         if(!(Select-String -LiteralPath "$prefix.log" -Pattern 'Inserted device layer "VK_LAYER_KHRONOS_validation"') -or

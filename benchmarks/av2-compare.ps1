@@ -234,7 +234,7 @@ $cases=foreach($directory in $Directories){
                ($null -ne $bandSetting -and $bands -ne $bandSetting)){throw "Inconsistent CDEF profile $base"}
             $bandSetting=$bands
             $pack=[int]$p.cdef_gpu.fused_batch
-            $stage=[int]$p.cdef_gpu.staged
+            $stage=[int]$p.cdef_gpu.staged+[int]$p.cdef_gpu.streamed
             $compact=[int]$p.cdef_gpu.compact
             Assert-Av2CdefBatch $p $pack $stage $compact
             if(($null -ne $compactSetting -and $compactSetting -ne $compact) -or
@@ -252,6 +252,7 @@ $cases=foreach($directory in $Directories){
             $fusedSetting=$pack
             if($p.cdef_gpu.device_bytes){
                 $cw,$ch=$geometry.Split('x')|ForEach-Object {[int]$_}
+                Assert-Av2BandGeometry $p $cw $ch
                 $expected=[int]$p.cdef_gpu.requested_rows
                 if($cw*$ch -gt 1920*1088){
                     $cap=[math]::Floor(3072/($cw/8))

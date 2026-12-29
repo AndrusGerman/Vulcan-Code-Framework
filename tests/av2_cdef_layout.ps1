@@ -43,4 +43,62 @@ foreach($format in 0,1){
         }
     }
 }
+foreach($mode in 1,2){
+    $p=New-ScoreLayout $true $true
+    $m=$p.cdef_gpu
+    $m.streamed=($mode -eq 2)
+    $m.upload_commands=$m.readback_commands=3*$mode
+    $m.peak_upload_bytes=6144/$mode -as [int]
+    $m.peak_readback_bytes=576/$mode -as [int]
+    Assert-Av2CdefBatch $p 4 $mode 1
+    foreach($field in 'uplink','downlink','overflow','tiny','align','policy','count','null'){
+        $copy=$m.Clone()
+        switch($field){
+            uplink {$copy.upload_commands++}
+            downlink {$copy.readback_commands--}
+            overflow {$copy.peak_upload_bytes=8192}
+            tiny {$copy.peak_readback_bytes=4}
+            align {$copy.peak_upload_bytes--}
+            policy {$copy.streamed=!$m.streamed}
+            count {$copy.upload_commands=1}
+            null {$copy.peak_readback_bytes=$null}
+        }
+        $rejected=$false
+        try{Assert-Av2CdefBatch @{cdef_gpu=$copy} 4 $mode 1}catch{$rejected=$true}
+        if(!$rejected){throw "Invalid stream accepted for $mode/$field"}
+        ++$checked
+    }
+}
+# 3840x2160, one three-plane map in 24-block-row batches. The last
+# submission starts at row 264 and consumes the two prefetched lines.
+function New-BandGeometry {
+    $m=@{streamed=$true;compute=@{calls=1};blocks=129600;band_rows=6;fused_batch=4
+         uploaded_bytes=49766400;dense_bytes=16070400;peak_upload_bytes=4454400;peak_readback_bytes=1428480}
+    $first=@{map=1;first_row=0;rows=24;planes=3;upload_bytes=4454400;readback_bytes=1428480}
+    $mid=@{map=1;first_row=24;rows=24;planes=3;upload_bytes=4423680;readback_bytes=1428480}
+    $last=@{map=1;first_row=264;rows=6;planes=3;upload_bytes=1075200;readback_bytes=357120}
+    @{cdef_gpu=$m;device_trace=@{recent=@($first,$mid,$last)}}
+}
+Assert-Av2BandGeometry (New-BandGeometry) 3840 2160
+foreach($field in 'first','middle','end','rows','cols','peak','stride','order','short','overlap'){
+    $p=New-BandGeometry
+    $m=$p.cdef_gpu
+    $q=$p.device_trace.recent
+    switch($field){
+        first {$q[0].upload_bytes-=30720}
+        middle {$q[1].upload_bytes+=30720}
+        end {$q[2].upload_bytes+=30720}
+        rows {$q[2].rows++}
+        cols {$m.blocks++}
+        peak {$m.peak_upload_bytes+=4}
+        stride {$m.peak_readback_bytes-=4}
+        order {$q[1].first_row++}
+        short {$q[0].readback_bytes-=4}
+        overlap {$q[2].first_row=288}
+    }
+    $rejected=$false
+    try{Assert-Av2BandGeometry $p 3840 2160}catch{$rejected=$true}
+    if(!$rejected){throw "Invalid CDEF slice accepted for $field"}
+    ++$checked
+}
 "Rejected $checked inconsistent CDEF layouts"

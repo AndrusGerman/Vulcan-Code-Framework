@@ -77,7 +77,12 @@ function Assert-Av2History($Profile){
                $s.joint_pairs -or $s.joint_blocks -or !($s.recorded_mask -band 260) -or
                [bool]$s.upload_bytes -ne [bool]($s.recorded_mask -band 512) -or
                [bool]$s.readback_bytes -ne [bool]($s.recorded_mask -band 32) -or
-               ($s.upload_bytes -and $s.first_row)){throw 'Incomplete CDEF map history'}
+               (!$Profile.cdef_gpu.streamed -and $s.upload_bytes -and $s.first_row)){throw 'Incomplete CDEF map history'}
+            if($Profile.cdef_gpu.streamed -and (!$s.upload_bytes -or !$s.readback_bytes -or
+               $s.upload_bytes -gt $Profile.cdef_gpu.peak_upload_bytes -or
+               $s.readback_bytes -gt $Profile.cdef_gpu.peak_readback_bytes)){
+                throw 'Incomplete CDEF band transfers'
+            }
         }elseif($s.recorded_mask -band 64){
             if($s.engine -ne 4 -or $s.joint_pairs -lt 1 -or $s.joint_pairs -gt 1024 -or
                $s.joint_blocks -lt 1 -or $s.joint_blocks -gt 4096){throw 'Incomplete joint history'}
@@ -101,11 +106,30 @@ function Assert-Av2JointRounds($j){
        ($calls -eq 1 -and $j.pair_evaluations -ne $j.pairs*$j.rounds) -or
        ($j.mode -eq 2 -and $j.checked -ne 8L*$calls)){throw 'Inconsistent joint search history'}
 }
-function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,1)][int]$Staged=0,[ValidateRange(0,1)][int]$Compact=0){
+function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,2)][int]$Staged=0,[ValidateRange(0,1)][int]$Compact=0){
     Assert-Av2JointRounds $Profile.joint_gpu
     $m=$Profile.cdef_gpu
     if(!$m){return}
-    if([int]$m.staged -ne $Staged){throw 'CDEF transfer policy mismatch'}
+    if([int]$m.staged -ne [int]($Staged -gt 0) -or [bool]$m.streamed -ne ($Staged -eq 2)){
+        throw 'CDEF transfer policy mismatch'
+    }
+    if($null -ne $m.streamed -or $Staged -eq 2){
+        if($m.streamed -isnot [bool] -or ($m.streamed -and !$Expected)){throw 'Invalid CDEF stream policy'}
+        foreach($n in 'upload_commands','readback_commands','peak_upload_bytes','peak_readback_bytes'){
+            if(($m.$n -isnot [int] -and $m.$n -isnot [long]) -or $m.$n -lt 0){throw "Invalid CDEF $n"}
+        }
+        $up=if($m.streamed){$m.submits}else{$m.uploads}
+        $down=if($m.streamed){$m.submits}else{$m.copies}
+        if($m.upload_commands -ne $up -or $m.readback_commands -ne $down -or
+           [bool]$up -ne [bool]$m.peak_upload_bytes -or !$m.peak_readback_bytes -or
+           $m.peak_upload_bytes%4 -or $m.peak_readback_bytes%4 -or
+           $m.peak_upload_bytes -gt $m.upload_capacity -or $m.peak_upload_bytes -gt $m.uploaded_bytes -or
+           $m.peak_readback_bytes -gt $m.copied_bytes -or
+           [long]$up*$m.peak_upload_bytes -lt $m.uploaded_bytes -or
+           [long]$down*$m.peak_readback_bytes -lt $m.copied_bytes){
+            throw 'Inconsistent CDEF transfer commands'
+        }
+    }
     $dense=$m.copied_bytes
     if([int]$m.compact -ne $Compact -or ($Compact -and !$Expected)){throw 'CDEF compact policy mismatch'}
     if($null -ne $m.compact -or $null -ne $m.dense_bytes){
@@ -167,6 +191,46 @@ function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[Valida
        $m.dispatches -lt $m.bands -or $m.dispatches -gt 3*$m.bands -or
        ($Expected -and $m.dispatches -ne $m.bands)){throw 'Inconsistent CDEF batch counters'}
 }
+# All frames in a timed comparison share one geometry. The largest input
+# transfer is the first band of the map with the most source planes.
+function Assert-Av2BandGeometry($Profile,[int]$Width,[int]$Height){
+    $m=$Profile.cdef_gpu
+    if(!$m.streamed){return}
+    $w=8*[int][math]::Ceiling($Width/8)
+    $h=8*[int][math]::Ceiling($Height/8)
+    if($Width -le 0 -or $Height -le 0 -or $w -gt 8192 -or $h -gt 8192 -or
+       !$m.fused_batch -or !$m.compute.calls -or $m.blocks -ne $m.compute.calls*($w/8)*($h/8)){
+        throw 'Invalid CDEF transfer geometry'
+    }
+    $rows=if($m.band_rows){[math]::Min([int]($h/8),[int]($m.band_rows*$m.fused_batch))}else{[int]($h/8)}
+    if($rows -lt 1){throw 'Invalid CDEF transfer height'}
+    $b=[long]($w/8)*($h/8)
+    $pairs=$m.uploaded_bytes/(128L*$b)-$m.compute.calls
+    $scored=($m.dense_bytes/(4L*$b)-$m.compute.calls)/10
+    $hasUV=$scored -gt $pairs
+    $planes=1+[int]($pairs -gt 0)+[int]$hasUV
+    $halo=if(8*$rows -lt $h){4*$w*(1+[int]$hasUV)}else{0}
+    $peak=16*$w*$rows*$planes+$halo
+    $unit=4*($w/8)*$rows
+    if($m.peak_upload_bytes -ne $peak -or $m.peak_readback_bytes%$unit -or
+       $m.peak_readback_bytes -lt $unit -or $m.peak_readback_bytes -gt (1+10*[int]($pairs -gt 0)+20*[int]$hasUV)*$unit){
+        throw 'Incorrect CDEF transfer peak'
+    }
+    foreach($s in @($Profile.device_trace.recent)+@($Profile.device_trace.slowest_fence,$Profile.device_trace.longest_gap)){
+        if(!$s.map){continue}
+        $remaining=[int]($h/8)-$s.first_row
+        $n=[math]::Min([int]$rows,[int]$remaining)
+        if($remaining -le 0 -or $s.first_row%$rows -or $s.rows -ne $n -or $s.planes -notin 1,2,3){
+            throw 'Out-of-range CDEF slice'
+        }
+        $delta=4*$w*(1+[int]($s.planes -eq 3))*([int]($remaining -gt $n)-[int]($s.first_row -ne 0))
+        $step=4*($w/8)*$n
+        if($s.upload_bytes -ne 16*$w*$n*$s.planes+$delta -or $s.readback_bytes%$step -or
+           $s.readback_bytes -lt $step -or $s.readback_bytes -gt @(0,1,11,31)[$s.planes]*$step){
+            throw 'Incorrect CDEF slice bytes'
+        }
+    }
+}
 function Assert-Av2Storage($Profile,[int]$Expected){
     $s=$Profile.storage
     if($Expected -notin 0,1 -or [int][bool]$s.mapped -ne $Expected){throw 'Storage policy mismatch'}
@@ -207,6 +271,9 @@ function Assert-Av2KeyAngle($Profile,[ValidateRange(0,4)][int]$Mode){
                  'blocks','trials','excluded','rejected','wins','misses'){
         $v=$r.$n
         if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid key angle counter $n"}
+    }
+    if($Profile.queue_timing -and $Profile.queue_timing.open_me.samples -ne ([int]$Profile.open_me.frames+$r.frames)){
+        throw 'Missing intra or inter search timestamps'
     }
     if($Profile.angle_gpu.mode -ne 1 -or $r.mode -ne $Mode -or !$r.frames -or
        $r.errors -or !$r.quadrants -or $r.quadrants%(4*$r.frames) -or

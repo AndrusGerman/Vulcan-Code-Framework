@@ -7,6 +7,7 @@ param([Parameter(Mandatory)][string]$Driver,
       [ValidateRange(0,8)][int]$FusedBatch=0,
       [switch]$Compact,
       [switch]$Stage,
+      [switch]$StreamBands,
       [string]$Build="$PSScriptRoot/../build",
       [ValidateRange(0,60)][int]$Seconds=0,
       [switch]$MotionAudit,
@@ -15,6 +16,8 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$WarpAudit)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
+$transfer=if($StreamBands){2}else{[int][bool]$Stage}
+if($StreamBands -and !$FusedBatch){throw 'Streamed CDEF requires a fused batch'}
 if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
 if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit) -gt 1){throw 'Select one motion audit at a time'}
 $icd=(Resolve-Path -LiteralPath $Driver).Path
@@ -35,7 +38,7 @@ $settings=@{
     VK_LAYER_ENABLES=$null
     VKCF_AV2_CDEF_ROWS='6'
     VKCF_AV2_CDEF_COMPACT=[int][bool]$Compact
-    VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
+    VKCF_AV2_CDEF_STAGE=$transfer
     VKCF_AV2_CDEF_FUSED="$FusedBatch"
     VKCF_AV2_JOINT='1'
     VKCF_AV2_CDEF_ISOLATE='0'
@@ -86,7 +89,7 @@ try{
         }
         $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
         Assert-Av2Contest $p $policy
-        Assert-Av2CdefBatch $p $FusedBatch ([int][bool]$Stage) ([int][bool]$Compact)
+        Assert-Av2CdefBatch $p $FusedBatch $transfer ([int][bool]$Compact)
         Assert-Av2History $p
         $trace=$p.device_trace
         if(!$trace.batch -or $trace.batch -ne $trace.submitted -or $trace.batch -ne $trace.completed -or

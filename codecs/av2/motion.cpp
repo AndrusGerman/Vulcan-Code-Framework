@@ -402,10 +402,12 @@ struct Session {
         char flag[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_CDEF_COMPACT",flag,2)==1&&flag[0]=='1';
     }();
-    const bool cdefStage=[](){
+    const unsigned cdefTransfer=[](){
         char flag[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_CDEF_STAGE",flag,2)==1&&flag[0]=='1';
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_STAGE",flag,2)==1&&flag[0]>='1'&&flag[0]<='2'?
+            unsigned(flag[0]-'0'):0u;
     }();
+    const bool cdefStage=cdefTransfer!=0;
     const unsigned cdefFused=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_CDEF_FUSED",v,2)==1&&v[0]>='1'&&v[0]<='8'?
@@ -689,6 +691,9 @@ struct Session {
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"compact",cdefMap->compact},{"dense_bytes",cdefMap->denseBytes},
             {"columns_y",cdefMap->columnsY},{"columns_uv",cdefMap->columnsUV},
+            {"streamed",cdefMap->streamed},{"upload_commands",cdefMap->uploadCommands},
+            {"readback_commands",cdefMap->readbackCommands},{"peak_upload_bytes",cdefMap->peakUpload},
+            {"peak_readback_bytes",cdefMap->peakReadback},
             {"staged",cdefStage},{"upload_capacity",cdefMap->pixelCapacity},{"uploads",cdefMap->uploads},
             {"uploaded_bytes",cdefMap->uploadedBytes},{"host_cached",cdefMap->upload.cached},
             {"fused_batch",cdefMap->fusedBatch},{"bands",cdefMap->bands},{"dispatches",cdefMap->dispatches},
@@ -1625,6 +1630,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             const unsigned bytes=(s->field->w/8)*(s->field->h/8)*(uvMode?124u:trialMode?44u:4u);
             const unsigned available=(uvMode?6u:trialMode?4u:2u)*s->field->w*s->field->h;
             s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes,s->cdefStage?available:0u,s->cdefCompact);
+            s->cdefMap->streamed=s->cdefTransfer==2;
         }
         const auto t=vkcf_me_clock();
         const unsigned offset=s->cdefStage?0u:2*s->field->plane;

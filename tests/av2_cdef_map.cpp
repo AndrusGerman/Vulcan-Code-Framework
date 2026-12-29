@@ -17,6 +17,10 @@ int main(int argc,char** argv)try{
     compute::Search g(true,input,CdefMap::required(maxW,maxH,true,true)+64);
     CdefMap map(g,g.outputCapacity-64);
     CdefMap isolated(g,g.outputCapacity-64,input);
+    CdefMap stream(g,g.outputCapacity-64,input);
+    stream.streamed=true;
+    auto streamed=static_cast<uint32_t*>(stream.result(g));
+    uint64_t streamedWords=0;
     auto separate=static_cast<uint32_t*>(isolated.result(g));
     check(separate!=g.output.ptr&&isolated.source(g,0,input)!=g.input.ptr);
     check(CdefMap::rowsFor(3840,2160,15)==6&&CdefMap::rowsFor(3840,2160,0)==6);
@@ -40,7 +44,13 @@ int main(int argc,char** argv)try{
     reject([&]{isolated.run(g,offset,8,8,1,true,true,1,2,4,4);});
     reject([&]{isolated.run(g,offset,8,8,1,true,true,1024,1,4,4);});
     isolated.compact=false;
-    check(rejects==14&&map.submits==0&&isolated.submits==0);
+    reject([&]{stream.run(g,0,8,8,1,true,true,1,1,4,0);});
+    map.streamed=true;
+    reject([&]{map.run(g,0,8,8,1,true,true,1,1,4,1);});
+    map.streamed=false;
+    reject([&]{CdefMap::Spans s;s.add(4,12,16);s.add(8,16,16);});
+    reject([&]{CdefMap::Spans s;s.add(0,18,16);});
+    check(rejects==18&&map.submits==0&&isolated.submits==0&&stream.submits==0);
     uint64_t compactWords=0,saved=0;
     std::mt19937 rng(288);
     auto pixels=static_cast<uint16_t*>(g.input.ptr);
@@ -111,6 +121,25 @@ int main(int argc,char** argv)try{
             if(level==4||level==5)check(4*index<bytes);
             compactWords+=index;saved+=bytes-4*index;
             isolated.compact=false;
+            // Use a different allocation, so a full upload cannot hide missing
+            // rows. The first run includes the smallest possible chroma band.
+            std::memcpy(stream.source(g,pos,sourceSize),staged,sourceSize);
+            for(unsigned pack:{1u,2u,4u}){
+                if(full&&w==3840&&pack==1)continue;
+                const unsigned rows=pack==1?1u:6u;
+                stream.compact=pack!=2;
+                const unsigned len=stream.compact?4*index:bytes;
+                const auto prev=stream.submits;
+                const auto up=stream.uploadedBytes,down=stream.copiedBytes;
+                std::memset(streamed,0xbe,stream.capacity);
+                stream.run(g,pos,w,h,rows,luma,chroma,mask,uv,damping,pack);
+                check(stream.resultBytes==len&&stream.uploadedBytes-up==sourceSize&&stream.copiedBytes-down==len);
+                check(stream.submits-prev==(h/8+rows*pack-1)/(rows*pack));
+                check(stream.uploadCommands==stream.submits&&stream.readbackCommands==stream.submits);
+                check(!std::memcmp(streamed,stream.compact?separate:expected.data(),len));
+                if(len<stream.capacity)check(streamed[len/4]==0xbebebebe);
+                streamedWords+=len/4;
+            }
             check(std::all_of(out,out+g.outputCapacity/4,[](uint32_t v){return v==0xabababab;}));
             check(std::all_of(pixels+offset/2,pixels+(offset+sourceSize)/2,[](uint16_t v){return v==0xefef;}));
             std::memcpy(pixels+offset/2,staged,sourceSize);
@@ -140,6 +169,8 @@ int main(int argc,char** argv)try{
             }
         }
     }
+    std::printf("Streamed values=%llu maps=%u commands=%u peak_up=%u peak_down=%u\n",
+                (unsigned long long)streamedWords,stream.copies,stream.submits,stream.peakUpload,stream.peakReadback);
     std::printf("Dedicated uploads=%u bytes=%llu copies=%u\n",isolated.uploads,
                 (unsigned long long)isolated.uploadedBytes,isolated.copies);
     std::printf("Compact words=%llu saved=%llu\n",(unsigned long long)compactWords,(unsigned long long)saved);

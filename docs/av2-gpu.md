@@ -1334,3 +1334,54 @@ El diagnóstico de 1920×1088 no descarta nuevas pérdidas del dispositivo en 4K
 ```
 
 El banco admite los sufijos -key1 a -key4 después de -contest5-angle1 u otra política contest impar con angle1. Para medir la variante conservadora se usa -key3 y para auditarla -key4 junto a su control sin sufijo.
+
+## 3.01 · Transferencias CDEF por bandas
+
+El ajuste experimental VKCF_AV2_CDEF_STAGE=2 divide las copias de entrada y salida entre los envíos existentes. Requiere el kernel fusionado (VKCF_AV2_CDEF_FUSED de 1 a 8). El valor 0 mantiene la entrada compartida y el valor 1 conserva las transferencias dedicadas de imagen completa. Los diagnósticos aceptan -StreamBands.
+
+En el modo 2 se copian hasta seis intervalos de entrada por envío. Para las reconstrucciones Y, U y V se añaden dos filas inferiores de contexto, excepto al llegar al borde. La siguiente banda empieza a transferir después de esas filas. Los planos originales solo se leen para evaluar el error de los píxeles centrales. Las regiones adyacentes se combinan antes de grabar el comando. En el retorno se copia el segmento de direcciones y, cuando se calculan, los segmentos de costes Y y UV. La distribución del mapa, los índices absolutos y las barreras entre copia y cómputo se mantienen. El consumidor de SVT recibe el mapa una vez completada la última banda.
+
+Las métricas uploads y copies cuentan mapas completos. Los contadores upload_commands y readback_commands cuentan los comandos Vulkan. Los máximos peak_upload_bytes y peak_readback_bytes corresponden al mayor volumen transferido en un envío. Se comprueba que se haya transferido cada mapa completo y se validan las longitudes según geometría, incluidos los bordes. Sigue reservada la capacidad de fotograma completo en memoria. El objetivo del cambio es reducir los máximos por envío, a costa de grabar más comandos de copia dentro de los mismos lotes.
+
+Con SwiftShader, las pruebas diferenciales de geometrías pequeñas y UHD verificaron respectivamente 2 269 220 y 13 815 620 valores de la ruta por bandas frente a los kernels separados. Se probaron planos individuales, imágenes 4:2:0 de 10 bits, distribución densa y compacta, bandas mínimas y parciales, memoria de trabajo independiente, centinelas y 18 errores de parámetros. Se rechazaron 70 perfiles de distribución o transferencia incoherentes. Las cuatro combinaciones de ejecución de CDEF y selección conjunta en CPU o Vulkan produjeron el mismo flujo para 642×362.
+
+En la muestra 4K de 24 cuadros de tip96, SwiftShader terminó los 233 envíos bajo validación. Con lotes de cuatro bandas de seis filas de bloques, los 12 mapas usaron 144 envíos. El máximo de entrada fue de 4 454 400 bytes en lugar de 49 766 400 para un mapa de tres planos (−91,05 %). El máximo de lectura fue de 737 280 bytes. Los totales fueron de 464 486 400 y 62 208 000 bytes. El resultado coincidió por SHA-256 con la referencia de 3.00 con CDEF en SVT, de 444 021 bytes. AVM verificó los 24 cuadros con profundidad y masterización intactas.
+
+### Comprobación física de la RTX 5070 Laptop
+
+Cada prueba usó un flujo de control SwiftShader, la API por fotogramas, LP 3, preset 5, CRF 132, contest5, rank17, angle1, key3, CDEF compacto, seis filas de bloques por banda, validación Khronos y vigilancia de eventos de Windows. Se redujo el lote conforme aumentó la anchura, para limitar los píxeles procesados y transferidos en cada envío.
+
+| Resolución | Cuadros | Bandas por lote | Mapas | Envíos totales | Máxima subida CDEF | Máxima lectura CDEF |
+|---|---:|---:|---:|---:|---:|---:|
+| 1920×1088 | 16 | 4 | 8 | 108 | 2 227 200 B | 368 640 B |
+| 2560×1440 | 16 | 2 | 8 | 180 | 1 495 040 B | 245 760 B |
+| 3840×2160 | 8 | 1 | 4 | 210 | 1 136 640 B | 184 320 B |
+| 3840×2160 | 16 | 1 | 8 | 420 | 1 136 640 B | 184 320 B |
+
+Las cuatro pruebas fueron idénticas por SHA-256 a sus controles, AVM verificó los cuadros, la profundidad de 10 bits, CICP 9/16/9, rango limitado y masterización. Se descartó antes de cualquier prueba física el control de cuatro cuadros UHD porque SVT no utilizó costes de luminancia de CDEF. La prueba de 16 cuadros UHD completó el séptimo mapa y el siguiente sin incidentes. El máximo de GPU registrado en CDEF fue de 3,668 ms. No se cambió la configuración de energía ni del controlador.
+
+Este resultado no identifica la causa del fallo de 2.93. Además de las transferencias, cambiaron el tamaño de lote, las políticas de predicción y otras partes del codificador. La ausencia de fallos en muestras cortas deja pendiente la estabilidad sostenida.
+
+### Medición corta en la RTX frente a CPU SIMD
+
+La primera comparación de 24 cuadros reveló que el banco aún exigía una marca de movimiento por imagen inter. Se corrigió para contar también una por cada imagen intra analizada y se añadió una prueba de regresión. El control rechazó después la muestra de 24 cuadros porque SVT desactivó TIP en todos ellos. Se mantuvo el requisito y se pasó a tip96. Se excluyeron las dos pruebas de 24 cuadros de los resultados de rendimiento.
+
+Resultado de loop301-96, una ronda con tip96 a 3840×2160, FFmpeg, LP 0, preset 5, CRF 132, memoria mapeada, política de memoria 2, una banda por lote, mapa compacto y transferencias por bandas. El tiempo se mide de extremo a extremo, incluida la inicialización.
+
+| Ruta | Segundos | fps | Bytes de vídeo | PSNR dB | VMAF |
+|---|---:|---:|---:|---:|---:|
+| CPU SIMD | 83,430 | 1,151 | 1 047 909 | 53,035 | 97,226 |
+| AV2 3.01 híbrido | 54,324 | 1,767 | 1 091 870 | 52,424 | 96,652 |
+
+La mejora de velocidad fue del 53,58 %, el tamaño aumentó un 4,20 % y el VMAF bajó 0,573 puntos tras el mapeo a SDR de 1080p. AVM confirmó los 96 cuadros híbridos de 10 bits con CICP 9/16/9, rango limitado y masterización HDR10. Se completaron 48 mapas CDEF en 2160 envíos más 48 búsquedas conjuntas. Sin incidentes registrados durante las dos pasadas. Se obtuvieron 105 lecturas válidas de la RTX en el híbrido, utilización global media del 4,09 %, máxima del 36 % y pico de memoria de 508 MiB. La cobertura válida de telemetría del control CPU fue del 37,63 %. Los datos de dispositivo incluyen otros procesos.
+
+El motor híbrido tardó 1,79 segundos menos que en la prueba anterior de 96 cuadros. La CPU tardó 9,63 segundos menos. El cociente de velocidades pasó de 1,66× a 1,54× en rondas separadas. Se requieren muestras alternadas bajo las mismas condiciones para atribuir la diferencia a un cambio del motor.
+
+La selección de modos de SVT estuvo activa durante 31,18 s, de los cuales 15,77 s fueron exclusivos de esa etapa. La segunda pasada de particionado PD1 realizó 13 335 llamadas en ambas rutas y acumuló 77,04 segundos entre trabajadores en el híbrido. Los intervalos de GPU sumaron 2,28 s y las esperas registradas fuera de selección de modos fueron 2,67 s. La reducción necesaria para alcanzar el doble en la muestra es de 12,61 s. Acelerar únicamente las transferencias sería insuficiente.
+
+El banco conserva screenPassed=false. Quedan pendientes dos o más rondas sostenidas por escena, varias escenas y alcanzar 2×. Las cifras de esta prueba no autorizan automáticamente una conversión completa.
+
+```powershell
+& ./tests/av2_cdef_layout.ps1
+& ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -Source $clip -StreamBands -FusedBatch 4 -Compact -OutputDir $directorioNuevo
+```

@@ -14,10 +14,12 @@ param([Parameter(Mandatory)][string]$Source,
       [switch]$FrameApi,
       [switch]$Compact,
       [switch]$Stage,
+      [switch]$StreamBands,
       [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe")
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-clock.ps1"
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
+$transfer=if($StreamBands){2}else{[int][bool]$Stage}
 $src=(Resolve-Path -LiteralPath $Source).Path
 $exe=(Resolve-Path -LiteralPath $Encoder).Path
 $hash=(Get-FileHash -LiteralPath $Reference).Hash
@@ -31,7 +33,7 @@ $settings=@{
     VK_LOADER_DEBUG='layer'
     VKCF_AV2_CDEF_ROWS='6'
     VKCF_AV2_CDEF_COMPACT=[int][bool]$Compact
-    VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
+    VKCF_AV2_CDEF_STAGE=$transfer
     VKCF_AV2_CDEF_FUSED="$Batch"
     VKCF_AV2_JOINT='1'
     VKCF_AV2_CDEF_ISOLATE="$Isolation"
@@ -97,7 +99,7 @@ try{
        ![double]::IsFinite($p.open_me.pipeline_setup_ms) -or $p.open_me.pipeline_setup_ms -gt $p.setup_ms)){
         throw 'Incorrect shared motion pipeline initialization'
     }
-    Assert-Av2CdefBatch $p $Batch ([int][bool]$Stage) ([int][bool]$Compact)
+    Assert-Av2CdefBatch $p $Batch $transfer ([int][bool]$Compact)
     $map=[int]$p.cdef_gpu.submits
     $joint=[int]$p.joint_gpu.compute.calls
     if([int]$p.cdef_isolation.mode -ne $Isolation -or [bool]$map -eq [bool]($Isolation -band 1) -or
@@ -105,7 +107,7 @@ try{
        $p.queue_timing.cdef.samples -ne $map+$joint -or !$p.stages.cdef.calls){throw 'Incorrect CDEF routing'}
     if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
     $result=[pscustomobject]@{
-        since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$Stage;batch=$Batch;policy=$Policy
+        since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$transfer;streamed=[bool]$StreamBands;batch=$Batch;policy=$Policy
         compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
         denseBytes=$p.cdef_gpu.dense_bytes;copiedBytes=$p.cdef_gpu.copied_bytes
         map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms
