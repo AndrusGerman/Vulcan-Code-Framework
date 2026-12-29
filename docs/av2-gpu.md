@@ -917,3 +917,41 @@ RMV1 sustituyó efectivamente 6987 búsquedas de 24 candidatos. El vídeo result
 La GPU calculó 41 783 280 SAD de candidatos para 1 740 970 posiciones interiores, y la CPU evitó 167 688 cálculos. Eso equivale a un 0,40 % del trabajo anticipado. La cobertura de las consultas fue del 1,46 %. El tiempo acumulado de GPU en TIP pasó de 298,81 a 457,42 ms. Esta diferencia solo explica una parte del aumento de 7,45 s de tiempo total. La RTX registró 4,13 % medio y 43 % de pico en 108 muestras con TPL7, y 3,36 % medio y 45 % de pico en 124 con RMV1. El máximo de memoria registrado fue 448 MiB en ambos. Solo se obtuvieron 46 de 114 lecturas del control CPU, todas al 0 %.
 
 RMV1 se mantiene como opción experimental. Antes de calcular más posiciones interesa medir la distribución de vectores solicitados, su repetición y las causas de incompatibilidad. El script benchmarks/av2-refinemv.ps1 recibe los tres archivos IVF con -Baseline, -Audit y -Active y comprueba el vídeo, las dimensiones de la tabla y los recuentos de ambos modos.
+
+## 2.84. Salida por coste central antes de generar ventanas
+
+Los modos -rmv3 y -rmv4 aplican primero la prueba del centro de SVT en la RTX. Se suman las diferencias absolutas en las diez filas pares del bloque de 20×20. Tras desplazar dos bits por la precisión de 10 bits, al coste se le resta su octava parte redondeada hacia abajo. Si queda por debajo de 800, el shader publica el coste central y termina el grupo sin explorar los otros 24 desplazamientos. Para el resto de las posiciones mantiene la reducción y los desempates de 2.83. El despacho sigue dentro del envío TIP y cada posición ocupa una palabra de 32 bits.
+
+RMV3 consume el centro solo con dos vectores nulos, bloque interior alineado de 16×16, mismas referencias y pasos de línea, sin escalado ni recorte relevante y sin un consumidor de las ventanas para flujo óptico. Conserva los vectores iniciales y el contador de subbloques, y actualiza el indicador de salida central. Si AV2 exige un movimiento distinto del centro se utiliza el buscador nativo. RMV4 compara el coste central propuesto con la ejecución de SVT y mantiene las decisiones de CPU. Los modos anteriores continúan disponibles.
+
+Se añadieron casos de coste normalizado 913 y 914. El descuento entero los lleva respectivamente a 799 y 800, por lo que solo el primero debe terminar antes de tiempo. Pasaron las 15 pruebas CTest, la validación de sincronización de Khronos y spirv-val. El banco rechazó 196 perfiles alterados incluyendo cambios en los contadores de ventanas y salidas anticipadas.
+
+### Auditoría 4K sobre tip96
+
+La auditoría audit284-uhd comparó 18 617 costes centrales y 6987 búsquedas completas. No registró diferencias y produjo el mismo vídeo que el control TPL7 de loop283-uhd. Del total de 1 739 179 consultas al centro en este contexto, el 1,07 % reunía las condiciones para evitar la generación de las dos ventanas. Las 477 619 consultas a los 24 desplazamientos solo cuentan las búsquedas que llegan a esa etapa.
+
+| Cómputo en Vulkan durante 55 fotogramas con mapa | RMV1 de 2.83 | RMV3 de 2.84 |
+| --- | ---: | ---: |
+| Posiciones interiores | 1 740 970 | 1 740 970 |
+| Posiciones con salida por el centro | 0 | 1 018 871 |
+| SAD de los desplazamientos vecinos | 41 783 280 | 17 330 376 |
+| SAD del centro | 0 | 1 740 970 |
+| Total de evaluaciones SAD en el shader | 41 783 280 | 19 071 346 |
+
+Esto reduce un 54,36 % las evaluaciones SAD de este shader, incluyendo el coste adicional del centro. El resultado de tiempo de la conversión debe medirse por separado.
+
+### Comparación de codificación
+
+En loop284-uhd se hizo una ronda en serie de 96 fotogramas 3840×2160, con preset 5, CRF 132, LP automático, CDEF en grupos de 15 filas y modo de ahorro. VMAF se calculó tras mapear el material a SDR de 1080p.
+
+| Motor | Tiempo (s) | fps | Mejora frente a CPU | Bytes | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 86,145 | 1,114 | Referencia | 1 047 377 | 97,206 |
+| Híbrido TPL7 | 53,625 | 1,790 | +60,64 % | 1 073 228 | 96,644 |
+| Híbrido TPL7 y RMV3 | 56,206 | 1,708 | +53,27 % | 1 073 228 | 96,644 |
+
+Los vídeos de TPL7, RMV4 y RMV3 son idénticos por SHA-256. El control CPU y la variante híbrida reproducen los flujos 4K HDR10 comprobados en la versión 2.82. La diferencia frente a CPU es de +2,47 % de tamaño y −0,562 VMAF. Se mantuvieron las 6987 sustituciones de búsquedas completas y además se evitó preparar 37 234 ventanas para las 18 617 salidas anticipadas.
+
+El tiempo de GPU acumulado en TIP pasó de 301,80 a 421,13 ms entre TPL7 y RMV3. El uso medio del dispositivo fue 4,50 % con un pico de 65 % en las 102 muestras de TPL7 y 4,12 % con un pico de 35 % en las 110 de RMV3. Ambas alcanzaron 446 MiB de memoria en la telemetría. Se pudieron leer 32 de 92 muestras del control CPU, todas al 0 %.
+
+RMV3 tardó un 4,81 % más que TPL7 en esta ronda y permanece desactivado de serie. El criterio de 2× sostenido sigue pendiente. Antes de ampliar las tablas conviene cubrir la predicción de 8×8 de TIP con los vectores proyectados del fotograma y medir su uso real. Las tablas de 16×16 con movimiento nulo solo sirven a una pequeña parte de las consultas.
