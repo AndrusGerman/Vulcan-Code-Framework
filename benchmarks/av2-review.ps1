@@ -69,7 +69,7 @@ function Assert-Av2Tx($Profile,[int]$Mode){
 }
 function Assert-Av2Contest($Profile,[int]$Mode){
     $r=$Profile.contest_gpu
-    if([int]$r.mode -ne $Mode -or $Mode -lt 0 -or $Mode -gt 6){throw 'Contest policy mismatch'}
+    if([int]$r.mode -ne $Mode -or $Mode -lt 0 -or $Mode -gt 8){throw 'Contest policy mismatch'}
     if(!$Mode){return}
     foreach($key in 'mode','frames','tiles','checked','errors'){
         if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){throw 'Invalid contest counters'}
@@ -89,6 +89,23 @@ function Assert-Av2Contest($Profile,[int]$Mode){
         $blocks+=$b.blocks
     }
     if(!$blocks){throw 'Missing spatial decisions'}
+    if($Mode -lt 7){
+        if($r.search){throw 'Unexpected motion grades'}
+        return
+    }
+    if($r.search.Count -ne 3){throw 'Missing motion grades'}
+    $total=0
+    for($i=0;$i -lt 3;$i++){
+        $s=$r.search[$i]
+        foreach($name in 'blocks','pme','subpel','highest'){
+            if(($s.$name -isnot [long] -and $s.$name -isnot [int]) -or
+               $s.$name -lt 0 -or $s.$name -gt $s.blocks){throw 'Invalid motion counters'}
+        }
+        if(($i -eq 0 -and ($s.highest -ne $s.blocks -or $s.subpel)) -or
+           ($i -eq 1 -and $s.subpel -gt $s.highest)){throw 'Invalid motion protection'}
+        $total+=$s.blocks
+    }
+    if(!$total){throw 'Missing motion coverage'}
 }
 function Assert-Av2Tip8($Profile,[int]$Mode){
     $r=$Profile.tip8_gpu

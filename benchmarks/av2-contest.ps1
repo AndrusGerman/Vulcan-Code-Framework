@@ -20,16 +20,18 @@ $profiles=foreach($file in $Baseline,$Audit,$Active){
 }
 $control,$shadow,$live=$profiles
 $policy=[int]$live.contest_gpu.mode
-if($policy -notin 1,3,5){throw 'Expected an active policy'}
+if($policy -notin 1,3,5,7){throw 'Expected an active policy'}
 Assert-Av2Contest $control 0
 Assert-Av2Contest $shadow ($policy+1)
 Assert-Av2Contest $live $policy
 if($shadow.contest_gpu.tiles -ne $live.contest_gpu.tiles){throw 'Inconsistent contest grid'}
-$eligible=@($shadow.contest_gpu.bins | Select-Object -Skip ((5-$policy)/2))
+$eligible=@($shadow.contest_gpu.bins | Select-Object -Skip ([Math]::Max(0,[int]((5-$policy)/2))))
 $blocks=($eligible|Measure-Object blocks -Sum).Sum
 if(!$blocks){throw 'No eligible block in audit'}
 [pscustomobject]@{
     policy=$policy
+    motionAudit=$shadow.contest_gpu.search
+    motionActive=$live.contest_gpu.search
     frames=$live.contest_gpu.frames
     checked=$shadow.contest_gpu.checked
     eligible=$blocks

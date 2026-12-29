@@ -52,7 +52,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorContest=$env:VKCF_AV2_CONTEST
         $contestMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-contest([1-6])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-contest([1-8])$'){
             $mode=$Matches[1]
             $contestMode=[int]$Matches[2]
         }
@@ -768,7 +768,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|contest[246])$'){
+    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|contest[2468])$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or

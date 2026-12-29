@@ -51,7 +51,7 @@ if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagn
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
 $contestMode=0
-if($runMode -match '^(.+)-contest([135])$'){
+if($runMode -match '^(.+)-contest([1357])$'){
     $runMode=$Matches[1]
     $contestMode=[int]$Matches[2]
 }

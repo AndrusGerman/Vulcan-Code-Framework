@@ -326,10 +326,11 @@ struct Session {
     } dipReport[8]{};
     const unsigned contestMode=[](){
         char v[2]={};
-        return GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
     }();
     unsigned contest()const{return mode==71||mode==69?contestMode:0u;}
     struct Contest {Counter blocks{0},generated{0},intra{0},ns{0};} contestBins[3]{};
+    struct MotionGrade {Counter blocks{0},pme{0},subpel{0},highest{0};} motionGrades[3]{};
     uint64_t contestFrames=0,contestTiles=0,contestChecked=0,contestErrors=0;
     const unsigned txMode=[](){
         char v[2]={};
@@ -525,6 +526,8 @@ struct Session {
             auto& r=j["contest_gpu"];
             r={{"mode",contest()},{"frames",contestFrames},{"tiles",contestTiles},
                {"checked",contestChecked},{"errors",contestErrors}};
+            if(contest()>=7)for(auto& b:motionGrades)r["search"].push_back({{"blocks",b.blocks.load()},
+                {"pme",b.pme.load()},{"subpel",b.subpel.load()},{"highest",b.highest.load()}});
             for(auto& b:contestBins)r["bins"].push_back({{"blocks",b.blocks.load()},
                 {"generated",b.generated.load()},{"intra",b.intra.load()},{"ms",b.ns.load()/1e6}});
         }
@@ -1644,7 +1647,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
                         auto vote=(map[13*tiles+y*nx+x]>>(8*q))&255u;
-                        bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q);
+                        bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q,s->contest()>=7);
                     }
                     s->contestChecked+=4*tiles;s->checks+=4*tiles;s->contestErrors+=bad;s->errors+=bad;
                 }
@@ -2064,6 +2067,12 @@ void vkcf_dip_record(void* opaque,unsigned layer,unsigned trials,unsigned remove
 unsigned vkcf_contest_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return s&&!s->failures?s->contest():0u;
+}
+void vkcf_contest_search(void* opaque,unsigned grade,unsigned pme,unsigned subpel,unsigned highest){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||grade<1||grade>3||s->contest()<7)return;
+    auto& b=s->motionGrades[grade-1];
+    ++b.blocks;b.pme+=pme;b.subpel+=subpel;b.highest+=highest;
 }
 void vkcf_contest_record(void* opaque,unsigned vote,unsigned generated,unsigned intra,uint64_t ns){
     auto s=static_cast<Session*>(opaque);

@@ -409,6 +409,21 @@ void contest(ivec2 tile,uint start,uint dest){
             vote=1u+uint(inter<=4096u && 4u*inter+256u<=3u*intra);
             if(vote==2u && inter<=2048u && 2u*inter+512u<=intra)vote=3u;
         }
+        // Motion reliability is independent of the spatial decision.
+        // Reject a good parent when child searches find a much better fit.
+        if((p.txMode&512u)!=0u && vote!=0u){
+            uvec4 childrenCost=uvec4(0xfffffu);
+            for(uint r=0;r<p.refs;r++)for(uint k=0;k<4u;k++)
+                childrenCost[k]=min(childrenCost[k],outData[start+r*85+5+4*q+k]&0xfffffu);
+            uint sumCost=childrenCost.x+childrenCost.y+childrenCost.z+childrenCost.w;
+            uint peak=max(max(childrenCost.x,childrenCost.y),max(childrenCost.z,childrenCost.w));
+            if(inter>=sumCost && peak<=3072u && 4u*(inter-sumCost)<=inter+1024u){
+                uint grade=1u;
+                if(inter<=5120u && peak<=1792u && 8u*(inter-sumCost)<=inter+1024u)
+                    grade=2u+uint(peak<=896u && inter<=2560u && inter<=sumCost+128u);
+                vote|=grade<<2;
+            }
+        }
         sad32[q]=vote;
     }
     barrier();

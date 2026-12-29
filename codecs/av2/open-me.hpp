@@ -477,7 +477,7 @@ struct OpenMe {
         if(total>5120||peak>640)return 0;
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
-    static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
+    static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false){
         auto block=table.block(bx,by);
         const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
         if(!block||!x||!y)return 0;
@@ -492,8 +492,18 @@ struct OpenMe {
         unsigned inter=~0u,intra=std::min({dc,h,v});
         for(unsigned r=0;r<table.refs;r++)inter=std::min(inter,block[85*r+1+q]&0xfffffu);
         if(inter>8192||inter>intra+256)return 0;
-        if(inter>4096||4*inter+256>3*intra)return 1;
-        return inter<=2048&&2*inter+512<=intra?3:2;
+        const unsigned vote=inter>4096||4*inter+256>3*intra?1u:
+                            inter<=2048&&2*inter+512<=intra?3u:2u;
+        if(!motion)return vote;
+        unsigned total=0,peak=0;
+        for(unsigned k=0;k<4;k++){
+            unsigned child=~0u;
+            for(unsigned r=0;r<table.refs;r++)child=std::min(child,MotionTable::cost(block[85*r+5+4*q+k]));
+            total+=child;peak=std::max(peak,child);
+        }
+        if(total>inter||peak>3072||inter-total>(inter+1024)/4)return vote;
+        if(inter>5120||peak>1792||inter-total>(inter+1024)/8)return vote|4u;
+        return vote|((peak<=896&&inter<=2560&&inter-total<=128)?12u:8u);
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
@@ -541,7 +551,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);

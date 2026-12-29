@@ -1056,3 +1056,23 @@ Con SwiftShader se compararon 809 264 valores en la prueba corta y 4 045 424 en 
 En 16 imágenes PQ de 642×362 con bordes rellenados a 648×368 se contrastaron 59 616 direcciones, 3273 costes de luma y 6546 de croma con SVT, sin discrepancias. SIMD, auditar-yuv y cdef-yuv generaron el mismo SHA-256 D42483B8… El perfil dual-flujo integrado obtuvo 9C4B7283…, igual al de la RTX en 2.87 en esa muestra. Completó ocho mapas en 64 envíos y ocho copias. Pasaron tres pruebas CTest de CPU de actividad, almacenamiento y segmentos. Se confirmó que av2-compare rechaza la ronda 2.87 afectada por el TDR.
 
 Estas pruebas verifican la corrección en software. La causa del reinicio no está aislada y la estabilidad de esta variante en la RTX sigue pendiente. El tiempo de SwiftShader queda fuera de la comparación de velocidad.
+
+
+## 2.89 · Confianza del movimiento por cuadrantes
+
+Primero se verificó 2.88 en la RTX. La auditoría de CDEF en ocho fotogramas 4K contrastó 1 113 303 valores sin diferencias. El perfil TPL7 con contest5 terminó 24 cuadros con las capas de sincronización activas. En loop289-uhd se midió después el mismo perfil sin las capas, con la tubería HDR10 corregida para CPU y Vulkan, LP automático, CRF 132, preset 5, memoria mapeada y seis filas de CDEF. Una pasada de tip96 a 3840×2160.
+
+| Motor 2.88 | Segundos | FPS | Bytes | PSNR 4K | VMAF SDR 1080p |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU AVX-512 ICL | 93,060 | 1,032 | 1 047 909 | 53,035 | 97,226 |
+| TPL7 con contest5 | 56,112 | 1,711 | 1 093 679 | 52,429 | 96,696 |
+
+Se observó +65,85 % de velocidad, +4,37 % de tamaño y −0,530 VMAF. Hubo 108 lecturas de la GPU en el híbrido, media 4,44 %, pico 32 % y 462 MiB. El control CPU tuvo 35 lecturas válidas de 98. AVM decodificó ambos vídeos. Se verificaron en los 96 cuadros híbridos la profundidad de 10 bits, CICP 9/16/9, rango limitado y masterización. En el filtro se completaron 48 mapas, con 2160 envíos y 48 copias. La serie corta no cumple el mínimo de dos rondas ni el tiempo de 60 s por pasada ni el 2×.
+
+La opción -contest7 empaqueta en el mismo byte la preferencia espacial de contest5 y una clasificación de movimiento calculada por Vulkan a partir del SAD de 32×32 y los cuatro mínimos de 16×16 sobre las referencias. El mínimo de confianza de todos los cuadrantes cubiertos decide si se reduce la búsqueda predictiva y si se limita el refinamiento a precisión entera. La primera categoría sólo se usa en la capa temporal más alta. La segunda protege la precisión fraccionaria en las demás capas. En el cribado se reutilizan las restricciones de movimiento complejo y el límite de candidatos según el nivel. Se respetan regiones intra, raíces, croma separado, segmentos sin pérdidas y cachés inter. El valor predeterminado sigue siendo cero.
+
+-contest8 coteja todas las clasificaciones con C++ sin cambiar las decisiones. En audit289, 24 cuadros 4K bajo Khronos, se comprobaron 187 680 cuadrantes sin diferencias y el vídeo fue idéntico al control TPL7 por SHA-256. Se detectaron 12 468 bloques elegibles, 9565 oportunidades con búsqueda predictiva y 5279 con refinamiento fraccionario. Los grupos pueden solaparse y los contadores expresan elegibilidad previa a los descartes internos de SVT.
+
+El tercer proceso de la prueba, con contest7 activo, sufrió otro reinicio NVIDIA a las 04:42:46. El primer error visible fue ErrorDeviceLost en Queue::submit, en la segunda banda del noveno mapa de CDEF. Los eventos 14 y 153 invalidan la serie. El fallo también ocurrió antes de esta opción y con el mapa de CDEF anterior. No hay evidencia suficiente para atribuirlo al clasificador, a la copia final ni a la carga de GPU. No se publicó el archivo fallido y se interrumpieron los ensayos físicos.
+
+Con SwiftShader en 16 cuadros PQ de 642×362 el modo de auditoría coincidió con el control en 3960 valores y en la huella del vídeo. El modo activo terminó con 464 bloques de movimiento y 92 decisiones de descarte intra. Pasaron 15 pruebas CTest, spirv-val y la prueba de coherencia con validación de sincronización en la RTX antes del incidente. Los resultados de software no permiten afirmar una ganancia de velocidad.
