@@ -7,6 +7,7 @@ param(
     [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe",
     [ValidateRange(0,255)][int]$Crf=130,
     [ValidateRange(0,6)][int]$Lp=0,
+    [switch]$FrameApi,
     [switch]$MiniGop16,
     [ValidateRange(1,10)][int]$Rounds=3,
     [string[]]$Modes=@('gdf','fusion','ritmo','turbo'),
@@ -41,7 +42,9 @@ $precisionDigest=$null
 $anchorDigest=$null
 $flowDigest=$null
 if($Nvidia){$smi=(Get-Command nvidia-smi.exe -ErrorAction Stop).Source}
-Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),(Join-Path (Split-Path $Encoder) 'vkcf-ffmpeg.exe'),$Source |
+$transport=if($FrameApi){'vkcf-av2-frames.dll'}else{'vkcf-ffmpeg.exe'}
+$frameArgs=@(if($FrameApi){'--av2-frames'})
+Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),(Join-Path (Split-Path $Encoder) $transport),$Source |
     Select-Object Hash,Path|ConvertTo-Json|Set-Content "$dir/inputs.json"
 for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
@@ -259,7 +262,7 @@ for($round=0;$round -lt $Rounds;$round++){
             }
             $watch=[Diagnostics.Stopwatch]::StartNew()
             $gopArgs=if($MiniGop16){@('--mini-gop','16')}else{@()}
-            & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil @gopArgs *> "$prefix.log"
+            & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil @gopArgs @frameArgs *> "$prefix.log"
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
@@ -352,6 +355,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
+        Assert-Av2Frames $p $FrameApi.IsPresent $frames
         $reused=$p.gdf_reuse
         if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_GDF_REUSE -in '1','2'){
             if(!$reused -or $reused.mode -ne [int]$env:VKCF_AV2_GDF_REUSE -or $reused.differences -or
@@ -703,6 +707,8 @@ for($round=0;$round -lt $Rounds;$round++){
             poolLive=[int]$physical.allocated;poolReuse=[int]$physical.reused;
             poolRemoved=[int]$p.pools.removed.count;poolParents=[int]$p.pools.parents.count;
             poolWorkers=[int]$p.pools.workers.count;poolReady=$p.pools.ready.commit;
+            frameApi=[int]$FrameApi.IsPresent;processPeak=[long]$p.host_timing.process_peak_commit;
+            processWorkingSet=[long]$p.host_timing.process_peak_working_set;
             childPeak=$p.host_timing.child_peak_commit;freeCommitMinFeed=$p.host_timing.free_commit_min_feed;
             child_cores=$p.host_timing.child_cores;child_cpu_ms=$p.host_timing.child_cpu_ms;decode_ms=$p.host_timing.decode_ms;
             feed_ms=$p.host_timing.feed_ms;drain_ms=$p.host_timing.drain_ms;span_ms=$p.host_timing.span_ms;

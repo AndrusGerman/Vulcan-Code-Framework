@@ -1,3 +1,16 @@
+function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
+    $h=$Profile.host_timing
+    if([bool]$h.frame_api -ne $Direct -or $Count -le 0){throw 'AV2 frame transport mismatch'}
+    if(!$Direct){return}
+    foreach($n in 'borrowed_frames','converted_frames'){
+        if($h.$n -isnot [long] -and $h.$n -isnot [int]){throw "Missing or invalid $n"}
+        if($h.$n -lt 0 -or $h.$n -gt $Count){throw "Unexpected $n"}
+    }
+    if(($h.borrowed_frames+$h.converted_frames) -ne $Count -or
+       !$h.process_peak_commit -or !$h.process_peak_working_set -or $h.child_peak_commit){
+        throw 'Incomplete direct frame profile'
+    }
+}
 function Assert-Av2Storage($Profile,[int]$Expected){
     $s=$Profile.storage
     if($Expected -notin 0,1 -or [int][bool]$s.mapped -ne $Expected){throw 'Storage policy mismatch'}

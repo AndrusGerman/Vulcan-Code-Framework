@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include "segment-memory.hpp"
+#include "frame-session.hpp"
 #include <sstream>
 #include <deque>
 #include <memory>
@@ -13,11 +14,11 @@
 namespace {
 // AV2 ST 2086 uses G/B/R order with chromaticity in 1/50000
 // and luminance in 1/10000 cd/m2. Never supply invented values.
-wstring pqOptions(const AVCodecParameters& v){
+wstring pqOptions(const AVCodecParameters& v,string& mdcv,string& cll){
     require(v.field_order==AV_FIELD_PROGRESSIVE||v.field_order==AV_FIELD_UNKNOWN,"Interlaced PQ is unsupported");
-    wostringstream opts;
-    opts<<L" -vkcf_pq 1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv"
-        <<hex<<setfill(L'0');
+    ostringstream opts;
+    opts<<" -vkcf_pq 1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv"
+        <<hex<<setfill('0');
     auto put=[&](AVRational r,unsigned scale,unsigned digits){
         require(r.den>0&&r.num>=0,"Bad HDR rational");
         uint64_t val=(uint64_t(r.num)*scale+r.den/2)/r.den;
@@ -30,19 +31,26 @@ wstring pqOptions(const AVCodecParameters& v){
             require(sd.size>=sizeof(AVMasteringDisplayMetadata),"Short mastering metadata");
             const auto& m=*reinterpret_cast<const AVMasteringDisplayMetadata*>(sd.data);
             require(m.has_primaries&&m.has_luminance,"Incomplete mastering display");
-            opts<<L" -vkcf_mdcv ";
+            require(mdcv.empty(),"Duplicate mastering metadata");
+            opts<<" -vkcf_mdcv ";
             for(int c:{1,2,0})for(int xy:{0,1})put(m.display_primaries[c][xy],50000,4);
             for(int xy:{0,1})put(m.white_point[xy],50000,4);
             put(m.max_luminance,10000,8);
             put(m.min_luminance,10000,8);
+            const auto text=opts.str();
+            mdcv.assign(text.end()-48,text.end());
         }else if(sd.type==AV_PKT_DATA_CONTENT_LIGHT_LEVEL){
             require(sd.size>=sizeof(AVContentLightMetadata),"Short content light metadata");
             const auto& l=*reinterpret_cast<const AVContentLightMetadata*>(sd.data);
             require(l.MaxCLL<=65535&&l.MaxFALL<=65535,"HDR light level overflow");
-            opts<<L" -vkcf_cll "<<setw(4)<<l.MaxCLL<<setw(4)<<l.MaxFALL;
+            require(cll.empty(),"Duplicate light metadata");
+            opts<<" -vkcf_cll "<<setw(4)<<l.MaxCLL<<setw(4)<<l.MaxFALL;
+            const auto text=opts.str();
+            cll.assign(text.end()-8,text.end());
         }
     }
-    return opts.str();
+    const string options=opts.str();
+    return wstring(options.begin(),options.end());
 }
 struct Pipe {
     HANDLE input=nullptr,output=nullptr,process=nullptr;
@@ -201,17 +209,18 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--mini-gop 16] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo|centro|auditar-centro|medio|auditar-medio|criba|auditar-criba|criba-flujo|afin|afin-flujo|auditar-afin|afin-rapido|dual|auditar-dual|dual-flujo] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--mini-gop 16] [--segundos 4] [--vk-direct] [--av2-frames] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo|centro|auditar-centro|medio|auditar-medio|criba|auditar-criba|criba-flujo|afin|afin-flujo|auditar-afin|afin-rapido|dual|auditar-dual|dual-flujo] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
-    if(!fs::is_regular_file(exe))return VKCF_UNSUPPORTED;
+    bool frameApi=false;
     Options o;
     o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);o.threads=4;
     unsigned crf=100,speed=5,lp=3;bool constant=false,profile=false;
     unsigned mode=0,chunk=0,workers=1,miniGop=0;
     for(int i=3;i<argc;++i){
         wstring k=argv[i];
+        if(k==L"--av2-frames"){frameApi=true;continue;}
         if(k==L"--perfil"){profile=true;continue;}
         if(k==L"--vk-direct"){o.vkdecode=o.directVk=true;continue;}
         if(++i==argc)return VKCF_INVALID;
@@ -304,6 +313,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         }
         else return VKCF_UNSUPPORTED;
     }
+    if(!frameApi&&!fs::is_regular_file(exe))return VKCF_UNSUPPORTED;
+    require(!frameApi||!chunk,"AV2 --av2-frames requires a continuous stream");
     require(o.dst.extension()==L".ivf"&&!fs::exists(o.dst),"AV2 needs a new .ivf output");
     auto result=fs::path(o.dst).replace_extension(L".json");
     require(!profile||!fs::exists(result),"AV2 report exists");
@@ -318,7 +329,8 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
              d.in.v->codecpar->color_space==AVCOL_SPC_BT2020_NCL &&
              d.in.v->codecpar->color_range==AVCOL_RANGE_MPEG),"AV2 requires SDR or limited-range BT.2020 PQ");
     const bool pq=d.in.v->codecpar->color_trc==AVCOL_TRC_SMPTE2084;
-    const wstring color=pq?pqOptions(*d.in.v->codecpar):L"";
+    string mdcv,cll;
+    const wstring color=pq?pqOptions(*d.in.v->codecpar,mdcv,cll):L"";
     if(pq)wcout<<L"AV2 PQ"<<color<<endl;
     fs::create_directories(o.dst.parent_path());
     struct Temp {
@@ -333,7 +345,11 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     auto command=[&](const fs::path& reportPath,const fs::path& videoPath){
         return L"\""+exe.wstring()+L"\" -nostdin -v error -f rawvideo -video_size "+to_wstring(w)+L"x"+to_wstring(h)+
         L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
-        L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
+        // rawvideo carries no color tags. Set them on the input as well as
+        // the output so FFmpeg does not convert PQ through RGB.
+        L" -pixel_format yuv420p10le"+
+        (pq?L" -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv":L"")+
+        L" -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
         (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
         (miniGop==16 ? L":hierarchical-levels=4" : L"")+color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+reportPath.wstring()+L"\" -f ivf \""+videoPath.wstring()+L"\"";
     };
@@ -342,13 +358,15 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     auto elapsed=[](Timer::time_point t){return std::chrono::duration<double,std::milli>(Timer::now()-t).count();};
 
     double decodeMs=0,feedMs=0;
-    vector<int16_t> pixels(size_t(w)*h*3/2);
+    FrameSession direct;
+    uint64_t borrowedFrames=0;
+    vector<int16_t> pixels(frameApi?0:size_t(w)*h*3/2);
     vvencYUVBuffer frame{};
     size_t pos=0;
     for(int k=0;k<3;++k){
         auto& p=frame.planes[k];
         p.width=p.stride=w>>int(k!=0);p.height=h>>int(k!=0);
-        p.ptr=pixels.data()+pos;pos+=size_t(p.width)*p.height;
+        p.ptr=frameApi?nullptr:pixels.data()+pos;pos+=size_t(p.width)*p.height;
     }
     const auto goal=llround(av_q2d(d.in.fps)*o.seconds);
     auto cancel=_wgetenv(L"VULKANVVC_CANCEL");
@@ -363,24 +381,35 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         return VKCF_OK;
     }
     const auto started=Timer::now();
-    pipe.launch(exe,command(stats,tmp));
+    if(frameApi){
+        pipe.sampleMemory();
+        direct.open({sizeof(VkcfAv2FramesConfig),w,h,d.in.fps.num,d.in.fps.den,int(speed),int(crf),
+                     int(constant),int(lp),int(miniGop),int(mode),int(pq),
+                     mdcv.empty()?nullptr:mdcv.c_str(),cll.empty()?nullptr:cll.c_str(),nullptr,nullptr},stats,tmp);
+    }else pipe.launch(exe,command(stats,tmp));
     const double launchMs=elapsed(started);
     while(!goal||d.n<goal){
         auto t=Timer::now();
-        bool ready=d.next(&frame);
+        if(frameApi)direct.prepare(frame);
+        AVFrame* borrowed=nullptr;
+        bool ready=d.next(&frame,frameApi?&borrowed:nullptr);
         decodeMs+=elapsed(t);
         if(!ready)break;
         check();
         t=Timer::now();
-        pipe.write(pixels.data(),pixels.size()*2);
+        if(frameApi){pipe.sampleMemory();direct.submit(borrowed);borrowedFrames+=borrowed!=nullptr;}
+        else pipe.write(pixels.data(),pixels.size()*2);
         feedMs+=elapsed(t);
     }
     const auto drain=Timer::now();
-    pipe.finish();
+    if(frameApi)direct.finish();
+    else pipe.finish();
     const double drainMs=elapsed(drain),spanMs=elapsed(started);
-    DWORD rc=1;
-    if(!GetExitCodeProcess(pipe.process,&rc))pipe.childError("SVT-AV2 status",GetLastError());
-    if(rc||!d.n)pipe.childError("SVT-AV2 incomplete",0);
+    if(!frameApi){
+        DWORD rc=1;
+        if(!GetExitCodeProcess(pipe.process,&rc))pipe.childError("SVT-AV2 status",GetLastError());
+        if(rc||!d.n)pipe.childError("SVT-AV2 incomplete",0);
+    }
     require(!goal||goal==d.n,"Input shorter than requested duration. Use --segundos 0 for the whole input.");
     ifstream file(tmp,ios::binary);char header[32]{};
     require(file.read(header,32)&&!memcmp(header,"DKIF",4)&&!memcmp(header+8,"AV02",4)&&fs::file_size(tmp)>44,"Invalid AV2 IVF");
@@ -394,13 +423,21 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         h={{"launch_ms",launchMs},{"decode_ms",decodeMs},{"feed_ms",feedMs},
            {"drain_ms",drainMs},{"span_ms",spanMs}};
         h["requested_mini_gop"]=miniGop;
-        h["child_peak_commit"]=pipe.peakCommit;
+        h["frame_api"]=frameApi;
+        if(frameApi){
+            PROCESS_MEMORY_COUNTERS m{};
+            require(K32GetProcessMemoryInfo(GetCurrentProcess(),&m,sizeof(m)),"AV2 host memory");
+            h["borrowed_frames"]=borrowedFrames;
+            h["converted_frames"]=d.n-borrowedFrames;
+            h["process_peak_commit"]=m.PeakPagefileUsage;
+            h["process_peak_working_set"]=m.PeakWorkingSetSize;
+        }else h["child_peak_commit"]=pipe.peakCommit;
         if(pipe.lowCommit!=UINT64_MAX){
             h["free_commit_start"]=pipe.startCommit;
             h["free_commit_min_feed"]=pipe.lowCommit;
         }
         FILETIME birth{},exitTime{},kernel{},user{};
-        if(GetProcessTimes(pipe.process,&birth,&exitTime,&kernel,&user)){
+        if(!frameApi&&GetProcessTimes(pipe.process,&birth,&exitTime,&kernel,&user)){
             auto ticks=[](FILETIME v){return (uint64_t(v.dwHighDateTime)<<32)|v.dwLowDateTime;};
             auto cpu=ticks(kernel)+ticks(user);
             h["child_cpu_ms"]=cpu/1e4;

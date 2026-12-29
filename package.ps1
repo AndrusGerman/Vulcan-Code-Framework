@@ -5,7 +5,7 @@ $dest=(New-Item -ItemType Directory -Path $Destination).FullName
 $pkg=(New-Item -ItemType Directory -Path "$dest/VKCF-2.0.0-preview").FullName
 Push-Location $PSScriptRoot
 try{
-    Copy-Item -Path bin/vkcf.exe,bin/vkcf.dll,bin/vkcf.lib,bin/VKCF-Studio.exe,bin/abi_test.exe,bin/blocks_test.exe,bin/cache_test.exe,bin/core_test.exe,bin/interop_test.exe,bin/session_test.exe,bin/vkcf-ffmpeg.exe -Destination $pkg
+    Copy-Item -Path bin/vkcf.exe,bin/vkcf.dll,bin/vkcf.lib,bin/VKCF-Studio.exe,bin/abi_test.exe,bin/blocks_test.exe,bin/cache_test.exe,bin/core_test.exe,bin/interop_test.exe,bin/session_test.exe,bin/vkcf-ffmpeg.exe,bin/vkcf-av2-frames.dll -Destination $pkg
     Copy-Item -Path ffmpeg/bin/*.dll,ffmpeg/bin/ffmpeg.exe,ffmpeg/bin/ffprobe.exe -Destination $pkg
     Copy-Item -LiteralPath ffmpeg/LICENSE.txt -Destination "$pkg/LICENSE-FFmpeg.txt"
     Copy-Item -Path third_party/vvenc/LICENSE-VVenC.txt,LICENSE,README.md,restore.ps1,tests/smoke.ps1,tests/diagnostico30.ps1,tests/multicodec.ps1,benchmarks/*.ps1 -Destination $pkg

@@ -43,6 +43,9 @@ $cases=foreach($directory in $Directories){
     $plan=$scheme
     $files=@(Get-Content -LiteralPath "$dir/inputs.json" -Raw|ConvertFrom-Json)
     if($files.Count -ne 4){throw "Missing input fingerprints in $dir"}
+    $transport=Split-Path -Leaf $files[2].Path
+    if($transport -notin 'vkcf-av2-frames.dll','vkcf-ffmpeg.exe'){throw 'Unknown AV2 transport'}
+    $frameApi=$transport -eq 'vkcf-av2-frames.dll'
     $fingerprint=$files[0..2].Hash -join '/'
     if($binary -and $fingerprint -ne $binary){throw 'Different encoder builds'}
     $binary=$fingerprint
@@ -79,6 +82,12 @@ $cases=foreach($directory in $Directories){
         if($geometry -and $geometry -ne $dimensions){throw "Changed picture dimensions in $dir"}
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
+        Assert-Av2Frames $p $frameApi $row.frames
+        if([int]$row.frameApi -ne [int]$frameApi -or
+           [long]$row.processPeak -ne [long]$p.host_timing.process_peak_commit -or
+           [long]$row.processWorkingSet -ne [long]$p.host_timing.process_peak_working_set){
+            throw "Frame API profile mismatch $base"
+        }
         Assert-Av2Storage $p ([int]$row.storageMapped)
         $contest=[int]$row.contestMode
         Assert-Av2Contest $p $contest

@@ -38,6 +38,7 @@ try{
     Copy-Item -LiteralPath "$root/integrations/ffmpeg/libvkcf_vvc.c" -Destination libavcodec/libvkcf_vvc.c
     & "$GitUsr/bash.exe" --noprofile --norc ../../../integrations/ffmpeg/build.sh
     if($LASTEXITCODE){throw 'FFmpeg build'}
+    & "$root/integrations/ffmpeg/build-frames.ps1" -FFmpegDir $PWD.Path
     Copy-Item ./ffmpeg.exe "$root/bin/vkcf-ffmpeg.exe" -Force
     $codecs=& "$root/bin/vkcf-ffmpeg.exe" -hide_banner -encoders
     if($LASTEXITCODE -or !($codecs -match 'libvkcf_vvc') -or !($codecs -match 'libsvtav2')){throw 'Missing encoders'}

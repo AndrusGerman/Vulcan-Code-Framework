@@ -144,7 +144,8 @@ struct Decoder{
         check(avcodec_open2(ctx,codec,nullptr),"Decodificador");
         in.seek(start);
     }
-    bool next(vvencYUVBuffer* yuv){
+    bool next(vvencYUVBuffer* yuv,AVFrame** borrowed=nullptr){
+        if(borrowed)*borrowed=nullptr;
         auto t=Clock::now();
         for(;;){
             int rc=avcodec_receive_frame(ctx,frame);
@@ -189,6 +190,24 @@ struct Decoder{
         }
         int w=frame->width,h=frame->height;
         require(w==in.v->codecpar->width&&h==in.v->codecpar->height,"Resolucion variable");
+        if(borrowed&&frame->format==AV_PIX_FMT_YUV420P10LE){
+            bool ok=true;
+            for(int i=0;i<3;i++){
+                auto b=av_frame_get_plane_buffer(frame,i);
+                int step=frame->linesize[i],width=2*yuv->planes[i].width;
+                auto offset=uintptr_t(frame->data[i])-uintptr_t(b?b->data:nullptr);
+                if(!b||step<width||(step&1)||offset>b->size||
+                   size_t(yuv->planes[i].height-1)*step+width>b->size-offset){ok=false;break;}
+            }
+            if(ok){
+                // Valid until next receive. The encoder holder takes its own
+                // references before returning control to the decoder.
+                *borrowed=frame;
+                yuv->sequenceNumber=n;yuv->cts=n++;yuv->ctsValid=true;
+                convertMs+=elapsed(t);
+                return true;
+            }
+        }
         uint8_t* dst[4]{};int lines[4]{};
         for(int i=0;i<3;i++){dst[i]=(uint8_t*)yuv->planes[i].ptr;lines[i]=yuv->planes[i].stride*2;}
         if(fastInput && (frame->format==AV_PIX_FMT_P010LE||frame->format==AV_PIX_FMT_P016LE)

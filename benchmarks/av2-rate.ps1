@@ -16,7 +16,11 @@ $exe=(Resolve-Path -LiteralPath $Encoder).Path
 $folder=Split-Path $exe
 if($files.Count -ne 4 -or $Mode -eq 'cpu'){throw 'Specify a completed control loop and a GPU mode'}
 $source=$files[3].Path
-$hashes=Get-FileHash -LiteralPath $exe,"$folder/vkcf.dll","$folder/vkcf-ffmpeg.exe",$source
+$transport=Split-Path -Leaf $files[2].Path
+if($transport -notin 'vkcf-av2-frames.dll','vkcf-ffmpeg.exe'){throw 'Unknown AV2 transport'}
+$frameApi=$transport -eq 'vkcf-av2-frames.dll'
+$frameArgs=@(if($frameApi){'--av2-frames'})
+$hashes=Get-FileHash -LiteralPath $exe,"$folder/vkcf.dll","$folder/$transport",$source
 if(($hashes.Hash -join '/') -ne ($files.Hash -join '/')){throw 'Encoder or source changed since control loop'}
 $inputs=Import-Csv "$control/times.csv"
 $base=@($inputs|Where-Object mode -eq 'cpu')
@@ -174,12 +178,13 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
             $previous[$key]=[Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key,[string]$settings[$key])
         }
-        & $exe --codec av2 $source "$prefix.ivf" --modo $runMode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil @gopArgs *> "$prefix.log"
+        & $exe --codec av2 $source "$prefix.ivf" --modo $runMode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil @gopArgs @frameArgs *> "$prefix.log"
         if($LASTEXITCODE){throw "Encoder failed at CRF $crf"}
     }finally{
         foreach($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key])}
     }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
+    Assert-Av2Frames $p $frameApi $cpu.frames
     Assert-Av2Contest $p $contestMode
     Assert-Av2Tip8 $p $tip8Mode
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
