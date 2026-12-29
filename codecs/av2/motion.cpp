@@ -315,10 +315,11 @@ struct Session {
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_DIAGNOSTIC",v,2)==1&&v[0]=='1';
     }();
-    const bool directCdef=[](){
+    const unsigned directCdef=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_CDEF_DIRECT",v,2)==1 && v[0]=='1';
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_DIRECT",v,2)==1 && (v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
     }();
+    Counter dlfCreated{0},dlfReused{0},dlfInitialBytes{0},dlfRepeatBytes{0};
     Counter viewFrames{0},viewFallback{0},viewApply{0},viewBytes{0};
     const unsigned isolateCdef=[](){
         char v[2]{};
@@ -973,6 +974,8 @@ struct Session {
             {"rounds",jointRounds.load()},{"exhaustive_rounds",av2::Joint::exhaustive*jointExec.count.load()},
             {"pair_evaluations",jointEvaluations.load()},{"exhaustive_pairs",av2::Joint::exhaustive*jointPairs.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
+        if(directCdef==2&&trimPlanes&&(mode==69||mode==71))j["dlf_pool"]={{"created",dlfCreated.load()},
+            {"reused",dlfReused.load()},{"allocated_bytes",dlfInitialBytes.load()},{"reused_bytes",dlfRepeatBytes.load()}};
         if(directCdef&&(mode==69||mode==71))j["cdef_view"]={{"frames",viewFrames.load()},
             {"fallback",viewFallback.load()},{"applied",viewApply.load()},{"host_copy_bytes_saved",viewBytes.load()}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
@@ -1355,6 +1358,15 @@ void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,un
     if(phase>=5)++s->halfDiag;
     s->halfPixels+=pixels;
     if(s->mode==61){++s->checks;s->errors+=errors;s->halfErrors+=errors;}
+}
+int vkcf_dlf_pool(void* opaque){
+    return vkcf_planes_enabled(opaque)&&static_cast<Session*>(opaque)->directCdef==2;
+}
+void vkcf_dlf_slot(void* opaque,uint64_t bytes,int reused){
+    if(!vkcf_dlf_pool(opaque))return;
+    auto s=static_cast<Session*>(opaque);
+    if(reused){++s->dlfReused;s->dlfRepeatBytes+=bytes;}
+    else{++s->dlfCreated;s->dlfInitialBytes+=bytes;}
 }
 int vkcf_planes_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);

@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -719,7 +719,20 @@ function Assert-Av2Stop($Profile,[ValidateRange(0,14)][int]$Mode,[ValidateRange(
 
     if(!$total){throw 'No shortlist stop opportunities'}
 }
-function Assert-Av2Direct($Profile,[ValidateRange(0,1)][int]$Mode,[switch]$ExpectFallback){
+function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$ExpectFallback){
+    $pool=$Profile.dlf_pool
+    if($Mode -eq 2){
+        foreach($key in 'created','reused','allocated_bytes','reused_bytes'){
+            $v=$pool.$key
+            if(($v -isnot [int] -and $v -isnot [long]) -or $v -le 0){throw "Invalid DLF pool $key"}
+        }
+        $planes=$Profile.planes_saved.dlf
+        if($pool.created+$pool.reused -ne $planes.pairs -or
+           $pool.allocated_bytes+$pool.reused_bytes -ne $planes.allocation_bytes/2 -or
+           $pool.allocated_bytes%2 -or $pool.reused_bytes%2){
+            throw 'Inconsistent DLF backup buffer accounting'
+        }
+    }elseif($null -ne $pool){throw 'Unexpected DLF pool'}
     $view=$Profile.cdef_view
     if(!$Mode){
         if($null -ne $view){throw 'Unexpected CDEF view'}

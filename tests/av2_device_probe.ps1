@@ -21,6 +21,7 @@ param([Parameter(Mandatory)][string]$Source,
       [switch]$WorkerStorage,
       [ValidateRange(0,2)][int]$MiLayout=0,
       [switch]$Direct,
+      [switch]$DlfPool,
       [ValidateRange(0,6)][int]$SeedMode=0,
       [ValidateRange(0,4)][int]$Early=0,
       [ValidateRange(0,4)][int]$KeyAngle=0,
@@ -58,7 +59,7 @@ $settings=@{
     VKCF_AV2_FINAL="$FinalMode"
     VKCF_AV2_WARP_CACHE=if($WarpCache -ge 0){"$WarpCache"}else{''}
     VKCF_AV2_STOP="$StopMode"
-    VKCF_AV2_CDEF_DIRECT="$([int][bool]$Direct)"
+    VKCF_AV2_CDEF_DIRECT="$(if($DlfPool){2}else{[int][bool]$Direct})"
     VKCF_AV2_SEED="$SeedMode"
     VKCF_AV2_EARLY_REF="$Early"
     VKCF_AV2_KEY_ANGLE="$KeyAngle"
@@ -140,7 +141,7 @@ try{
     Assert-Av2Phase $p $Phase
     Assert-Av2Fan $p $Fan
     Assert-Av2IntraGate $p $IntraGate
-    Assert-Av2Direct $p ([int][bool]$Direct)
+    Assert-Av2Direct $p $(if($DlfPool){2}else{[int][bool]$Direct})
     Assert-Av2Seed $p $SeedMode
     Assert-Av2Early $p $Early
     Assert-Av2KeyAngle $p $KeyAngle
@@ -157,7 +158,7 @@ try{
     if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
     $result=[pscustomobject]@{
         phase=$Phase;margin=$Margin;quota=$Quota;fan=$Fan;intraGate=$IntraGate;gdfPlanes=$GdfPlanes;since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$transfer;streamed=[bool]$StreamBands;batch=$Batch;policy=$Policy
-        compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;early=$Early;direct=[bool]$Direct;seedMode=$SeedMode;stopMode=$StopMode;warpCache=$WarpCache;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
+        compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;early=$Early;direct=($Direct -or $DlfPool);dlfPool=[bool]$DlfPool;seedMode=$SeedMode;stopMode=$StopMode;warpCache=$WarpCache;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
         denseBytes=$p.cdef_gpu.dense_bytes;copiedBytes=$p.cdef_gpu.copied_bytes
         map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms
         peakMs=($p.queue_timing.psobject.Properties.Value.peak_ms|Measure-Object -Maximum).Maximum

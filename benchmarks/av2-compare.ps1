@@ -111,9 +111,9 @@ $cases=foreach($directory in $Directories){
            [long]$p.storage.peak_working_set -ne [long]$row.storagePeakWS){throw "Memory telemetry mismatch $base"}
         $direct=[int]$row.directMode
         Assert-Av2Direct $p $direct
-        $withoutDirect=$row.mode -replace '-direct1$',''
-        if(($direct -and ($row.mode -ne "$withoutDirect-direct1" -or
-                $withoutDirect -notmatch '-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?$')) -or
+        $withoutDirect=$row.mode -replace '-direct[12]$',''
+        if(($direct -and ($row.mode -ne "$withoutDirect-direct$direct" -or
+                $withoutDirect -notmatch '(?:-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?|-rank17-contest5-angle1-key3-stop13-warp0-(?:margin[1357]|fan[135]))$')) -or
            (!$direct -and $row.mode -ne $withoutDirect) -or
            [long]$row.directBytes -ne [long]$p.cdef_view.host_copy_bytes_saved){throw "Bad CDEF view $base"}
         if($direct){

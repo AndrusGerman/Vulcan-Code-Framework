@@ -64,9 +64,9 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorDirect=$env:VKCF_AV2_CDEF_DIRECT
         $direct=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?)-direct1$'){
+        if($mode -match '^(.+(?:-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1357]|(?:9|1[13])(?:-warp[013])?))?|-rank17-contest5-angle1-key3-stop13-warp0-(?:margin[1357]|fan[135])))-direct([12])$'){
             $mode=$Matches[1]
-            $direct=1
+            $direct=[int]$Matches[2]
         }
         $priorIntraGate=$env:VKCF_AV2_INTRA_GATE
         $priorFan=$env:VKCF_AV2_FAN

@@ -2359,3 +2359,21 @@ En loop323-scene240, con idéntica configuración y orden alterno, los dos archi
 Las mejoras fueron +79,19 % y +76,56 %. La segunda escena quedó en +77,87 % conjunto, +4,35 % de tamaño y −0,979 VMAF. Para alcanzar el doble faltó recortar 9,61 s y 10,75 s respectivamente. La decisión de modos estuvo activa 54,27 s, unos 23,3 s como única fase activa. AVM verificó ambas salidas de 240 fotogramas sin errores, 10 bits, CICP 9/16/9 y MDCV correcto.
 
 En 960 fotogramas procesados por ruta entre ambas escenas y repeticiones, el rendimiento conjunto fue 1,8864× (+88,64 %). La validación global sigue pendiente. El método exige 2× en cada par de ejecuciones, al menos dos escenas, un máximo de +5 % de tamaño y una pérdida inferior a 1 VMAF. Cada fragmento de 240 fotogramas equivale a unos diez segundos de vídeo. Las ejecuciones de más de un minuto miden tiempo de proceso.
+
+## 3.24 · Búferes privados para el filtro de desbloqueo
+
+La opción experimental direct2 combina la lectura directa de planos de CDEF con la reutilización de los tres planos de respaldo de DLF en cada trabajador. Solo se utiliza en alta profundidad de bits con selección de filtro por cuantizador y VKCF_AV2_PLANES=1. Se restauran los bordes que la siguiente carga deja sin escribir, se separan los punteros antes de publicar la imagen, se renueva la reserva al cambiar de tamaño y se libera al destruir el trabajador. El modo de referencia conserva su comportamiento.
+
+La sonda de 240 fotogramas con validación de Vulkan en la RTX 5070 finalizó sin discrepancias ni reinicios detectados. El lote más largo midió 19,70 ms. La salida fue idéntica por SHA-256 al archivo verificado de 3.23. Las pruebas de perfiles rechazaron ocho recuentos de DLF alterados. Pasaron la prueba escalar y la validación de sincronización por software.
+
+En loop324-scene240 se midió una ronda adicional, con la misma segunda escena y los ajustes de 3.23. Los tiempos de preparación se acumulan dentro de tareas y pueden solaparse con otras etapas.
+
+| Ruta | Tiempo total | Mejora sobre CPU | Preparación DLF | Preparación CDEF | Decisión de modos activa |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 160,36 s | — | 3,49 s | 1,87 s | 85,53 s |
+| margin7 | 92,16 s | +74,01 % | 1,55 s | 4,17 s | 54,15 s |
+| margin7-direct2 | 94,40 s | +69,87 % | 1,02 s | 3,80 s | 56,25 s |
+
+En direct2, seis reservas de 62.840.832 bytes en total se reutilizaron 678 veces, equivalentes a 7.101.014.016 bytes de reservas repetidas. El acceso directo CDEF evitó 7.041.945.600 bytes de copias acumuladas, con 96 imágenes directas y 7 que requirieron la ruta convencional. Son totales de trabajo a lo largo del clip, independientes de la capacidad de VRAM. La preparación de DLF bajó un 34,4 % y la de CDEF un 8,9 %. La velocidad total fue un 2,37 % inferior a margin7 en esta ronda. Se conserva el cambio como opción.
+
+Los dos híbridos hicieron 6.183 envíos y alcanzaron un máximo registrado de 541 MiB en el dispositivo. Las medias de actividad global de GPU fueron 6,18 % y 5,72 % respectivamente. Los archivos de ambas rutas híbridas coinciden exactamente con la salida HDR10 de la segunda escena de 3.23. Se mantiene margin7 como referencia experimental. La siguiente investigación debe reducir el trabajo de la selección de modos en la segunda escena y conservar el margen de calidad.
