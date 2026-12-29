@@ -242,7 +242,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -341,7 +341,7 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
-function Assert-Av2Stop($Profile,[ValidateRange(0,8)][int]$Mode){
+function Assert-Av2Stop($Profile,[ValidateRange(0,10)][int]$Mode){
     $s=$Profile.stop_gpu
     if(!$Mode){
         if($null -ne $s){throw 'Unexpected shortlist stop profile'}

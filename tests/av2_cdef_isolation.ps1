@@ -88,7 +88,7 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($AffineAudit){0,6,8,5,7}elseif($DirectAudit){0,1}elseif($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
+    $runs=if($AffineAudit){0,6,8,10,5,7,9}elseif($DirectAudit){0,1}elseif($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
     foreach($run in $runs){
         $case=if($DirectAudit){0}elseif($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit -or $SeedAudit){3}else{$run}
         if($StopAudit){$env:VKCF_AV2_STOP="$run"}

@@ -428,8 +428,10 @@ struct Session {
     } seedLayers[8]{};
     uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
     const unsigned stopMode=[](){
-        char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_STOP",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+        char v[3]{};
+        const auto n=GetEnvironmentVariableA("VKCF_AV2_STOP",v,3);
+        if(n==2&&v[0]=='1'&&v[1]=='0')return 10u;
+        return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned stopPolicy()const{return rank()==17&&!tx()&&contest()==5&&!early()?stopMode:0u;}
     struct StopClass {
@@ -1939,7 +1941,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                     unsigned bad=0;
                     if(s->stopPolicy()>=5){
                         for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
-                            const unsigned expected=av2::OpenMe::translationMask(table->block(x,y),n,s->stopPolicy()>=7);
+                            const unsigned expected=av2::OpenMe::translationMask(table->block(x,y),n,s->stopPolicy()>=7,s->stopPolicy()>=9);
                             const unsigned diff=map[12*tiles+y*nx+x]^expected;
                             for(unsigned k=0;k<4;++k)bad+=((diff>>(8*k))&255u)!=0;
                         }

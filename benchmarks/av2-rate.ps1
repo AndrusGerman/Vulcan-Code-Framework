@@ -51,13 +51,13 @@ if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagn
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
 $direct=0
-if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[57])?)-direct1$'){
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579])?)-direct1$'){
     $runMode=$Matches[1]
     $direct=1
 }
 Assert-Av2Direct $gpu $direct
 $stopMode=0
-if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([1357])$'){
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13579])$'){
     $runMode=$Matches[1]
     $stopMode=[int]$Matches[2]
 }

@@ -23,6 +23,28 @@ int main(){
            OpenMe::translationMask(words,7,false)!=0x01010101u ||
            OpenMe::translationMask(words,7,true)!=0x19191919u)return 78;
     }
+    {
+        // Rival wins all children on Q0. A tie, a missing reference,
+        // a strict-threshold tie or a coherent slope must protect it.
+        uint32_t rec[2*85]{};
+        for(unsigned q=0;q<4;q++){
+            rec[1+q]=32000;
+            rec[86+q]=q==2?13936:8000;
+            for(unsigned j=0;j<4;j++){
+                rec[5+4*q+j]=8000;
+                rec[90+4*q+j]=(q==1&&j==3)?8000:2000;
+            }
+            for(unsigned k=0;k<16;k++){
+                const unsigned dx=q==3?OpenMe::mortonX(k)*4:0;
+                rec[21+16*q+k]=1000|(dx<<20);
+                rec[106+16*q+k]=500;
+            }
+        }
+        if((OpenMe::translationMask(rec,2,true,true)&0x01010101u)!=1u ||
+            OpenMe::translationMask(rec,1,true,true) ||
+            OpenMe::translationMask(rec,8,true,true) ||
+            (OpenMe::translationMask(rec,2,true)&0x01010101u))return 79;
+    }
     constexpr unsigned w=392,h=140,pitch=404,cols=(w+15)/16,cells=cols*((h+15)/16);
     compute::Search gpu(true,OpenMe::inBytes(w,h),OpenMe::outBytes(w,h));
     OpenMe me(gpu);
@@ -231,14 +253,14 @@ int main(){
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
     }
-    for(unsigned policy:{6u,8u}){
+    for(unsigned policy:{6u,8u,10u}){
         std::fill(out.begin(),out.end(),~0u);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
                  false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,policy);
         unsigned nonzero=0;
         for(unsigned y=0;y<ty;++y)for(unsigned x=0;x<tx;++x){
             const unsigned packed=out[tc+12*nt+y*tx+x];
-            const auto expected=OpenMe::translationMask(tm.block(x,y),7,policy==8);
+            const auto expected=OpenMe::translationMask(tm.block(x,y),7,policy>=8,policy==10);
             if(packed!=expected || (packed&0x80808080u))return 76;
             nonzero+=packed!=0;
         }

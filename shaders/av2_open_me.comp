@@ -326,7 +326,7 @@ int norm2(ivec2 v){return v.x*v.x+v.y*v.y;}
 // of 8x8 children against a least-squares affine field. The energy bound
 // alone cannot protect occlusions, so also cap the gain from splitting.
 shared uint planar[28];
-uint translationOnly(uint rec,uint q,bool broad){
+uint translationOnly(uint start,uint rec,uint q,bool broad){
     ivec2 sum=ivec2(0),sx=ivec2(0),sy=ivec2(0);
     int energy=0;
     uint sad=0u;
@@ -339,11 +339,28 @@ uint translationOnly(uint rec,uint q,bool broad){
         sad+=word&0xfffffu;
     }
     uint parent=outData[rec+1u+q]&0xfffffu;
-    if(sad>parent || parent>(broad?24576u:12288u))return 0u;
-    if((parent-sad)*(broad?4u:8u)>parent+256u)return 0u;
+    if(sad>parent)return 0u;
     int total=5*(16*energy-norm2(sum));
     int explained=norm2(sx)+norm2(sy);
-    return uint(explained<=(broad?512:128) || explained*(broad?3:6)<=total);
+    bool modest=explained<=(broad?512:128) || explained*(broad?3:6)<=total;
+    if(parent<=(broad?24576u:12288u) && (parent-sad)*(broad?4u:8u)<=parent+256u && modest)return 1u;
+    if((p.txMode&131072u)==0u || parent>49152u)return 0u;
+    // Stop9: protect strong coherent zoom/shear, even for a weak reference.
+    // In textured areas require a competing translation to beat the sum
+    // of the 8x8 searches, and to win in all four 16x16 subregions.
+    if(explained>512 && 2*explained>total)return 0u;
+    if(parent<=4096u && parent-sad<=1024u)return 1u;
+    for(uint r=0u;r<p.refs;r++){
+        uint other=start+85u*r;
+        if(other==rec || (outData[other+1u+q]&0xfffffu)*8u+512u>=7u*sad)continue;
+        bool wins=true;
+        for(uint j=0u;j<4u;j++){
+            uint idx=5u+4u*q+j;
+            if((outData[other+idx]&0xfffffu)>=(outData[rec+idx]&0xfffffu))wins=false;
+        }
+        if(wins)return 1u;
+    }
+    return 0u;
 }
 uint lowAffineGain(uint pos,bool rapid){
     ivec2 mean=ivec2(0),sx=ivec2(0),sy=ivec2(0);
@@ -569,7 +586,7 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
     if((p.txMode&32768u)!=0u && lane<28u){
         uint refId=lane%7u;
-        planar[lane]=refId<p.refs?translationOnly(start+85u*refId,lane/7u,(p.txMode&65536u)!=0u):0u;
+        planar[lane]=refId<p.refs?translationOnly(start,start+85u*refId,lane/7u,(p.txMode&65536u)!=0u):0u;
     }
     if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u) && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if((p.txMode&256u)!=0u)contest(tile,start,dest);

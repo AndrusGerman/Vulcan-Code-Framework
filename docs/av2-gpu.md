@@ -1747,3 +1747,40 @@ Los dos vídeos híbridos tienen el mismo SHA-256, también idéntico al de la p
 La ruta directa gana un 49,41 % en fps frente a CPU y tarda un 33,07 % menos. El tamaño aumenta un 4,35 % y la pérdida es de 0,531 puntos VMAF en la métrica convertida a SDR. La ruta directa evitó 2 836 684 800 bytes de copias de CPU durante 38 imágenes. El tiempo de decisión de modos también varió de 46,79 a 36,54 s entre las dos rutas Vulkan, de modo que el ahorro total de tiempo no se puede atribuir solo a las copias. La actividad registrada de toda la RTX tuvo una media del 3,6 %, un máximo del 42 % y un máximo de memoria de 500 MiB. La cobertura de muestras de utilización válidas durante el control CPU fue del 42,6 %.
 
 En la ruta rápida, la decisión de modos estuvo activa durante 36,54 s y fue la única etapa instrumentada activa durante 18,01 s. PD1 sumó 89,93 s de trabajo entre hilos, que se solapan. El objetivo de 2× en esta serie requería 48,30 s o menos. Solo se completó una ronda con los tres controles. La serie no supera la validación de rendimiento ni demuestra repetibilidad. Shang-Chi sigue pendiente.
+
+## 3.09 · Competencia entre referencias para predicciones complejas
+
+En el perfil detallado de 16 imágenes 4K de 3.08, los modos complejos de una sola referencia consumieron 2107 de 2487 ms de predicción inter rápida en PD1. Son tiempos acumulados de trabajadores de SVT en la prueba con SwiftShader. El grupo incluye otras predicciones además de las afines.
+
+Las políticas experimentales `VKCF_AV2_STOP=9` y `10` añaden a las de 3.06 una comparación de hasta siete referencias por cuadrante. Se reutilizan los costes de búsqueda de movimiento de 8 × 8, 16 × 16 y 32 × 32 del mismo grupo de trabajo. No se añaden envíos ni copias. Cada candidato nuevo a descarte debe pasar la protección de inclinación coherente y el límite de error del bloque. Se acepta una ganancia pequeña en regiones con poco error. Para los demás, una misma referencia alternativa debe ganar en los cuatro sectores de 16 × 16 y superar un margen frente a la suma de las 16 búsquedas de 8 × 8. Los empates de sector impiden ese descarte. Es una heurística con originales, sin garantía de preservar el ganador sobre reconstrucciones.
+
+SVT sigue exigiendo acuerdo en todos los cuadrantes cubiertos, una alternativa previa válida en la clase y error bajo en luminancia. El modo 9 aplica los descartes y el 10 ejecuta la búsqueda original, comprueba cada voto frente a C++ y cuenta los ganadores que se habrían omitido. Los ensayos de velocidad excluyen las auditorías. Se admiten los sufijos `-stop9`, `-stop10` y `-stop9-direct1` en el banco de pruebas. El modo 10 requiere el control sin la regla y CDEF directo requiere el control correspondiente con copias.
+
+### Pruebas de corrección y cobertura
+
+Las pruebas C++ cubrieron la protección ante empate, falta de referencias, pendiente de movimiento coherente y el umbral exacto de ventaja. SwiftShader con validación de sincronización coincidió con la implementación independiente en 90 regiones de prueba por política. Se rechazaron 240 perfiles incoherentes y las dos configuraciones nuevas sin control.
+
+En el fragmento de 16 fotogramas 4K, LP 3, preset 5 y CRF 132, la auditoría comprobó 122 400 cuadrantes de 15 imágenes inter sin diferencias. Se verificó el mismo vídeo de entrada, el mismo SHA-256 de salida y los mismos contadores de candidatos que en el control sin la regla. Se usó `benchmarks/av2-work.ps1` sobre los perfiles detallados.
+
+| Medida | Regla anterior | Nueva regla |
+| --- | ---: | ---: |
+| Candidatos marcados en auditoría | 18 139 | 21 016 |
+| Ganadores locales entre los marcados | 420 | 475 |
+| Trabajo de evaluación marcado entre hilos | 64,72 ms | 74,52 ms |
+| Candidatos omitidos con la regla activa | 25 710 | 29 899 |
+| Candidatos totales evaluados en PD1 inter | 2 081 553 | 2 100 492 |
+| Predicciones complejas evaluadas | 334 351 | 335 358 |
+| Píxeles en las predicciones complejas | 984 168 704 | 963 806 976 |
+| Tamaño de vídeo | 298 859 bytes | 297 607 bytes |
+| VMAF tras mapeo de tonos a 1080p | 97,911 | 97,888 |
+| PSNR 4K | 50,708 dB | 50,701 dB |
+
+Las decisiones posteriores cambian el árbol recorrido. Aunque la nueva regla redujo un 2,07 % los píxeles de los modos complejos, subió un 0,91 % el total de candidatos evaluados. El ahorro de trabajo marcado es demasiado pequeño por sí solo para duplicar la velocidad.
+
+La RTX produjo el mismo vídeo que SwiftShader con la regla activa. Se completaron 420 lotes, incluidos 360 envíos de mapa CDEF y ocho búsquedas conjuntas. El máximo registrado de GPU por lote fue de 12,88 ms, con los límites de transferencia por banda de 1 136 640 y 184 320 bytes. AVM confirmó los 16 fotogramas, CICP 9/16/9, 10 bits y el MDCV esperado sin errores.
+
+### Prueba de 96 imágenes y memoria de los trabajadores
+
+En `loop309-96`, LP 0, preset 5, CRF 132, el control CPU SIMD codificó 96 fotogramas en 97,644 s. Su archivo de 1 047 909 bytes conservó la huella de 3.01. La espera de 180 s previa a Vulkan terminó con 3381 MiB disponibles para comprometer y 10 164 MiB de RAM física libre. La prueba con la API de fotogramas `loop309b-96` no llegó a iniciar el control CPU tras 125 s de espera. Quedaban 3612 MiB y 9969 MiB respectivamente. La caída de margen durante la ruta con copias en la serie 3.08 había alcanzado 5474 MiB. No hay comparación de velocidad válida para 3.09.
+
+Se compilaron mediciones de tamaño con los indicadores de Release y la cabecera de SVT utilizada por el proyecto. Cada uno de los 20 trabajadores de decisión de modos reserva una tabla de costes de 7 509 136 bytes, 143,23 MiB en total. El caché de modos equivale a 16,14 MiB con superbloques de 128 o 64,58 MiB con superbloques de 256. Estos son tamaños lógicos, no ahorros verificados. Se usan las tablas en `enc_dec_process.c` para refrescar costes en función del estado de entropía. Los costes adaptativos requieren almacenamiento independiente. Sigue pendiente la validación de velocidad y se conserva el original de Shang-Chi.

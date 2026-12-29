@@ -15,7 +15,12 @@ function New-StopTrace([int]$mode){
 }
 Assert-Av2Stop @{} 0
 $count=0
-foreach($mode in 1..8){
+Assert-Av2LoopInputs @('test','test-stop10','test-stop9','test-stop9-direct1') '1' '1' '1'
+foreach($mode in 'test-stop10','test-stop9-direct1'){
+    try{Assert-Av2LoopInputs @($mode) '1' '1' '1'}catch{continue}
+    throw "Required peer missing for $mode"
+}
+foreach($mode in 1..10){
     Assert-Av2Stop (New-StopTrace $mode) $mode
     if($mode -ge 5){
         $fake=New-StopTrace $mode

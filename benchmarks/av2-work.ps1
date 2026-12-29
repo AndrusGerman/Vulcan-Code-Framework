@@ -37,7 +37,7 @@ foreach($file in @($Baseline)+$Candidates){
     Assert-Av2Stop $p $policy
     $seed=[int]$p.seed_gpu.mode
     Assert-Av2Seed $p $seed
-    $audit=($policy -in 2,4,6,8) -or ($seed -in 2,4,6)
+    $audit=($policy -gt 0 -and $policy%2 -eq 0) -or ($seed -in 2,4,6)
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
     $rd=$p.decisions.pd1.inter_picture.psobject.Properties.Value
