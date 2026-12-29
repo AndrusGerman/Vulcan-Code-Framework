@@ -162,7 +162,24 @@ void validateAv2(const nlohmann::json& j,unsigned mode){
             require(v.at("half_pixels")>0&&v.at("half_errors")==0,"Missing or invalid half-pel results");
         }
     }
-    if(mode>=44){
+    unsigned isolation=0;
+    if(mode==69||mode==71){
+        char value[2]{};
+        const auto count=GetEnvironmentVariableA("VKCF_AV2_CDEF_ISOLATE",value,2);
+        require(!count||(count==1&&value[0]>='0'&&value[0]<='3'),"Bad CDEF isolation setting");
+        if(count)isolation=unsigned(value[0]-'0');
+    }
+    require(j.contains("cdef_isolation")==bool(isolation),"Unexpected CDEF diagnostic mode");
+    if(isolation){
+        const auto& diag=j.at("cdef_isolation");
+        require(diag.at("mode")==isolation&&j.at("stages").at("cdef").at("calls")>0&&
+                (diag.at("map_queries")>0)==bool(isolation&1u)&&
+                (diag.at("joint_queries")>0)==bool(isolation&2u)&&
+                j.contains("cdef_gpu")==!(isolation&1u)&&j.contains("joint_gpu")==!(isolation&2u),
+                "Incomplete CDEF diagnostic");
+        cout<<"AV2 CDEF diagnostic only | "<<diag.dump()<<endl;
+    }
+    if(mode>=44&&!(isolation&1u)){
         require(j.contains("cdef_gpu")&&j.at("cdef_gpu").at("used")>0&&j.at("cdef_gpu").at("errors")==0,"Missing or invalid CDEF results");
         if(mode>=47)require(j.at("cdef_gpu").at("luma_scores")>0&&j.at("cdef_gpu").at("luma_errors")==0,"No reliable CDEF luma scores");
         if(mode>=50)require(j.at("cdef_gpu").at("chroma_scores")>0&&j.at("cdef_gpu").at("chroma_errors")==0,"Missing CDEF chroma scores");

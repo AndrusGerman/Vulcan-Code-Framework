@@ -233,6 +233,17 @@ struct Session {
     Profile lrExec;
     Counter lrTiles{0},lrChecked{0},lrWrong{0},lrProposed{0},lrSkipped{0},lrFull{0},lrSelected{0},lrDisagree{0};
     Counter lrSse{0},lrGain{0},lrLocalGain{0};
+    const bool diagnostic=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_DIAGNOSTIC",v,2)==1&&v[0]=='1';
+    }();
+    const unsigned isolateCdef=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_ISOLATE",v,2)==1&&v[0]>='1'&&v[0]<='3'?
+            unsigned(v[0]-'0'):0u;
+    }();
+    unsigned cdefIsolation()const{return mode==69||mode==71?isolateCdef:0u;}
+    Counter nativeMapQueries{0},nativeJointQueries{0};
     const int jointMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_JOINT",v,2)!=1)return 0;
@@ -607,7 +618,9 @@ struct Session {
             {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
             {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
             {"checked",tipChecks.load()},{"differences",tipErrors.load()}};
-        if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
+        if(cdefIsolation())j["cdef_isolation"]={{"mode",cdefIsolation()},
+            {"map_queries",nativeMapQueries.load()},{"joint_queries",nativeJointQueries.load()}};
+        if(jointMode&&!(cdefIsolation()&2u))j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"requested_rows",cdefBand},{"band_rows",cdefMap->bandRows},{"submits",cdefMap->submits},
@@ -667,6 +680,9 @@ struct Session {
         if(field){
             j["gpu"]=field->engine.name;
             auto& g=field->engine;
+            if(g.trace.requested)j["device_trace"]={{"checkpoints",bool(g.trace.read)},
+                {"fault",bool(g.trace.fault)},{"batch",g.trace.batch},{"submitted",g.trace.submitted},
+                {"completed",g.trace.completed},{"host",g.trace.host},{"device_lost",g.trace.reported}};
             if(g.timestamps){
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;
@@ -1434,6 +1450,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
     if(!s||!s->jointMode||!s->combinedCdef()||s->mode<52||s->failures||
        !blocks||blocks>4096||!stride||!y||!uv||!yi||!ui||!sizes||!out||
        sizes[0]<=0||sizes[0]>32||sizes[1]<=0||sizes[1]>32)return 0;
+    if(s->cdefIsolation()&2u){++s->nativeJointQueries;return 0;}
     const unsigned ny=sizes[0],nu=sizes[1];
     const auto t=vkcf_me_clock();
     try{
@@ -1471,6 +1488,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         auto cmd=g.cb;
         cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::Cdef);
+        g.trace.point(cmd,compute::DeviceTrace::Joint);
         auto cp=vk::PipelineBindPoint::eCompute;
         cmd.bindPipeline(cp,*s->jointPipe);
         cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
@@ -1515,6 +1533,7 @@ void vkcf_joint_compare(void* opaque,unsigned error){
 int vkcf_cdef_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
     if(!s||s->mode<44||s->mode>71)return 0;
+    if(s->cdefIsolation()&1u){++s->nativeMapQueries;return 0;}
     return s->mode>=50?3:s->mode>=47?2:1;
 }
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
@@ -1537,7 +1556,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
             s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
-            s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
+            s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false,0,s->diagnostic);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
                 s->field->engine.enableTiming();
@@ -1994,7 +2013,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             }
             const unsigned reserve=vkcf_tpl_mode(s)>=3&&w<=8192&&h<=8192?2*w*h:0;
             s->tplCache={};
-            s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23,reserve);
+            s->field=std::make_unique<av2::Field>(w,h,extra,minOut,s->route!=21&&s->route<23,reserve,s->diagnostic);
             char timing[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",timing,2)==1 && timing[0]=='1')
                 s->field->engine.enableTiming();

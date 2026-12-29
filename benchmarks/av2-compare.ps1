@@ -19,6 +19,7 @@ $ErrorActionPreference='Stop'
 $line=$null
 $plan=$null
 $bandSetting=$null
+$deviceName=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
 if($ReferenceCrf -ge 0){$profiles+='cpu-reference'}
@@ -82,6 +83,12 @@ $cases=foreach($directory in $Directories){
         if($geometry -and $geometry -ne $dimensions){throw "Changed picture dimensions in $dir"}
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
+        if($p.cdef_isolation -or $p.device_trace){throw "Diagnostic excluded from speed tests $base"}
+        if($row.mode -eq $Mode){
+            if(!$p.gpu -or $p.gpu -match 'SwiftShader|lavapipe|llvmpipe'){throw "Hardware GPU required $base"}
+            if($deviceName -and $p.gpu -ne $deviceName){throw 'Mixed devices across measurements'}
+            $deviceName=$p.gpu
+        }
         Assert-Av2Frames $p $frameApi $row.frames
         if([int]$row.frameApi -ne [int]$frameApi -or
            [long]$row.processPeak -ne [long]$p.host_timing.process_peak_commit -or
@@ -434,7 +441,7 @@ $cases=foreach($directory in $Directories){
             maxRatio=($relative|Measure-Object ratio -Maximum).Maximum
             maxLoss=($relative|Measure-Object loss -Maximum).Maximum}
     }
-    [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);rounds=$cpu.Count;frames=[int]$cpu[0].frames;
+    [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);device=$deviceName;rounds=$cpu.Count;frames=[int]$cpu[0].frames;
         crf=[int]$cpu[0].crf;reference=$extra;stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
         cpuSeconds=$simdTime.Sum;hybridSeconds=$hybridTime.Sum
         cpuFps=$frameCount/$simdTime.Sum;hybridFps=$frameCount/$hybridTime.Sum

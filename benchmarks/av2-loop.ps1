@@ -21,6 +21,8 @@ param(
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
+if($env:VKCF_AV2_CDEF_ISOLATE -and $env:VKCF_AV2_CDEF_ISOLATE -ne '0'){throw 'CDEF isolation is diagnostic only'}
+if($env:VKCF_AV2_DIAGNOSTIC -eq '1'){throw 'Device tracing is diagnostic only'}
 $initialPowerLine=$null
 $initialScheme=$null
 $invalid=@()

@@ -100,6 +100,7 @@ struct CdefMap {
             cmd.bindDescriptorSets(cp,*g.layout,0,1,&set,0,nullptr);
             const uint32_t args[]={offset/4,w,(first+count)*cols,2,first*cols};
             cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+            g.trace.point(cmd,compute::DeviceTrace::Direction);
             cmd.dispatch((cols*count+15)/16,1,1);
             if(trial){
                 auto cs=vk::PipelineStageFlagBits::eComputeShader;
@@ -108,11 +109,13 @@ struct CdefMap {
                 const uint32_t yArgs[]={offset/4,w,blocks,2,h,mask,uint32_t(damping),first};
                 cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(yArgs),yArgs);
                 cmd.bindPipeline(cp,*luma);
+                g.trace.point(cmd,compute::DeviceTrace::Luma);
                 cmd.dispatch(cols,count,1);
                 if(chroma){
                     const uint32_t uvArgs[]={offset/4+w*h,w/2,blocks,2,h/2,uvMask,uint32_t(damping-1),first};
                     cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(uvArgs),uvArgs);
                     cmd.bindPipeline(cp,*uv);
+                    g.trace.point(cmd,compute::DeviceTrace::Chroma);
                     cmd.dispatch(cols,count,1);
                 }
             }
@@ -126,6 +129,7 @@ struct CdefMap {
                 cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eTransfer,
                                     {},1,&ready,0,nullptr,0,nullptr);
                 vk::BufferCopy region(0,0,bytes);
+                g.trace.point(cmd,compute::DeviceTrace::Copy);
                 cmd.copyBuffer(*output,*g.output.buf,1,&region);
                 phase="last_band_and_copy";
             }

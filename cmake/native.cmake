@@ -44,7 +44,7 @@ add_library(vkcf_runtime SHARED compute/transforms/blocks.cpp codecs/av2/backend
 # Localized MSVC /showIncludes may go undetected by Ninja. Both translation
 # units instantiate Search and must agree on its layout even in incremental builds.
 set_property(SOURCE compute/transforms/blocks.cpp codecs/av2/motion.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${GEN}/search.inc;${PROJECT_SOURCE_DIR}/compute/motion/search.hpp;${PROJECT_SOURCE_DIR}/compute/kernel.hpp;${PROJECT_SOURCE_DIR}/core/memory/vram.hpp")
+    "${GEN}/search.inc;${PROJECT_SOURCE_DIR}/compute/motion/search.hpp;${PROJECT_SOURCE_DIR}/compute/motion/device-trace.hpp;${PROJECT_SOURCE_DIR}/compute/kernel.hpp;${PROJECT_SOURCE_DIR}/core/memory/vram.hpp")
 set_property(SOURCE compute/transforms/blocks.cpp APPEND PROPERTY OBJECT_DEPENDS "${GEN}/blocks.inc")
 set_property(SOURCE codecs/av2/backend.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${PROJECT_SOURCE_DIR}/codecs/av2/frame-session.hpp;${PROJECT_SOURCE_DIR}/integrations/ffmpeg/av2-frames.h;${PROJECT_SOURCE_DIR}/integrations/ffmpeg/media.hpp")

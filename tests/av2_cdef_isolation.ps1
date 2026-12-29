@@ -1,0 +1,82 @@
+#requires -Version 7.0
+# Verify four ways of routing CDEF without changing the other Vulkan work.
+# Run in a fresh pwsh process with the separately built CPU-only Search.
+param([Parameter(Mandatory)][string]$Driver,
+      [Parameter(Mandatory)][string]$Source,
+      [Parameter(Mandatory)][string]$OutputDir,
+      [string]$Build="$PSScriptRoot/../build",
+      [ValidateRange(0,60)][int]$Seconds=0)
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/../benchmarks/av2-review.ps1"
+$icd=(Resolve-Path -LiteralPath $Driver).Path
+$src=(Resolve-Path -LiteralPath $Source).Path
+$dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
+$bin=(Resolve-Path -LiteralPath "$Build/sw-av2").Path
+if(!(Test-Path -LiteralPath "$bin/vkcf.dll")){throw 'Build av2_sw_runtime first'}
+foreach($name in 'vkcf.exe','vkcf-ffmpeg.exe','vkcf-av2-frames.dll'){
+    Copy-Item -LiteralPath "$PSScriptRoot/../bin/$name" -Destination $bin -Force
+}
+$settings=@{
+    VK_DRIVER_FILES=$icd
+    VK_ICD_FILENAMES=$icd
+    VK_INSTANCE_LAYERS='VK_LAYER_KHRONOS_validation'
+    VK_LAYER_VALIDATE_SYNC='1'
+    VK_LAYER_SYNCVAL_FULL_VALIDATION='1'
+    VK_LOADER_DEBUG='layer'
+    VK_LAYER_ENABLES=$null
+    VKCF_AV2_CDEF_ROWS='6'
+    VKCF_AV2_JOINT='1'
+    VKCF_AV2_CDEF_ISOLATE='0'
+    VKCF_AV2_DIAGNOSTIC='1'
+    VKCF_AV2_TIMELINE='1'
+    VKCF_AV2_CONTEST='7'
+    VKCF_AV2_LOCAL='3'
+    VKCF_AV2_TIP='3'
+    VKCF_AV2_RECON='1'
+    VKCF_AV2_BUDGET='1'
+    VKCF_AV2_ROWS='6'
+    VKCF_AV2_LR='1'
+    VKCF_AV2_MOMENTS='1'
+    VKCF_AV2_FIT='3'
+    VKCF_AV2_RD='1'
+    VKCF_AV2_TPL='7'
+    VKCF_AV2_MAPPED='1'
+    VKCF_AV2_POOLS='2'
+    VKCF_AV2_PLANES='1'
+    VKCF_AV2_GDF_REUSE='1'
+}
+$old=@{}
+$reference=$null
+try{
+    foreach($k in $settings.Keys){
+        $old[$k]=[Environment]::GetEnvironmentVariable($k)
+        [Environment]::SetEnvironmentVariable($k,$settings[$k])
+    }
+    foreach($case in 3,2,1,0){
+        $prefix="$dir/route$case"
+        $env:VKCF_AV2_CDEF_ISOLATE="$case"
+        & "$bin/vkcf.exe" --codec av2 $src "$prefix.ivf" --segundos $Seconds --modo dual-flujo --lp 3 --preset 5 --crf 132 --perfil --av2-frames *> "$prefix.log"
+        if($LASTEXITCODE -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error') -or
+           !(Select-String -LiteralPath "$prefix.log" -Pattern 'Inserted device layer "VK_LAYER_KHRONOS_validation"')){
+            Get-Content -LiteralPath "$prefix.log" -Tail 9
+            throw "Integration failure in route $case"
+        }
+        $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
+        Assert-Av2Contest $p 7
+        $trace=$p.device_trace
+        if(!$trace.batch -or $trace.batch -ne $trace.submitted -or $trace.batch -ne $trace.completed -or
+           $trace.device_lost -or $trace.host -ne 'idle'){throw "Trace mismatch in $case"}
+        $map=[int]$p.cdef_gpu.submits
+        $joint=[int]$p.joint_gpu.compute.calls
+        if($p.failures -or $p.mismatches -or $p.open_me.pending -or !$p.open_me.frames -or !$p.stages.cdef.calls -or
+           [int]$p.cdef_isolation.mode -ne $case -or [bool]$map -eq [bool]($case -band 1) -or
+           [bool]$joint -eq [bool]($case -band 2) -or $p.cdef_gpu.incomplete_rows -or
+           $p.queue_timing.cdef.samples -ne $map+$joint){throw "Routing mismatch in $case"}
+        $hash=(Get-FileHash -LiteralPath "$prefix.ivf").Hash
+        if($reference -and $hash -ne $reference){throw "CDEF changed video in $case"}
+        $reference=$hash
+        [pscustomobject]@{route=$case;device=$p.gpu;mapSubmits=$map;jointSubmits=$joint;sha256=$hash}
+    }
+}finally{
+    foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}
+}

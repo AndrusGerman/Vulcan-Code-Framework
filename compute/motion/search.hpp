@@ -1,6 +1,7 @@
 #pragma once
 #include "../../core/memory/vram.hpp"
 #include "../kernel.hpp"
+#include "device-trace.hpp"
 #include <array>
 #include <chrono>
 #include <string>
@@ -23,6 +24,7 @@ struct Search {
     vk::UniqueInstance instance;
     vk::UniqueDevice device;
     vk::Queue queue;
+    DeviceTrace trace;
     vk::PhysicalDevice physical;
     unsigned inputCapacity=0,outputCapacity=0;
     memory::Buffer input,output;
@@ -52,6 +54,7 @@ struct Search {
         timestamps=device->createQueryPoolUnique({{},vk::QueryType::eTimestamp,2});
     }
     void startTiming(Stage kind){
+        trace.begin(cb,unsigned(kind));
         if(!timestamps)return;
         cb.resetQueryPool(*timestamps,0,2);
         cb.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe,*timestamps,0);
@@ -60,7 +63,7 @@ struct Search {
     std::string name;
     uint32_t vendor=0;
     unsigned residentBase=0,residentSlots=0;
-    explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0,unsigned residentStride=0){
+    explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0,unsigned residentStride=0,bool diagnose=false){
         vk::ApplicationInfo app("VKCF search",1,"VKCF",2,VK_API_VERSION_1_1);
         instance=vk::createInstanceUnique({{},&app});
         vk::PhysicalDevice phys;
@@ -84,7 +87,7 @@ struct Search {
         physical=phys;
         float priority=1;
         vk::DeviceQueueCreateInfo qi({},family,1,&priority);
-        device=phys.createDeviceUnique({{},1,&qi});
+        device=trace.create(phys,qi,diagnose);
         auto dev=*device;
         queue=dev.getQueue(family,0);
         timestampBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
@@ -164,21 +167,26 @@ struct Search {
         finish();
         collect(regions,count);
     }
-    void finish(bool readbackCopy=false){
+    void finish(bool readbackCopy=false)try{
         const bool timing=activeTimer<times.size();
         if(timing)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
         vk::MemoryBarrier read(readbackCopy?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,
                                vk::AccessFlagBits::eHostRead);
         cb.pipelineBarrier(readbackCopy?vk::PipelineStageFlagBits::eTransfer:vk::PipelineStageFlagBits::eComputeShader,
                            vk::PipelineStageFlagBits::eHost,{},1,&read,0,nullptr,0,nullptr);
+        trace.point(cb,DeviceTrace::End);
         cb.end();
+        if(trace.requested)trace.host="reset";
         device->resetFences(*fence);
         vk::SubmitInfo submit(0,nullptr,nullptr,1,&cb);
         using Clock=std::chrono::steady_clock;
         auto started=(timing||observeWait)?Clock::now():Clock::time_point{};
+        if(trace.requested)trace.host="submit";
         queue.submit(submit,*fence);
+        if(trace.requested){trace.submitted=trace.batch;trace.host="wait";}
         if(device->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
             throw std::runtime_error("search fence");
+        if(trace.requested){trace.completed=trace.batch;trace.host="timestamp";}
         auto completed=(timing||observeWait)?Clock::now():Clock::time_point{};
         if(observeWait){
             using Ns=std::chrono::nanoseconds;
@@ -198,6 +206,10 @@ struct Search {
             if(ms>item.maxMs)item.maxMs=ms;
             activeTimer=StageCount;
         }
+        if(trace.requested)trace.host="idle";
+    }catch(const vk::DeviceLostError&){
+        trace.lost(*device,queue);
+        throw;
     }
     void collect(Region** regions,size_t count){
         for(unsigned i=0;i<count;i++){

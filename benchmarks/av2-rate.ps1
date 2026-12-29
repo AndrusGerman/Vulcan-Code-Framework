@@ -35,7 +35,7 @@ foreach($cases in @($base,$prior)){
 }
 $cpu=Get-Content "$control/0-cpu.quality.json" -Raw|ConvertFrom-Json
 $gpu=Get-Content "$control/0-$Mode.json" -Raw|ConvertFrom-Json
-if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$base[0].frames -or
+if($gpu.cdef_isolation -or $gpu.device_trace -or !$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$base[0].frames -or
     $cpu.bytes -ne [long]$base[0].bytes -or $null -eq $cpu.vmaf -or ![double]::IsFinite($cpu.vmaf)){
     throw 'Control profile or quality is invalid'
 }
@@ -136,6 +136,8 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_DIAGNOSTIC=0
+    VKCF_AV2_CDEF_ISOLATE=0
     VKCF_AV2_CONTEST=$contestMode
     VKCF_AV2_TIP8=$tip8Mode
     VKCF_AV2_RMV=[int]$gpu.refinemv_gpu.mode

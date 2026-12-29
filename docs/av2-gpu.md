@@ -1076,3 +1076,29 @@ La opción -contest7 empaqueta en el mismo byte la preferencia espacial de conte
 El tercer proceso de la prueba, con contest7 activo, sufrió otro reinicio NVIDIA a las 04:42:46. El primer error visible fue ErrorDeviceLost en Queue::submit, en la segunda banda del noveno mapa de CDEF. Los eventos 14 y 153 invalidan la serie. El fallo también ocurrió antes de esta opción y con el mapa de CDEF anterior. No hay evidencia suficiente para atribuirlo al clasificador, a la copia final ni a la carga de GPU. No se publicó el archivo fallido y se interrumpieron los ensayos físicos.
 
 Con SwiftShader en 16 cuadros PQ de 642×362 el modo de auditoría coincidió con el control en 3960 valores y en la huella del vídeo. El modo activo terminó con 464 bloques de movimiento y 92 decisiones de descarte intra. Pasaron 15 pruebas CTest, spirv-val y la prueba de coherencia con validación de sincronización en la RTX antes del incidente. Los resultados de software no permiten afirmar una ganancia de velocidad.
+
+
+## 2.90 · Aislamiento de CDEF y diagnóstico de pérdida del dispositivo
+
+VKCF_AV2_CDEF_ISOLATE es una herramienta para dual y dual-flujo con VKCF_AV2_JOINT=1. El bit 0 deja el cálculo de direcciones y costes en SVT. El bit 1 deja la selección conjunta de intensidades en SVT. Cero conserva ambas etapas en Vulkan. El perfil identifica las consultas delegadas a SVT. No cambia el destino de las demás operaciones de Vulkan. Las verificaciones de perfil exigen evidencia de la ruta solicitada.
+
+VKCF_AV2_DIAGNOSTIC=1 activa por sesión el recuento de lotes preparados, enviados y completados. Si el controlador ofrece las extensiones, se marcan los comandos de dirección, luma, croma, copia y selección conjunta. El último punto que avanzó en la GPU puede diferir de la llamada del anfitrión que recibe el error. Se usan marcadores opacos y solo se consulta el controlador si Vulkan devuelve pérdida del dispositivo en la finalización de un lote. El diagnóstico omite las direcciones y los volcados binarios. Véanse las especificaciones de [marcadores NVIDIA](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdSetCheckpointNV.html), [lectura de la cola perdida](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetQueueCheckpointDataNV.html) y [consulta de fallos Vulkan](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetDeviceFaultInfoEXT.html).
+
+La ruta de diagnóstico está desactivada por defecto. El banco rechaza aislamiento, trazas y mediciones de velocidad con SwiftShader. También comprueba que el nombre del dispositivo sea el mismo en todas las rondas y escenas. La captura de fallos se probó con respuestas simuladas, incluyendo un informe parcial, repetición de la notificación y ausencia de extensiones. La extensión de NVIDIA no se ha probado con una pérdida real.
+
+```powershell
+cmake --build build --target vkcf av2_sw_runtime av2_device_trace_test -j 2
+ctest --test-dir build -R '^av2_device_trace$' --output-on-failure
+& ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
+```
+
+En 16 cuadros de 642×362 a 10 bits con el perfil contest7, todas las combinaciones dieron exactamente el mismo flujo de 20 877 bytes con y sin traza. El dispositivo de prueba SwiftShader no expone las extensiones opcionales. Se verificó la selección de la cola por software y se usaron las capas de sincronización Khronos.
+
+| Aislamiento | Envíos de mapa | Selección conjunta | Lotes totales completados |
+| --- | ---: | ---: | ---: |
+| 0 | 64 | 8 | 124 |
+| 1 | 0 | 8 | 60 |
+| 2 | 64 | 0 | 116 |
+| 3 | 0 | 0 | 52 |
+
+En sw290-uhd se probó la ruta completa contest7 sin aislamiento con Vulkan por software sobre los mismos 24 cuadros UHD que fallaron en la RTX. Hubo 12 mapas y 540 envíos del cálculo de costes. Se verificaron las dos salidas con AVM, 10 bits, CICP 9/16/9 y masterización sin cambios, y se comprobaron la profundidad y el tamaño de las imágenes. La CPU produjo 423 707 bytes, VMAF 98,563 y PSNR 51,369 dB. El perfil nuevo produjo 447 761 bytes, VMAF 98,289 y PSNR 50,821 dB. El VMAF usa mapeo de tonos a SDR 1080p. El aumento del 5,68 % excede la tolerancia de tamaño en esta muestra. No se acepta el perfil como predeterminado. La repetición en software no establece la causa del TDR ni acredita estabilidad o rendimiento en la RTX.
