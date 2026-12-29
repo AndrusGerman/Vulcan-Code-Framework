@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|intra[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan)[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -467,6 +467,31 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
         throw 'Invalid warp reuse coverage'
     }
 }
+function Assert-Av2Fan($Profile,[ValidateRange(0,6)][int]$Mode){
+    $f=$Profile.fan_gpu
+    if(!$Mode){
+        if($null -ne $f){throw 'Unexpected base angular map'}
+        return
+    }
+    foreach($field in 'mode','frames','quadrants','checked','errors','blocks','trials','excluded','rejected','misses'){
+        $n=$f.$field
+        if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid base angular field $field"}
+    }
+    $a=$Profile.angle_gpu
+    $l=$a.layers[0]
+    $audit=$Mode%2 -eq 0
+    if($Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or $Profile.stop_gpu.cache_override -ne 0 -or
+       $Profile.key_angle_gpu.mode -ne 3 -or $a.mode -ne 1 -or $Profile.intra_gate -or
+       $f.mode -ne $Mode -or !$f.frames -or $f.frames -gt $a.frames -or !$f.quadrants -or
+       $f.quadrants*$a.frames -ne $a.quadrants*$f.frames -or $f.errors -or
+       $f.checked -ne [int]$audit*$f.quadrants -or !$f.blocks -or $f.blocks -gt $l.blocks -or
+       $f.trials -lt $f.blocks -or $f.trials -gt ($l.trials-$l.excluded) -or
+       !$f.excluded -or $f.excluded -gt $f.trials -or $f.rejected -gt $f.excluded -or
+       $f.misses -gt $l.wins -or $f.misses -gt $f.excluded -or $f.misses -gt $f.blocks -or
+       $null -eq $f.worker_ms -or $f.worker_ms -lt 0 -or ![double]::IsFinite($f.worker_ms) -or
+       (!$audit -and ($f.misses -or $f.rejected -or $f.worker_ms))){throw 'Invalid base angular coverage'}
+}
+
 function Assert-Av2IntraGate($Profile,[ValidateRange(0,6)][int]$Mode){
     $g=$Profile.intra_gate
     if(!$Mode){

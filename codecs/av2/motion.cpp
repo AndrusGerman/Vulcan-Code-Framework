@@ -503,6 +503,17 @@ struct Session {
             keyAngle()==3 && momentsMode==1 && tipMode==3 && reconMode==1 ? intraGateMode:0u;
     }
     Counter gateMaps{0},gateTiles{0},gateChecks{0},gateErrors{0},gateLevels[4]{};
+    const unsigned fanMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_FAN",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+            unsigned(v[0]-'0'):0u;
+    }();
+    unsigned fan()const{
+        return fanMode && mode==71 && cacheSelected() && cacheOverride==0 && stopPolicy()==13 &&
+            keyAngle()==3 && !intraGateMode && !dip() && !tx() ? fanMode:0u;
+    }
+    DipReport fanStats{};
+    uint64_t fanFrames=0,fanGroups=0,fanChecked=0,fanErrors=0;
     struct MotionGrade {Counter blocks{0},pme{0},subpel{0},highest{0};} motionGrades[3]{};
     uint64_t contestFrames=0,contestTiles=0,contestChecked=0,contestErrors=0;
     const unsigned txMode=[](){
@@ -786,6 +797,13 @@ struct Session {
             for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(fan()){
+            j["fan_gpu"]={{"mode",fan()},{"frames",fanFrames},{"quadrants",fanGroups},
+                {"checked",fanChecked},{"errors",fanErrors},{"blocks",fanStats.blocks.load()},
+                {"trials",fanStats.trials.load()},{"excluded",fanStats.removed.load()},
+                {"rejected",fanStats.rejected.load()},{"misses",fanStats.misses.load()},
+                {"worker_ms",fanStats.ns.load()/1e6}};
         }
         if(intraGate()){
             auto& r=j["intra_gate"];
@@ -2015,6 +2033,11 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
 void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* planes,
                               unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level,
                               const void* matrix){
+    vkcf_av2_open_prepare_layer(opaque,key,planes,n,w,h,map,capacity,level,matrix,~0u);
+}
+void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane* planes,
+                                unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level,
+                                const void* matrix,unsigned temporalLayer){
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_av2_open_enabled(s)||!n||n>av2::OpenMe::maxRefs||w%4||w<64||h<64)return;
     try{
@@ -2040,7 +2063,8 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
+                     temporalLayer==0 && s->fan());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -2095,6 +2119,17 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                         bad+=mask!=map[11*tiles+y*nx+x];
                     }
                     s->earlyChecked+=tiles;s->checks+=tiles;s->earlyErrors+=bad;s->errors+=bad;
+                }
+                if(temporalLayer==0 && s->fan()){
+                    ++s->fanFrames;s->fanGroups+=4*tiles;
+                    if(!(s->fan()&1u)){
+                        unsigned bad=0;
+                        for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
+                            auto vote=(map[11*tiles+y*nx+x]>>(8*q))&255u;
+                            bad+=vote!=av2::OpenMe::fanVote(*table,planes[0],x,y,q);
+                        }
+                        s->fanChecked+=4*tiles;s->checks+=4*tiles;s->fanErrors+=bad;s->errors+=bad;
+                    }
                 }
                 if(s->angle()&&!(s->angle()&1u)){
                     unsigned bad=0;
@@ -2541,6 +2576,18 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_fan_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->fan():0u;
+}
+void vkcf_fan_record(void* opaque,unsigned trials,unsigned removed,unsigned rejected,unsigned miss,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!trials)return;
+    if(!s->fan()||removed>trials||rejected>removed||miss>1||miss>removed||
+       ((s->fan()&1u)&&(rejected||miss||ns))){++s->errors;return;}
+    auto& r=s->fanStats;
+    ++r.blocks;r.trials+=trials;r.removed+=removed;r.rejected+=rejected;r.misses+=miss;r.ns+=ns;
 }
 unsigned vkcf_intra_gate_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

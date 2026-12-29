@@ -223,6 +223,31 @@ int main(){
             if(x>=320 && i==1+(x/64+1)%7 && noise==1)p[off]=images[off];
         }
     }
+    // Check all eight directions, including the clipped corner and partial
+    // tiles. Fan scores must not change the original spatial or stop votes.
+    {
+        unsigned covered=0;
+        for(unsigned pass=0;pass<2;pass++){
+            if(pass)std::swap(refs[1],refs[7]);
+            auto runFan=[&](bool enabled){
+                txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                    false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,enabled);
+            };
+            runFan(false);
+            const auto before=out;
+            std::fill(out.begin()+tc+11*nt,out.begin()+tc+12*nt,~0u);
+            runFan(true);
+            for(unsigned i=0;i<2*tc;i++)if((i<tc+11*nt||i>=tc+12*nt)&&out[i]!=before[i])return 80;
+            for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
+                const unsigned observed=(out[tc+11*nt+y*tx+x]>>(8*q))&255u;
+                if(observed!=OpenMe::fanVote(tm,refs[0],x,y,q))return 81;
+                covered|=observed;
+            }
+            if(pass)std::swap(refs[1],refs[7]);
+        }
+        if(covered!=255)return 82;
+        std::printf("Base layer angular masks checked=%u directions=%u\n",8*nt,covered);
+    }
     unsigned votes[3]={},mask=0,grades=0,agree=0,protectedBlocks=0;
     for(unsigned iter=0;iter<3;iter++){
         if(iter)std::swap(refs[1],refs[7]);

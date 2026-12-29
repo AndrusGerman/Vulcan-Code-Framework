@@ -646,6 +646,32 @@ struct OpenMe {
         for(unsigned k=0;k<4;++k)if(costs[k]>best+best/8+128)veto|=1u<<k;
         return veto;
     }
+    static unsigned fanVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
+        const int x=64*int(bx)+int(q%2)*32,y=64*int(by)+int(q/2)*32;
+        if(q>=4||!x||!y||!table.block(bx,by))return 0;
+        const auto* origin=src.data+y*src.stride+x;
+        int top[33],left[33];
+        int dc=32;
+        for(int t=-1;t<32;t++){
+            top[t+1]=origin[t-int(src.stride)];
+            left[t+1]=origin[t*int(src.stride)-1];
+            if(t>=0)dc+=top[t+1]+left[t+1];
+        }
+        unsigned errors[9]{};
+        for(int row=1;row<=32;row++)for(int col=1;col<=32;col++){
+            const int sample=origin[(row-1)*src.stride+col-1];
+            const int u=(row+1)/2,v=(col+1)/2;
+            const int pred[]={left[row],top[col],top[std::min(32,col+row)],
+                col>row?top[col-row]:left[row-col],top[std::min(32,col+u)],
+                col>u?top[col-u]:left[std::max(0,row-2*col)],
+                row>v?left[row-v]:top[std::max(0,col-2*row)],left[std::min(32,row+v)],dc/64};
+            for(unsigned k=0;k<9;k++)errors[k]+=std::abs(sample-pred[k]);
+        }
+        const unsigned low=*std::min_element(errors,errors+9);
+        unsigned mask=0;
+        for(unsigned k=0;k<8;k++)if(errors[k]>low+low/8+128)mask|=1u<<k;
+        return mask;
+    }
     static unsigned stopVote(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned bx,unsigned by,unsigned q){
         const auto* words=table.block(bx,by);
         if(!words||!table.refs)return 0;
@@ -736,7 +762,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0,bool fan=false){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -752,6 +778,8 @@ struct OpenMe {
         if(txMode||rankMode!=17||!contestMode||earlyMode)stopMode=0;
         if(txMode||rankMode!=17||!contestMode||earlyMode||stopMode)seedMode=0;
         if(stopMode!=9||rankMode!=17||contestMode!=5||earlyMode||txMode||seedMode)finishMode=0;
+        // The optional base-layer map shares the slice used by other policies.
+        fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
@@ -786,7 +814,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?(stopMode>=5?32768u:16384u):0u)|(stopMode>=7?65536u:0u)|(stopMode>=9?131072u:0u)|(finishMode?262144u:0u)|(finishMode>=3?524288u:0u)|(stopMode>=11?1048576u:0u)|(stopMode>=13?2097152u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?(stopMode>=5?32768u:16384u):0u)|(stopMode>=7?65536u:0u)|(stopMode>=9?131072u:0u)|(finishMode?262144u:0u)|(finishMode>=3?524288u:0u)|(stopMode>=11?1048576u:0u)|(stopMode>=13?2097152u:0u)|(fan?4194304u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);
@@ -846,7 +874,7 @@ struct OpenMe {
                 if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
                 if(seedMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,roots*4);
                 if(stopMode)std::memcpy(proposals+12*tiles,map+cells+12*tiles+1,tiles*4);
-                if(earlyMode||finishMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*4);
+                if(earlyMode||finishMode||fan)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*4);
                 if(txMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*8);
                 if(rankMode)std::memcpy(proposals+10*tiles,map+cells+10*tiles+1,tiles*4);
                 if(mosaic)std::memcpy(proposals+9*tiles,map+cells+9*tiles+1,tiles*4);

@@ -491,6 +491,8 @@ void contest(ivec2 tile,uint start,uint dest){
     uvec3 sad=uvec3(0);
     uvec2 diagonal=uvec2(0);
     bool angular=(p.txMode&2048u)!=0u;
+    bool fan=(p.txMode&4194304u)!=0u;
+    uvec4 slant=uvec4(0);
     for(int y=0;y<32;y++){
         int h=load8(p.base,o+ivec2(-1,y));
         int v=load8(p.base,o+ivec2(x,y));
@@ -500,14 +502,30 @@ void contest(ivec2 tile,uint start,uint dest){
             int a=load8(p.base,o+ivec2(min(int(x)+y+1,31),-1));
             int b=load8(p.base,o+ivec2(max(d,0)-1,max(-d,0)-1));
             diagonal+=uvec2(abs(ivec2(v)-ivec2(a,b)));
+            if(fan){
+                // Half-slope proxies for D67, D113, D157 and D203. A ray
+                // crossing the corner continues on the other edge.
+                int u=int(x),dx=(y+2)/2,dy=(u+2)/2;
+                int t=load8(p.base,o+ivec2(min(u+dx,31),-1));
+                int l=load8(p.base,o+ivec2(-1,min(y+dy,31)));
+                int s=u>=dx?load8(p.base,o+ivec2(u-dx,-1)):load8(p.base,o+ivec2(-1,max(-1,y-2*(u+1))));
+                int r=y>=dy?load8(p.base,o+ivec2(-1,y-dy)):load8(p.base,o+ivec2(max(-1,u-2*(y+1)),-1));
+                slant+=uvec4(abs(ivec4(v)-ivec4(t,s,r,l)));
+            }
         }
     }
     sad8[i]=sad.x;sad8[128+i]=sad.y;sad8[256+i]=sad.z;
     if(angular){sad8[384+i]=diagonal.x;sad8[512+i]=diagonal.y;}
+    // Each column sums 32 eight-bit differences (max 8160). Reuse the
+    // high halves of the scratch arrays, with no extra shared allocation.
+    if(fan){
+        sad8[i]|=slant.x<<16;sad8[128+i]|=slant.y<<16;
+        sad8[384+i]|=slant.z<<16;sad8[512+i]|=slant.w<<16;
+    }
     barrier();
     if(x==0u){
         uvec3 sum=uvec3(0);
-        for(uint j=0;j<32u;j++)sum+=uvec3(sad8[i+j],sad8[i+j+128],sad8[i+j+256]);
+        for(uint j=0;j<32u;j++)sum+=uvec3(sad8[i+j]&65535u,sad8[i+j+128]&65535u,sad8[i+j+256]);
         uint intra=min(sum.x,min(sum.y,sum.z));
         uint inter=0xffffffffu,chosen=0u;
         for(uint r=0;r<p.refs;r++){
@@ -547,11 +565,24 @@ void contest(ivec2 tile,uint start,uint dest){
                 vote|=grade<<2;
             }
         }
+        if(fan)sad32[q+4]=0u;
         if(angular && o.x>0 && o.y>0){
             uvec2 diag=uvec2(0);
-            for(uint j=0;j<32u;j++)diag+=uvec2(sad8[384+i+j],sad8[512+i+j]);
+            for(uint j=0;j<32u;j++)diag+=uvec2(sad8[384+i+j],sad8[512+i+j])&65535u;
             uint best=min(intra,min(diag.x,diag.y));
             uint bound=best+best/8u+128u;
+            if(fan){
+                uvec4 extra=uvec4(0);
+                for(uint j=0;j<32u;j++)
+                    extra+=uvec4(sad8[i+j],sad8[128+i+j],sad8[384+i+j],sad8[512+i+j])>>16;
+                uint low=min(best,min(min(extra.x,extra.y),min(extra.z,extra.w)));
+                uint limit=low+low/8u+128u;
+                uint mask=0u;
+                uvec4 principal=uvec4(sum.xy,diag);
+                for(uint k=0u;k<4u;k++)
+                    mask|=(uint(principal[k]>limit)<<k)|(uint(extra[k]>limit)<<(k+4u));
+                sad32[q+4]=mask;
+            }
             // Preserve close spatial alternatives regardless of the inter cost.
             vote|=(uint(sum.x>bound)<<4)|(uint(sum.y>bound)<<5)|
                   (uint(diag.x>bound)<<6)|(uint(diag.y>bound)<<7);
@@ -559,6 +590,8 @@ void contest(ivec2 tile,uint start,uint dest){
         sad32[q]=vote;
     }
     barrier();
+    if(fan && i==0u)outData[dest+11u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
+        sad32[4]|(sad32[5]<<8)|(sad32[6]<<16)|(sad32[7]<<24);
     if(i==0u)outData[dest+13u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
         sad32[0]|(sad32[1]<<8)|(sad32[2]<<16)|(sad32[3]<<24);
 }
@@ -764,7 +797,7 @@ void makePairs(){
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
-            if((p.txMode&(4096u|262144u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
+            if((p.txMode&(4096u|262144u|4194304u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;

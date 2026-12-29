@@ -2096,3 +2096,82 @@ La huella CPU fue `2D77477E665EDF7CFFA715D6DF54B5C08F5EB7FE365B865AF184E0F1905A1
 NVIDIA informó una media global de uso de 5,08 % con el selector activo, un máximo del 39 % y hasta 553 MiB ocupados en todo el dispositivo. Las 84 muestras de esa pasada fueron válidas. En CPU se excluyeron 5 de 129 filas con error del monitor. El control híbrido sin selector tuvo una media global de 5,45 % y un máximo del 42 %. Las cifras no representan uso exclusivo del proceso.
 
 La tanda no se acepta para 2× por el paralelismo limitado, la duración inferior a 60 s por ruta híbrida, la falta de repeticiones y la velocidad observada. En el control híbrido, la decisión de modos se ejecutó durante 22,93 s, de los cuales 10,58 s sin otras etapas instrumentadas. PD1 acumuló 54,01 s de trabajadores. La política contest ya retiraba los candidatos intra de 33 250 bloques. La capa temporal 0 concentró 773 696 de 970 368 candidatos direccionales intra en imágenes inter, de los que la regla angular existente excluyó 292 814. Conviene priorizar los candidatos restantes de la capa base y medir la pérdida de ganadores antes de ampliar el descarte.
+
+## 3.17 — Ocho direcciones en la capa temporal base
+
+En la ronda LP 3 de 3.16, 773 696 de 970 368 intentos direccionales intra en imágenes inter correspondieron a la capa 0. En esta versión el shader de movimiento añade a las cuatro direcciones principales cuatro aproximaciones de pendiente 1/2 para D67, D113, D157 y D203. Cada una usa el borde superior o izquierdo original de un cuadrante de 32×32. La prolongación de la dirección cambia de borde si cruza la esquina. Las columnas suman como máximo 8160 por dirección, por lo que caben en los 16 bits superiores libres de los acumuladores. El cálculo conserva la memoria compartida y el número de envíos.
+
+La máscara de ocho bits señala costes superiores al mejor de las ocho direcciones y DC más un octavo y 128. Se combinan por intersección los cuadrantes de un bloque. Las regiones parciales y las que no disponen de ambos bordes se protegen. Se usa la sección 11 del mapa únicamente con stop13, sin caché de varianza ni otras políticas que ocupen esa sección. Se añade una palabra por región de 64×64 al copiar el resultado de la capa 0. La marca de capa se pasa al preparar la búsqueda, manteniendo la función anterior para los demás consumidores.
+
+### Configuración y controles
+
+La variable `VKCF_AV2_FAN` vale 0 por defecto. El banco admite el sufijo `-fanN` en la configuración de 3.16 terminada en `-rank17-contest5-angle1-key3-stop13-warp0`. Se aplica después del filtro angular original. Requiere un coste válido y una alternativa ya evaluada en el bloque. Mantiene el ángulo central y todas las direcciones con algún superviviente. En los modos pares la CPU calcula las ocho puntuaciones de referencia, se compara cada máscara y se miden los candidatos propuestos sin omitirlos. Los modos impares activan el descarte.
+
+| Modos | Evidencia previa | Distancia angular mínima |
+| --- | --- | ---: |
+| 1 y 2 | Rechazo en la familia correspondiente | 2 |
+| 3 y 4 | Rechazo en la familia o dos rechazos acumulados | 1 |
+| 5 y 6 | Un rechazo en cualquier familia | 1 |
+
+El banco exige cobertura real, separa los descartes originales de los añadidos y compara el SHA-256 de la auditoría con el control de la misma ronda. La auditoría queda excluida de la calificación de velocidad. Se probaron 120 perfiles alterados. En SwiftShader con validación de sincronización se comprobaron 720 cuadrantes, las ocho direcciones, referencias permutadas, regiones de borde y la identidad de los demás mapas.
+
+### 96 fotogramas de tip96
+
+Una ronda 4K PQ, preset 5, CRF 132, paralelismo automático LP 0 y API de fotogramas. Los tiempos incluyen arranque y vaciado. Las métricas VMAF corresponden a una copia SDR de 1080p tras mapeo tonal y PSNR a 4K.
+
+| Ruta | Tiempo | fps | Mejora frente a CPU | Bytes | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 80,264 s | 1,196 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan de control | 50,536 s | 1,900 | +58,82 % | 1 092 824 | 96,675 | 52,428 dB |
+| Auditoría 6 | 47,709 s | 2,012 | diagnóstico | 1 092 824 | 96,675 | 52,428 dB |
+| Vulkan con fan5 | 49,268 s | 1,949 | +62,91 % | 1 093 608 | 96,688 | 52,421 dB |
+
+La auditoría 6 contó 196 185 candidatos adicionales en las seis imágenes inter de capa 0. SVT rechazó 194 344 en la primera evaluación, 147 ganaron su bloque y el tiempo de trabajadores asociado a las propuestas fue de 541,70 ms. La auditoría 2 con validación de sincronización en la RTX contó 127 568 propuestas, 126 130 rechazos y 121 ganadores, con 417,32 ms de trabajadores. Se completaron los 2564 lotes del diagnóstico sin pérdida de dispositivo. En ambas auditorías se comprobaron 48 960 cuadrantes sin discrepancias y se conservó el SHA-256 del control.
+
+En la trayectoria activa fan5 se omitieron 199 427 candidatos en 14 901 bloques consultados. El cambio de las decisiones anteriores modifica las siguientes. AVM verificó las tres salidas distintas con 96 imágenes, cero errores, CICP 9/16/9, 10 bits, rango limitado y el MDCV esperado. Frente a CPU, fan5 agregó 4,36 % de bytes y perdió 0,538 puntos VMAF. El uso global medio de GPU fue 3,10 %, con un pico del 37 % y hasta 724 MiB de memoria dedicada ocupada en el dispositivo. La auditoría sin descartes fue más rápida que fan5. Con esta variación no se puede atribuir al selector la mejora observada en una ronda.
+
+### 240 fotogramas de action240
+
+El primer ensayo `loop317-action240` obtuvo 142,025 s en CPU, 68,881 s en el híbrido anterior y 67,638 s con fan5. La actividad media del dispositivo gráfico durante el control CPU llegó al 6,86 %, por encima del máximo del 5 %. Las lecturas de 2,062× y 2,100× se excluyeron. No hay evidencia válida de una ventaja sostenida de fan5 frente al híbrido anterior.
+
+En `loop317b-action240` se esperaron diez muestras consecutivas de baja actividad de GPU antes de comenzar y se alternó el orden. Los ejecutables y la fuente coinciden con la primera serie por SHA-256. Se mantuvieron los parámetros de tip96. El clip contiene 240 fotogramas de contenido, unos diez segundos. Cada ejecución duró más de 60 segundos de reloj.
+
+| Ronda y orden | CPU SIMD | Vulkan fan5 | Mejora en fps | Tiempo que aún falta ahorrar para 2× |
+| --- | ---: | ---: | ---: | ---: |
+| 1 · CPU primero | 128,357 s | 68,168 s | +88,30 % | 3,989 s |
+| 2 · Vulkan primero | 135,347 s | 70,225 s | +92,73 % | 2,551 s |
+| Ambas | 263,704 s | 138,393 s | +90,55 % | 6,541 s |
+
+El rendimiento agregado fue de 1,820 fps en CPU y 3,468 fps en Vulkan. El tiempo se redujo un 47,52 %. La GPU tuvo una actividad media del 2,65 % y 3,23 % en los controles CPU. Durante las dos pasadas híbridas el dispositivo completo promedió 11,16 % y 12,86 % de uso con máximos de 52 % y 48 % y picos de 878 y 998 MiB de memoria dedicada ocupada. Estos valores pueden incluir otras aplicaciones.
+
+Las tres ejecuciones de fan5 descartaron 387 510 de 1 085 231 candidatos adicionales considerados en 31 914 bloques, con 81 600 cuadrantes en diez imágenes de capa base. Las salidas coincidieron por SHA-256 en `44A5A52A2D690EA9B474D6DDCAA114355BE71796A4F0B4854031D238BA18253B`. La salida CPU y la del híbrido previo coinciden con las referencias verificadas en 3.15.1. AVM comprobó las 240 imágenes de la nueva salida con cero errores, CICP 9/16/9, rango limitado, 10 bits y dos apariciones del MDCV esperado.
+
+| Ruta | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: |
+| CPU SIMD | 984 448 | 95,507 | 54,089 dB |
+| Vulkan de control | 1 029 766 | 94,760 | 53,633 dB |
+| Vulkan fan5 | 1 031 460 | 94,773 | 53,634 dB |
+
+El incremento de tamaño fue del 4,78 % y la caída de VMAF SDR fue de 0,734 puntos frente a CPU. El control automático aceptó la estabilidad y el nivel de actividad de fondo de la repetición. Ninguna pasada cumplió 2×, por lo que fan5 permanece experimental. Sigue pendiente la migración completa de la codificación a GPU. Shang-Chi conserva su archivo AV1.
+
+### Perfil de PD1 en imágenes inter
+
+`benchmarks/av2-pd1.ps1 -Profile diagnostic.json` requiere un perfil detallado con `VKCF_AV2_DETAIL=1`. Agrupa las familias de predicción disjuntas. Verifica las sumas de conteos, píxeles y tiempos contra las clases principales. Desglosa la deformación geométrica una vez y excluye las anotaciones de coincidencia o clasificación que ya están en los totales. Se ensayaron diez perfiles manipulados. Las cifras siguientes proceden de `probe317-fan2`, con validación Vulkan activa. Son milisegundos acumulados de trabajadores, que pueden solaparse.
+
+| Etapa PD1 | ms acumulados |
+| --- | ---: |
+| Preparación y vectores | 16 384,51 |
+| Selección inicial | 23 387,69 |
+| Refinamiento | 4 124,28 |
+| Evaluación final de tasa y distorsión | 21 965,72 |
+| Ganador | 802,52 |
+
+La evaluación rápida ocupa 18 537,77 ms dentro de la selección inicial. De 6 884 079 evaluaciones, se descartaron 5 131 999 que acumularon 12 888,45 ms. El coste se conoce después de probar el candidato. Evitarlo sin alterar las decisiones requiere una preselección fiable. Los 541,70 ms de la auditoría amplia son una fracción del trabajo total. La preparación de movimiento y el coste RD final suman 38 350,23 ms. Ahí queda un margen mayor para trasladar operaciones completas.
+
+| Familia | Evaluaciones | Descartadas | ms de las descartadas |
+| --- | ---: | ---: | ---: |
+| Intra no direccional | 2 086 630 | 1 465 694 | 2 188,99 |
+| Intra direccional | 886 382 | 776 487 | 2 187,35 |
+| Compuesta con refinamiento de vectores | 193 984 | 140 407 | 2 072,44 |
+| Deformación con delta | 243 010 | 194 078 | 1 149,35 |
+| Compuesta con skip | 423 571 | 239 728 | 713,66 |
