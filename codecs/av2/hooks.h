@@ -44,6 +44,8 @@ typedef struct VkcfMomentSource {
 } VkcfMomentSource;
 #define VKCF_MOMENT_WORDS ((unsigned)(sizeof(VkcfMomentSource)/sizeof(uint32_t)))
 VKCF_ME unsigned vkcf_tip_moments(void*);
+VKCF_ME unsigned vkcf_rd_distortion(void*);
+VKCF_ME void vkcf_rd_record(void*,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME int vkcf_tip_extended(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
                               const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned,unsigned);
 VKCF_ME int vkcf_tip_map(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,

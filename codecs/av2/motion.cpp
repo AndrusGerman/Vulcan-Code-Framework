@@ -167,6 +167,11 @@ struct Session {
     Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
     std::unique_ptr<av2::ReconWindow> recon;
     const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
+    const unsigned rdMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_RD",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
+    }();
+    Counter rdGpu{0},rdEmpty{0},rdIntra{0},rdPixels{0},rdChecks{0},rdErrors{0};
     const unsigned momentsMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_MOMENTS",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
@@ -324,6 +329,9 @@ struct Session {
             {"ref_suggested",refSuggested.load()},{"ref_skipped",refSkipped.load()},{"ref_pixels",refPixels.load()},
             {"stack",refRoute[0].load()},{"refined",refRoute[1].load()},{"compound",refRoute[2].load()},
             {"suggested",warpProposed.load()},{"skipped",warpSkipped.load()},{"pixels",warpPixels.load()}};
+        if(rdMode&&(mode==69||mode==71))j["rd_distortion"]={{"mode",rdMode},
+            {"gpu_predictions",rdGpu.load()},{"empty_residuals",rdEmpty.load()},{"unused_intra",rdIntra.load()},
+            {"skipped_luma_pixels",rdMode==1?rdPixels.load():0},{"checked",rdChecks.load()},{"differences",rdErrors.load()}};
         if(momentsMode&& (mode==69||mode==71))j["tip_moments"]={{"mode",momentsMode},
             {"frames",momentMaps.load()},{"tiles",momentTiles.load()},{"bytes",momentTiles.load()*16}};
         if((mode>=62&&mode<=64)||(momentsMode&&(mode==69||mode==71)))j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
@@ -726,6 +734,20 @@ int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsign
 void vkcf_recon_used(void* opaque,unsigned kind){
     auto s=static_cast<Session*>(opaque);
     if(s&&kind<5)++s->reconUsed[kind];
+}
+unsigned vkcf_rd_distortion(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&(s->mode==69||s->mode==71)&&!s->failures?s->rdMode:0u;
+}
+void vkcf_rd_record(void* opaque,unsigned flags,unsigned pixels,unsigned checked,unsigned differences){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->rdMode)return;
+    if(flags&1u)++s->rdGpu;
+    if(flags&2u)++s->rdEmpty;
+    if(flags&4u)++s->rdIntra;
+    s->rdPixels+=pixels;
+    if(checked){s->rdChecks+=checked;s->checks+=checked;}
+    if(differences){s->rdErrors+=differences;s->errors+=differences;}
 }
 unsigned vkcf_tip_moments(void* opaque){
     auto s=static_cast<Session*>(opaque);

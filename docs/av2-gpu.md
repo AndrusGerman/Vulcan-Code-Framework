@@ -450,3 +450,24 @@ La auditoría 4K de modo 4 (tip96) verificó 1 221 660 decisiones y obtuvo 1 003
 En tip96 modo 3, con dual-flujo-local3-tip3-recon1-budget1-rows6-lr1-moments1, se omitieron otras 78 754 búsquedas (28 528 de pila, 40 780 refinamientos y 9446 compuestas). En esta ronda el control SIMD tardó 66,560 s, el híbrido sin el ajuste 53,470 s y con él 51,484 s, 1,293× respecto a CPU. Aumentó el tamaño el 2,47 % frente a CPU y la pérdida media de VMAF mapeado a SDR fue de 0,562, frente a 0,525 sin el ajuste. Se verificaron los 96 fotogramas HDR10 de 10 bits, CICP 9/16/9 y masterización. No alcanza la velocidad requerida.
 
 Para repetir las mediciones se amplió la escena de acción a 240 imágenes a partir del segundo 3510. Se verificó el SHA-256 de los primeros 96 fotogramas decodificados frente a action96. Las pruebas largas de action240 y scene240 usan fuentes independientes y cambian el orden en la segunda ronda.
+
+### Dos rondas de 2.58 en Shang-Chi UHD
+
+Dos fragmentos de 240 fotogramas de la misma película, desde los segundos 3510 y 5700, con orden CPU/híbrido e híbrido/CPU. Se usó el perfil `dual-flujo-local3-tip3-recon1-budget5-rows6-lr1-moments1-fit3`, preset 5, CRF 132, LP 0 y arranque incluido. El denominador es SVT-AV2 SIMD sin despachos Vulkan y con uso de GPU registrado del 0 %. La medición incluye la entrada FFV1 y produce vídeo IVF. No mide el tiempo de una conversión completa con audio.
+
+| Escena | CPU en s | Híbrido en s | Peor par | Tasa conjunta | Bytes | Pérdida media VMAF |
+| --- | --- | --- | --- | --- | --- | --- |
+| Acción | 110,76 / 191,71 | 69,57 / 78,32 | 1,592× | 2,045× | +4,30 % | 0,680 |
+| Segunda | 130,24 / 123,91 | 74,26 / 85,93 | 1,442× | 1,587× | +3,88 % | 0,870 |
+
+Las dos rutas repitieron su SHA-256 por escena. El tiempo de pared de las cuatro rondas suma 556,624 s en CPU y 308,077 s en híbrido (1,807×). La variación de 1,73× entre las pasadas de CPU de acción eleva el cociente conjunto. Los mejores tiempos de cada ruta dan 1,592× y 1,669× respectivamente. El criterio de 2× en cada par sigue sin cumplirse. La GPU registró medias de 5,6 a 6,8 % por pasada híbrida y un máximo de 43 % para el dispositivo. VMAF se midió tras mapear a SDR 1080p. Las pérdidas de al menos un punto afectaron a 50 y 102 imágenes de las 240, respectivamente, con rachas máximas de 12 y 23. El decodificador comprobó los 240 fotogramas de cada salida acelerada, 10 bits, CICP 9/16/9 limitado y los metadatos de masterización, sin errores.
+
+## 2.59 · Reutilización del error de predicción en la decisión final
+
+En dual y dual-flujo, `VKCF_AV2_RD=1` o el sufijo `-rd1` habilita tres cambios en av2_full_loop_core para luminancia y árbol compartido de 10 bits. Una predicción inter simple de desplazamiento cero puede recuperar su suma de errores al cuadrado desde el mapa de momentos de dos referencias reconstruidas. Se comprueban la identidad y geometría de la referencia, el origen de la fuente y la ausencia de herramientas adicionales. La suma se usa sin normalizar. El cálculo de croma sigue en SVT.
+
+Cuando el bloque inter no tiene coeficientes, la reconstrucción coincide con la predicción y se evita la segunda lectura. Para intra se conserva la distorsión reconstruida y se omite la lectura del predictor que no necesita el cálculo de coste. El contador de píxeles mide lecturas de luma evitadas, incluidas varias pasadas sobre el mismo bloque. `-rd2` compara la estimación con las funciones nativas y no evita lecturas. Las decisiones de tasa, transformación, cuantización y codificación de entropía siguen en SVT.
+
+Auditoría sobre tip96, CRF 132, base `dual-flujo-local3-tip3-recon1-budget1-rows6-lr1-moments1-fit3`, con RD2 y el plan en modo de auditoría. Coincidieron 602 errores de predicción de GPU y 70 655 bloques sin residuo. Se contaron 353 524 casos de intra. El SHA-256 fue idéntico al control de 2.58.
+
+En ejecución directa, el control híbrido tardó 46,316 s y la variante RD1 39,725 s, frente a 72,931 s en CPU. El contador registró 977 025 664 lecturas de luminancia evitadas y el vídeo resultó idéntico byte a byte al control híbrido (SHA-256 5B396A5DB0F786C7B469E73A189404C0E60EADFA74423BCB3D89BAEAD42ED4C3). Se trata de una sola ronda corta, en una compilación que también contiene la opción de plan por región desactivada para estos dos perfiles. La variabilidad observada en CPU impide atribuir la diferencia de tiempo exclusivamente a las lecturas.

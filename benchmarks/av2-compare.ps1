@@ -81,14 +81,23 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutFit=$Mode -replace '-fit[1-4]$',''
+            $withoutRd=$Mode -replace '-rd[12]$',''
+            $rd=[int]$row.rdMode
+            if($rd -ne [int]$p.rd_distortion.mode -or $rd -notin 0,1 -or
+               ($rd -and ($Mode -ne "$withoutRd-rd1" -or $p.rd_distortion.differences -or
+                $p.rd_distortion.checked -or !$p.rd_distortion.skipped_luma_pixels -or
+                $p.rd_distortion.skipped_luma_pixels -ne [long]$row.rdSaved -or
+                $p.rd_distortion.empty_residuals -ne [long]$row.rdEmpty -or
+                $p.rd_distortion.gpu_predictions -ne [long]$row.rdGpu)) -or
+               (!$rd -and $withoutRd -ne $Mode)){throw "Invalid RD reuse $base"}
+            $withoutFit=$withoutRd -replace '-fit[1-4]$',''
             $fit=[int]$row.fitMode
             $extraWarp=[long]$p.fit_gpu.stack+[long]$p.fit_gpu.refined+[long]$p.fit_gpu.compound
             if($fit -ne [int]$p.fit_gpu.mode -or $fit -notin 0,1,3 -or
-               ($fit -and ($Mode -ne "$withoutFit-fit$fit" -or $p.fit_gpu.differences -or !$extraWarp -or
+               ($fit -and ($withoutRd -ne "$withoutFit-fit$fit" -or $p.fit_gpu.differences -or !$extraWarp -or
                 $extraWarp -ne [int]$row.fitExtra -or $p.fit_gpu.checked -or
                 $p.fit_gpu.regions -ne [int]$row.fitRegions -or $p.fit_gpu.votes -ne [int]$row.fitVotes)) -or
-               (!$fit -and $withoutFit -ne $Mode)){throw "Invalid affine fit $base"}
+               (!$fit -and $withoutFit -ne $withoutRd)){throw "Invalid affine fit $base"}
             $withoutMoments=$withoutFit -replace '-moments[12]$',''
             $mom=[int]$row.momentsMode
             if($mom -ne [int]$p.tip_moments.mode -or $mom -notin 0,1 -or

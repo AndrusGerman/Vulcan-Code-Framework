@@ -19,13 +19,13 @@ $helper=@'
 // Only a colocated, unscaled, simple translational predictor with no
 // enhancement tools is identical to a reference luma crop. Never shorten
 // the native list or change its thresholds. Supply its variance earlier.
-static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionContext* ctx,
+unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionContext* ctx,
                                      const MB_MODE_INFO* m,const PictureBufferDesc* input,
-                                     const BlockLocation* loc,uint64_t* cost){
+                                     const BlockLocation* loc,uint64_t* cost,bool raw_sse){
     const PictureParentControlSet* p=pcs->ppcs;
     if(p->vkcf_level!=56 || !ctx->hbd_md || !p->vkcf_map || !input ||
        p->vkcf_capacity<1+14*p->vkcf_pitch*p->vkcf_h ||
-       ctx->uv_inter_comp_only || ctx->mds_do_ifs || ctx->av2x->e_mbd.tree_type==CHROMA_PART ||
+       (!raw_sse && (ctx->uv_inter_comp_only || ctx->mds_do_ifs)) || ctx->av2x->e_mbd.tree_type==CHROMA_PART ||
        (m->mode!=NEARMV && m->mode!=NEWMV) || m->motion_mode!=SIMPLE_TRANSLATION ||
        m->ref_frame[1]!=NONE_FRAME || m->mv[0].as_int || m->skip_mode ||
        m->bawp_flag[0] || m->refinemv_flag || m->use_intrabc[0])return 0;
@@ -33,7 +33,7 @@ static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionCo
     unsigned ref=(unsigned)m->ref_frame[0],count=(table[0]>>8)&7;
     const bool temporal=(table[0]&0xffffff00u)==VKCF_RECON_TAG;
     const unsigned cells=p->vkcf_pitch*p->vkcf_h;
-    if(is_tip_ref_frame(m->ref_frame[0]))return 0;
+    if((raw_sse&&!temporal)||is_tip_ref_frame(m->ref_frame[0]))return 0;
     if(temporal){
         if(!(table[0]&VKCF_MOMENTS_PRESENT) || ref>=7 || ref>=ctx->num_total_refs_md ||
            !pcs->ref_pic_ptr_array[ref] || !pcs->ref_pic_ptr_array[ref]->object_ptr ||
@@ -74,6 +74,7 @@ static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionCo
         sse+=stats[1];
     }
     }
+    if(raw_sse){*cost=sse;return 1;}
     sum=(sum+2)>>2;
     int64_t var=(int64_t)((sse+8)>>4)-sum*sum/(w*h);
     *cost=var>0?(uint64_t)var:0;
@@ -82,7 +83,7 @@ static unsigned vkcf_screen_variance(const PictureControlSet* pcs,ModeDecisionCo
 '@
 $before=@'
     uint64_t screen_dist=0;
-    unsigned screen=vkcf_screen_variance(pcs,ctx,&cand->mbmi,input_pic,loc,&screen_dist);
+    unsigned screen=vkcf_screen_variance(pcs,ctx,&cand->mbmi,input_pic,loc,&screen_dist,false);
     const unsigned screen_pixels=ctx->blk_geom->bwidth*ctx->blk_geom->bheight;
     if(screen!=1){
 '@
