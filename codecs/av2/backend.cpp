@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include "media.hpp"
 #include <windows.h>
+#include <psapi.h>
+#include "segment-memory.hpp"
 #include <sstream>
 #include <deque>
 #include <memory>
@@ -307,7 +309,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     auto check=[&]{require(!cancel||!*cancel||!fs::exists(cancel),"Cancelado");};
     if(chunk){
         auto next=[&]{return (!goal||d.n<goal)&&d.next(&frame);};
-        av2Segments(chunk,workers,mode,exe,dir,tmp,stats,pixels,goal,profile,next,check,command);
+        av2Segments(chunk,workers,mode,lp,exe,dir,tmp,stats,pixels,goal,profile,next,check,command);
         check();
         if(profile)require(MoveFileW(stats.c_str(),result.c_str())!=0,"AV2 segment report publish");
         require(MoveFileW(tmp.c_str(),o.dst.c_str())!=0,"AV2 segment output publish");

@@ -67,7 +67,7 @@ struct Av2Assembler {
 };
 
 template<class Next,class Check,class Command>
-void av2Segments(unsigned chunk,unsigned slots,unsigned mode,const fs::path& exe,
+void av2Segments(unsigned chunk,unsigned slots,unsigned mode,unsigned lp,const fs::path& exe,
                  const fs::path& dir,const fs::path& tmp,const fs::path& stats,
                  const vector<int16_t>& pixels,uint64_t goal,bool profile,
                  Next next,Check check,Command command){
@@ -80,13 +80,26 @@ void av2Segments(unsigned chunk,unsigned slots,unsigned mode,const fs::path& exe
     uint64_t sent=0;
     unsigned launched=0,peak=0,throttled=0;
     const size_t bytes=pixels.size()*sizeof(int16_t);
+    using Budget=vkcf::av2::SegmentMemory;
+    Budget budget(bytes,lp);
+    auto measure=[&](HANDLE child,Budget::Use& current){
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        counters.cb=sizeof(counters);
+        if(!K32GetProcessMemoryInfo(child,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),sizeof(counters)))
+            return false;
+        current={counters.WorkingSetSize,counters.PrivateUsage};
+        budget.observe({counters.PeakWorkingSetSize,counters.PeakPagefileUsage});
+        return true;
+    };
     double decodeMs=0,feedMs=0,waitMs=0,cpuMs=0;
     Av2Assembler joined(tmp);
     auto collect=[&]{
         check();
         auto& job=*jobs.front();
+        Budget::Use usage{};
         double wait=now();
         for(;;){
+            measure(job.pipe.process,usage);
             auto result=WaitForSingleObject(job.pipe.process,500);
             if(result==WAIT_OBJECT_0)break;
             require(result==WAIT_TIMEOUT,"AV2 segment wait");
@@ -121,8 +134,12 @@ void av2Segments(unsigned chunk,unsigned slots,unsigned mode,const fs::path& exe
         while(!jobs.empty()){
             if(jobs.size()>=slots){collect();continue;}
             MEMORYSTATUSEX m{};m.dwLength=sizeof(m);
-            const uint64_t reserve=(uint64_t(2)<<30)+uint64_t(bytes)*144;
-            if(!GlobalMemoryStatusEx(&m)||m.ullAvailPhys<reserve||m.ullAvailPageFile<reserve){
+            Budget::Use current[4]{};
+            bool measured=jobs.size()<=4;
+            for(unsigned i=0;measured&&i<jobs.size();i++)
+                measured=measure(jobs[i]->pipe.process,current[i]);
+            if(!measured||!GlobalMemoryStatusEx(&m)||
+               !budget.allows({m.ullAvailPhys,m.ullAvailPageFile},unsigned(jobs.size()),current)){
                 ++throttled;
                 collect();
                 continue;
@@ -184,7 +201,8 @@ void av2Segments(unsigned chunk,unsigned slots,unsigned mode,const fs::path& exe
     if(profile){
         Json j={{"schema",3},{"mode",mode},{"segments",std::move(parts)},{"frames",sent},
                 {"packets",joined.packets},{"chunk",chunk},{"workers",slots},{"peak_pending",peak},
-                {"memory_throttles",throttled},{"host_timing",{{"decode_ms",decodeMs},{"feed_ms",feedMs},
+                {"memory_throttles",throttled},{"estimated_ram_bytes",budget.ram},
+                {"estimated_commit_bytes",budget.commit},{"lp",lp},{"host_timing",{{"decode_ms",decodeMs},{"feed_ms",feedMs},
                 {"wait_ms",waitMs},{"child_cpu_ms",cpuMs},{"child_cores",cpuMs/elapsed},{"span_ms",elapsed}}}};
         ofstream report(stats);
         report<<j.dump(2)<<'\n';

@@ -19,6 +19,24 @@ namespace VkcfBench {
             Power status;
             return GetSystemPowerStatus(out status)?status.Line:255;
         }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Memory {
+            public uint Size,Load;
+            public ulong Total,Free,Limit,CommitFree,Virtual,VirtualFree,Extended;
+        }
+        [DllImport("kernel32.dll")]
+        private static extern bool GlobalMemoryStatusEx(ref Memory state);
+        public ulong InitialFree {get;private set;}
+        public ulong MinFree {get;private set;}
+        public ulong InitialCommitFree {get;private set;}
+        public ulong MinCommitFree {get;private set;}
+        private void ObserveMemory(bool first){
+            var m=new Memory{Size=(uint)Marshal.SizeOf(typeof(Memory))};
+            if(!GlobalMemoryStatusEx(ref m))return;
+            if(first){InitialFree=MinFree=m.Free;InitialCommitFree=MinCommitFree=m.CommitFree;}
+            MinFree=Math.Min(MinFree,m.Free);
+            MinCommitFree=Math.Min(MinCommitFree,m.CommitFree);
+        }
         private readonly object sync=new object();
         private readonly Timer timer;
         private readonly long start;
@@ -33,6 +51,7 @@ namespace VkcfBench {
         public ClockGuard(){
             if(!QueryUnbiasedInterruptTime(out awake))throw new InvalidOperationException("Active system clock unavailable");
             PowerLine=Line();
+            ObserveMemory(true);
             start=last=Stopwatch.GetTimestamp();
             timer=new Timer(Sample,null,250,250);
         }
@@ -40,6 +59,7 @@ namespace VkcfBench {
             lock(sync){
                 if(done)return;
                 if(Line()!=PowerLine)Changed=true;
+                ObserveMemory(false);
                 long now=Stopwatch.GetTimestamp();
                 MaxGapMs=Math.Max(MaxGapMs,(now-last)*1000.0/Stopwatch.Frequency);
                 last=now;
