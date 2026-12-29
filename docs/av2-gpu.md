@@ -2244,3 +2244,19 @@ La sonda `probe319-quota1` sobre las mismas 96 imágenes 4K de 10 bits reprodujo
 La comparación se hace entre el vector de entrada y el de salida. SVT prepara el centro con redondeo y ajuste de fase en `md_subpel_search` antes de comprobar la parada en `vkcf_seed_search`. De ahí que el centro pueda diferir de la entrada aun con cero rondas de vecinos. Un vector que no cambia también puede aportar un coste necesario para descartar referencias.
 
 Las dos rutas de refinamiento fraccionario sumaron 9705,81 de 12 646,75 ms en las seis categorías. Incluyen la preparación y la prueba del centro. Las áreas superiores a 1024 píxeles reunieron el 80,03 % de esos 9705,81 ms. La prioridad para el siguiente experimento Vulkan es medir cuántos de estos centros reales y sus vecinos se pueden anticipar para cada referencia reconstruida. La versión 3.19 mide la carga pendiente y conserva la ruta híbrida actual.
+
+## 3.20 — Selección de medio píxel a partir de las referencias de Vulkan
+
+El selector experimental `-phase1` a `-phase6` usa las posiciones calculadas por `probeSubpel` en `av2_open_me.comp`. Cada referencia completa de 64×64 ya contiene la mejor de nueve posiciones muestreadas. El selector comprueba la proximidad al centro de SVT, la dispersión entre regiones y el error. Proyecta el desplazamiento sobre la cuadrícula real con la fase del predictor. En bloques PD1 de 10 bits y más de 1024 píxeles, sustituye la primera ronda por el centro y, como máximo, un vecino. SVT evalúa el coste de señalización y la distorsión en la reconstrucción de 10 bits y conserva las rondas más finas. Las regiones parciales y referencias no disponibles conservan su búsqueda. Este cambio reutiliza los datos de Vulkan sin nuevos envíos.
+
+Las parejas 1/2, 3/4 y 5/6 amplían el radio de medio píxel a uno y a uno y medio. La primera se restringe a la capa más alta y la segunda protege la capa base. Las opciones pares calculan una propuesta sin modificar el resultado y verifican vector y coste contra la primera ronda de SVT. Las impares aplican la selección. El ajuste `VKCF_AV2_PHASE` se habilita con el perfil que termina en `-rank17-contest5-angle1-key3-stop13-warp0` y excluye otros selectores de partición.
+
+En `probe320-phase6` la RTX 5070 Laptop reprodujo la huella de control con validación de Vulkan, 2160 envíos de CDEF y 48 de búsqueda conjunta. El lote máximo fue de 31,18 ms. En 95 imágenes inter, Vulkan produjo 1 221 660 vectores y evaluó 10 994 940 posiciones. El selector cubrió 23 554 de 264 945 búsquedas elegibles, el 7,91 % de los píxeles de estas consultas. Coincidieron vector y coste en 4913 propuestas, un 20,86 %. El desplazamiento estimado sobre las referencias de preanálisis tiene poca capacidad de predecir por sí solo el mínimo de la reconstrucción.
+
+| Una ronda de tip96 | Segundos | Mejora en fps | Bytes | VMAF SDR | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 78,587 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Híbrido de control | 49,691 | +58,15 % | 1 092 824 | 96,675 | 52,428 dB |
+| phase5 | 52,724 | +49,05 % | 1 092 977 | 96,698 | 52,423 dB |
+
+En `loop320-tip96` con preset 5, LP 0, API de fotogramas y CRF 132, phase5 aplicó 23 586 propuestas. Con el mapeo tonal a SDR 1080p perdió 0,527 puntos de VMAF frente a CPU y añadió un 4,30 % de bytes. Su tiempo superó al del híbrido de control. Una sola ronda no acredita estabilidad ni permite atribuir con precisión la diferencia. La opción sigue desactivada por defecto. La prueba C++ cubre referencias, movimiento negativo, redondeo, consenso y capacidad. El validador rechazó 114 informes alterados. AVM decodificó cada salida de 96 imágenes sin errores, en 10 bits de rango limitado, CICP 9/16/9 y con el MDCV esperado.

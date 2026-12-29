@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota|phase)[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -468,13 +468,43 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota)([1-6])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|phase)([1-6])$'){
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
     }
-    if($r.base -match '-(?:intra|fan|quota)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|phase)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
+}
+function Assert-Av2Phase($Profile,[ValidateRange(0,6)][int]$Mode){
+    $v=$Profile.phase_gpu
+    if(!$Mode){
+        if($null -ne $v){throw 'Unexpected phase search'}
+        return
+    }
+    if($Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or $Profile.stop_gpu.cache_override -ne 0 -or
+       $Profile.key_angle_gpu.mode -ne 3 -or $Profile.angle_gpu.mode -ne 1 -or $Profile.intra_gate -or
+       $Profile.fan_gpu -or $Profile.split_quota -or $v.mode -isnot [int] -and $v.mode -isnot [long] -or
+       $v.mode -ne $Mode -or !$Profile.open_me.anchors -or $Profile.open_me.anchor_errors -ne 0 -or
+       $Profile.open_me.probe_costs -ne 9L*$Profile.open_me.anchors){throw 'Missing Vulkan phase map'}
+    $used=0L
+    foreach($kind in 'me','pme'){
+        $b=$v.$kind
+        foreach($k in 'calls','pixels','votes','covered_pixels','neighbors','improved','matched'){
+            $n=$b.$k
+            if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid phase $kind/$k"}
+        }
+        $miss=$b.calls-$b.votes
+        $uncovered=$b.pixels-$b.covered_pixels
+        if($miss -lt 0 -or $b.neighbors -gt $b.votes -or $b.improved -gt $b.neighbors -or
+           $b.matched -gt $b.votes -or ($Mode%2 -and $b.matched) -or
+           $uncovered -lt 1025L*$miss -or $uncovered -gt 65536L*$miss -or
+           $b.covered_pixels -lt 1025L*$b.votes -or $b.covered_pixels -gt 65536L*$b.votes){
+            throw "Inconsistent phase work $kind"
+        }
+        $used+=$b.votes
+    }
+    if(!$used){throw 'No GPU phase consumed'}
 }
 function Assert-Av2Quota($Profile,[ValidateRange(0,6)][int]$Mode){
     $q=$Profile.split_quota

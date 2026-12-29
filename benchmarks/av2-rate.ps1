@@ -61,6 +61,9 @@ $runMode=$branch.base
 $intraGate=$branch.intra
 $fan=$branch.fan
 $quota=$branch.quota
+$phase=$branch.phase
+if($phase -in 2,4,6){throw 'Phase audit is diagnostic only'}
+Assert-Av2Phase $gpu $phase
 if($intraGate -in 2,4,6){throw 'Intra audit is diagnostic only'}
 Assert-Av2IntraGate $gpu $intraGate
 if($quota -in 2,4,6){throw 'Split quota audit is diagnostic only'}
@@ -205,6 +208,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_DIRECT=$direct
     VKCF_AV2_FINAL=$finalMode
     VKCF_AV2_QUOTA=$quota
+    VKCF_AV2_PHASE=$phase
     VKCF_AV2_FAN=$fan
     VKCF_AV2_INTRA_GATE=$intraGate
     VKCF_AV2_WARP_CACHE=if($warpCache -ge 0){"$warpCache"}else{''}
@@ -274,6 +278,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2GdfPlanes $p $settings.VKCF_AV2_GDF_PLANES
     Assert-Av2Stop $p $stopMode $warpCache
     Assert-Av2Quota $p $quota
+    Assert-Av2Phase $p $phase
     Assert-Av2Fan $p $fan
     Assert-Av2IntraGate $p $intraGate
     Assert-Av2Seed $p $seedMode

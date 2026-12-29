@@ -524,6 +524,16 @@ struct Session {
             stopPolicy()==13 && keyAngle()==3 && !intraGateMode && !dip() && !tx()?quotaMode:0u;
     }
     uint64_t quotaFrames=0,quotaTiles=0,quotaChecked=0,quotaErrors=0;
+    const unsigned phaseMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_PHASE",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+            unsigned(v[0]-'0'):0u;
+    }();
+    unsigned phasePolicy()const{
+        return phaseMode && mode==71 && cacheSelected() && cacheOverride==0 && stopPolicy()==13 &&
+            keyAngle()==3 && !fanMode && !quotaMode && !intraGateMode && !dip() && !tx()?phaseMode:0u;
+    }
+    struct HalfStats {Counter calls{0},area{0},votes{0},covered{0},moved{0},better{0},same{0};} halfStats[2]{};
     struct SplitStats {
         Counter considered{0},votes{0},pixels{0},better{0},winners{0},ns{0},after[3]{};
     } splitStats[3]{};
@@ -812,6 +822,16 @@ struct Session {
             for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(phasePolicy()){
+            auto& r=j["phase_gpu"];
+            r["mode"]=phasePolicy();
+            for(unsigned i=0;i<2;++i){
+                auto& s=halfStats[i];
+                r[i?"pme":"me"]={{"calls",s.calls.load()},{"pixels",s.area.load()},
+                    {"votes",s.votes.load()},{"covered_pixels",s.covered.load()},
+                    {"neighbors",s.moved.load()},{"improved",s.better.load()},{"matched",s.same.load()}};
+            }
         }
         if(quota()){
             auto& r=j["split_quota"];
@@ -2651,6 +2671,26 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_phase_policy(void* opaque){
+    auto* s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->phasePolicy():0u;
+}
+void vkcf_phase_record(void* opaque,unsigned pme,unsigned area,unsigned valid,unsigned moved,unsigned better,unsigned same){
+    auto* s=static_cast<Session*>(opaque);
+    if(!s)return;
+    if(pme>1||area<=1024||area>65536||same>valid||better>moved||moved>valid||valid>1||
+       (same&&(s->phaseMode&1u))){++s->errors;return;}
+    auto& r=s->halfStats[pme];
+    r.calls.fetch_add(1,std::memory_order_relaxed);
+    r.area.fetch_add(area,std::memory_order_relaxed);
+    if(valid){
+        r.votes.fetch_add(1,std::memory_order_relaxed);
+        r.covered.fetch_add(area,std::memory_order_relaxed);
+        if(moved)r.moved.fetch_add(1,std::memory_order_relaxed);
+        if(better)r.better.fetch_add(1,std::memory_order_relaxed);
+        if(same)r.same.fetch_add(1,std::memory_order_relaxed);
+    }
 }
 unsigned vkcf_quota_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);
