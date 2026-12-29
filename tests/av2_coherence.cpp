@@ -273,6 +273,13 @@ int main(){
         }
         std::printf("Spatial margin quadrants=%u nonzero=%u saturated=%u\n",4*nt,nonzero,saturated);
         if(!saturated||nonzero==saturated||nonzero==4*nt)return 91;
+        auto spatialOnly=out;
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+            false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true);
+        for(unsigned k=0;k<out.size();k++)if((k<tc+14*nt||k>=tc+15*nt)&&out[k]!=spatialOnly[k])return 92;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++)
+            if(((out[tc+14*nt+y*tx+x]>>(8*q))&255u)!=OpenMe::fanVote(tm,refs[0],x,y,q))return 93;
+        std::printf("Spatial margin plus fan quadrants=%u\n",4*nt);
         std::printf("Quota map tiles=%u codes=%u\n",nt,levels);
     }
     // Check all eight directions, including the clipped corner and partial

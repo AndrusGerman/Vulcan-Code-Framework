@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota|margin)[246]|phase[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -470,7 +470,7 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
 function Get-Av2BranchMode([string]$Mode){
     $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0}
     if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase)([1-8])$'){
-        if($Matches[2] -ne 'phase' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
+        if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
     }
@@ -517,7 +517,7 @@ function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
     }
     if(!$used){throw 'No GPU phase consumed'}
 }
-function Assert-Av2Margin($Profile,[ValidateRange(0,6)][int]$Mode){
+function Assert-Av2Margin($Profile,[ValidateRange(0,8)][int]$Mode){
     $m=$Profile.margin_gpu
     if(!$Mode){
         if($null -ne $m){throw 'Unexpected margin profile'}
@@ -531,7 +531,8 @@ function Assert-Av2Margin($Profile,[ValidateRange(0,6)][int]$Mode){
     if($m.mode -ne $Mode -or $Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or
        $Profile.stop_gpu.cache_override -ne 0 -or $Profile.key_angle_gpu.mode -ne 3 -or
        $Profile.angle_gpu.mode -ne 1 -or $Profile.contest_gpu.mode -ne 5 -or
-       $Profile.phase_gpu -or $Profile.intra_gate -or $Profile.split_quota -or $Profile.fan_gpu -or
+       $Profile.phase_gpu -or $Profile.intra_gate -or $Profile.split_quota -or
+       ($Mode -lt 7 -and $Profile.fan_gpu) -or ($Mode -ge 7 -and $Profile.fan_gpu.mode -ne ($Mode-2)) -or
        !$m.frames -or !$m.quadrants -or $m.frames -ne $Profile.open_me.frames -or
        $m.quadrants -ne 4L*$Profile.contest_gpu.tiles -or $m.errors -or
        $m.checked -ne [int]$audit*$m.quadrants -or $m.layers.Count -ne 8){throw 'Invalid spatial margin coverage'}
@@ -542,7 +543,10 @@ function Assert-Av2Margin($Profile,[ValidateRange(0,6)][int]$Mode){
         for($k=0;$k -lt 7;$k++){
             $b=$layer[$k]
             $reverse=$k -ge 4
-            $target=$k -ge (3+3*[int]$reverse-[Math]::Floor(($Mode-1)/2))
+            if($Mode -ge 7){
+                $threshold=if(!$reverse){2}elseif($l -le 2){4}elseif($l -eq 3){5}else{6}
+                $target=$k -ge $threshold
+            }else{$target=$k -ge (3+3*[int]$reverse-[Math]::Floor(($Mode-1)/2))}
             $allowed=if($reverse){$b.blocks}else{0}
             if($l -lt 5 -and $k -and !$reverse -and $b.blocks){throw 'Excluded intra in a protected layer'}
             foreach($key in 'blocks','candidates','intra_winners'){
@@ -598,6 +602,7 @@ function Assert-Av2Quota($Profile,[ValidateRange(0,6)][int]$Mode){
 }
 
 function Assert-Av2Fan($Profile,[ValidateRange(0,6)][int]$Mode){
+    if(!$Mode -and $Profile.margin_gpu.mode -in 7,8){$Mode=$Profile.margin_gpu.mode-2}
     $f=$Profile.fan_gpu
     if(!$Mode){
         if($null -ne $f){throw 'Unexpected base angular map'}

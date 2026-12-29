@@ -28,7 +28,7 @@ struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h+Dip::matrixBytes;}
     std::unique_ptr<Dip> dip;
-    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+14*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+15*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -812,9 +812,10 @@ struct OpenMe {
         if(txMode||rankMode!=17||!contestMode||earlyMode||stopMode)seedMode=0;
         if(stopMode!=9||rankMode!=17||contestMode!=5||earlyMode||txMode||seedMode)finishMode=0;
         // The optional base-layer map shares the slice used by other policies.
-        margin=margin&&!response&&!quota&&!fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!txMode&&!seedMode;
+        margin=margin&&!response&&!quota&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!txMode&&!seedMode;
         response=response&&!quota&&!fan&&stopMode==13&&contestMode==5&&!earlyMode&&!finishMode&&!txMode&&!seedMode;
         quota=quota&&stopMode==13&&contestMode==5&&!fan&&!earlyMode&&!finishMode&&!txMode&&!seedMode;
+        if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
         if(rate)proposals[count-1]=0;
@@ -908,6 +909,7 @@ struct OpenMe {
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
                 if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
+                if(margin&&fan)std::memcpy(proposals+14*tiles,map+cells+14*tiles+1,tiles*4);
                 if(seedMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,roots*4);
                 if(stopMode)std::memcpy(proposals+12*tiles,map+cells+12*tiles+1,tiles*4);
                 if(earlyMode||finishMode||fan||quota||response||margin)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*4);

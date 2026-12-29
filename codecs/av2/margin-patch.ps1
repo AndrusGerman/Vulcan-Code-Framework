@@ -25,7 +25,7 @@ Update-Source $path '    uint64_t best_md_stage_cost = (uint64_t)~0;
         margin_grade=vkcf_spatial_margin(owner_vkcf->vkcf_map,owner_vkcf->vkcf_capacity,
             owner_vkcf->vkcf_pitch,owner_vkcf->vkcf_h,ctx->blk_org_x,ctx->blk_org_y,
             ctx->blk_geom->bwidth,ctx->blk_geom->bheight,MIN(ctx->md_me_dist,ctx->md_pme_dist));
-        if(margin_grade>=3u-(margin_policy-1u)/2u){
+        if(margin_grade>=(margin_policy>=7?2u:3u-(margin_policy-1u)/2u)){
             margin_candidates=ctx->md_stage_0_count[CAND_CLASS_0];
             if(margin_policy&1u){
                 vkcf_inter_only=true;
@@ -48,7 +48,9 @@ Update-Source $path '            buffer_start_idx += buffer_count_for_curr_class
                     ctx->blk_geom->bwidth,ctx->blk_geom->bheight,MIN(ctx->md_me_dist,ctx->md_pme_dist),
                     ctx->mds0_best_intra_dist);
                 if(reverse)margin_grade=reverse;
-                if(reverse>=6u-(margin_policy-1u)/2u){
+                const unsigned layer=owner_vkcf->temporal_layer_index;
+                const unsigned minimum=margin_policy>=7?(layer<=2?4u:layer==3?5u:6u):6u-(margin_policy-1u)/2u;
+                if(reverse>=minimum){
                     for(unsigned k=CAND_CLASS_1;k<=CAND_CLASS_2;k++){
                         if(ctx->md_stage_1_count[k])margin_candidates+=ctx->md_stage_0_count[k];
                         if(margin_policy&1u)ctx->md_stage_1_count[k]=0;

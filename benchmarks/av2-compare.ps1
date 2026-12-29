@@ -139,7 +139,7 @@ $cases=foreach($directory in $Directories){
             throw "Bad quota metadata $base"
         }
         Assert-Av2Quota $p $quota
-        if(($null -ne $row.margin -and $row.margin -notmatch '^[0-6]$') -or [int]$row.margin -ne $margin){
+        if(($null -ne $row.margin -and $row.margin -notmatch '^[0-8]$') -or [int]$row.margin -ne $margin){
             throw "Bad margin metadata $base"
         }
         Assert-Av2Margin $p $margin
@@ -151,7 +151,7 @@ $cases=foreach($directory in $Directories){
             throw "Bad base angular metadata $base"
         }
         Assert-Av2Fan $p $fan
-        if($intraGate -in 2,4,6 -or $fan -in 2,4,6 -or $quota -in 2,4,6 -or $margin -in 2,4,6 -or $phase -in 2,4,6,8){
+        if($intraGate -in 2,4,6 -or $fan -in 2,4,6 -or $quota -in 2,4,6 -or $margin -in 2,4,6,8 -or $phase -in 2,4,6,8){
             $control=@($allRows|Where-Object {$_.mode -eq $withoutDirect -and $_.round -eq $row.round})
             if($control.Count -ne 1 -or $control[0].sha256 -ne $row.sha256 -or
                (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutDirect.ivf").Hash -ne $row.sha256){
@@ -656,7 +656,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped;frameStorage=[int]$cpu[0].frameStorage;miLayout=[int]$cpu[0].miLayout;workerStorage=[int]$cpu[0].workerStorage
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=$gateUsed -and [int]$gpu[0].phase -notin 2,4,6,8 -and [int]$gpu[0].margin -notin 2,4,6 -and [int]$gpu[0].quota -notin 2,4,6 -and [int]$gpu[0].fan -notin 2,4,6 -and [int]$gpu[0].intraGate -notin 2,4,6 -and [int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=$gateUsed -and [int]$gpu[0].phase -notin 2,4,6,8 -and [int]$gpu[0].margin -notin 2,4,6,8 -and [int]$gpu[0].quota -notin 2,4,6 -and [int]$gpu[0].fan -notin 2,4,6 -and [int]$gpu[0].intraGate -notin 2,4,6 -and [int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

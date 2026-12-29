@@ -62,7 +62,7 @@ $intraGate=$branch.intra
 $fan=$branch.fan
 $quota=$branch.quota
 $margin=$branch.margin
-if($margin -in 2,4,6){throw 'Margin audit is diagnostic only'}
+if($margin -in 2,4,6,8){throw 'Margin audit is diagnostic only'}
 Assert-Av2Margin $gpu $margin
 $phase=$branch.phase
 if($phase -in 2,4,6,8){throw 'Phase audit is diagnostic only'}

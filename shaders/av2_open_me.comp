@@ -492,6 +492,7 @@ void contest(ivec2 tile,uint start,uint dest){
     uvec2 diagonal=uvec2(0);
     bool angular=(p.txMode&2048u)!=0u;
     bool margin=(p.txMode&33554432u)!=0u;
+    bool dualMap=margin && (p.txMode&4194304u)!=0u;
     bool fan=margin || (p.txMode&4194304u)!=0u;
     uvec4 slant=uvec4(0);
     for(int y=0;y<32;y++){
@@ -567,6 +568,7 @@ void contest(ivec2 tile,uint start,uint dest){
             }
         }
         if(fan)sad32[q+4]=0u;
+        if(dualMap)sad32[q+8]=0u;
         if(angular && o.x>0 && o.y>0){
             uvec2 diag=uvec2(0);
             for(uint j=0;j<32u;j++)diag+=uvec2(sad8[384+i+j],sad8[512+i+j])&65535u;
@@ -585,6 +587,7 @@ void contest(ivec2 tile,uint start,uint dest){
                 // Store the minimum of the nine spatial errors in units of
                 // 1/8 luma per sample, rounded down and saturated.
                 sad32[q+4]=margin?min(low>>7,255u):mask;
+                if(dualMap)sad32[q+8]=mask;
             }
             // Preserve close spatial alternatives regardless of the inter cost.
             vote|=(uint(sum.x>bound)<<4)|(uint(sum.y>bound)<<5)|
@@ -593,6 +596,8 @@ void contest(ivec2 tile,uint start,uint dest){
         sad32[q]=vote;
     }
     barrier();
+    if(dualMap && i==0u)outData[dest+14u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
+        sad32[8]|(sad32[9]<<8)|(sad32[10]<<16)|(sad32[11]<<24);
     if(fan && i==0u)outData[dest+11u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
         sad32[4]|(sad32[5]<<8)|(sad32[6]<<16)|(sad32[7]<<24);
     if(i==0u)outData[dest+13u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
@@ -835,6 +840,7 @@ void makePairs(){
     }
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
+            if((p.txMode&37748736u)==37748736u&&!blend)outData[dest+14u*stride+1u]=0u;
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
             if((p.txMode&(4096u|262144u|4194304u|8388608u|16777216u|33554432u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;

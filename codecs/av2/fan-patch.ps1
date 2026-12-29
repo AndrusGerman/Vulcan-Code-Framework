@@ -31,17 +31,18 @@ Update-Source $path '    unsigned mask=15;
     for(unsigned j=y/32;j<=(y+h-1)/32 && mask;j++)for(unsigned i=x/32;i<=(x+w-1)/32;i++){
         unsigned q=(i&1)+2*(j&1);
         mask&=p->vkcf_map[13*tiles+(j/2)*nx+i/2]>>(8*q+4);' @'
+    if(fan==2 && (p->vkcf_pitch*p->vkcf_h<=15*tiles || p->vkcf_capacity<15*tiles))return 0;
     unsigned mask=fan?255u:15u;
     for(unsigned j=y/32;j<=(y+h-1)/32 && mask;j++)for(unsigned i=x/32;i<=(x+w-1)/32;i++){
         unsigned q=(i&1)+2*(j&1);
-        mask&=p->vkcf_map[(fan?11u:13u)*tiles+(j/2)*nx+i/2]>>(8*q+(fan?0:4));
+        mask&=p->vkcf_map[(fan==2?14u:fan?11u:13u)*tiles+(j/2)*nx+i/2]>>(8*q+(fan?0:4));
 '@
 Update-Source $path '        angle.mask=vkcf_angle_mask(pcs->ppcs,ctx);
         if(!angle.mask || svt_av2_is_lossless_segment(pcs,ctx->blk_ptr->segment_id))angle.mode=0;' @'
         angle.mask=vkcf_angle_mask(pcs->ppcs,ctx,0);
         angle.fan=pcs->slice_type!=I_SLICE && pcs->ppcs->temporal_layer_index==0?
             vkcf_fan_policy(detail_owner):0;
-        angle.weak=angle.fan?vkcf_angle_mask(pcs->ppcs,ctx,1):0;
+        angle.weak=angle.fan?vkcf_angle_mask(pcs->ppcs,ctx,vkcf_margin_policy(detail_owner)>=7?2:1):0;
         if(!angle.weak)angle.fan=0;
         if(angle.fan){
             angle.fan_trials=angle.fan_removed=angle.fan_rejected=angle.kept=0;

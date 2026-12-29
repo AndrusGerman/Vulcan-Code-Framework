@@ -511,6 +511,7 @@ struct Session {
             unsigned(v[0]-'0'):0u;
     }();
     unsigned fan()const{
+        if(margin()>=7)return margin()-2;
         return fanMode && mode==71 && cacheSelected() && cacheOverride==0 && stopPolicy()==13 &&
             keyAngle()==3 && !intraGateMode && !dip() && !tx() ? fanMode:0u;
     }
@@ -527,7 +528,7 @@ struct Session {
     uint64_t responseFrames=0,responseTiles=0;
     const unsigned marginMode=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_MARGIN",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+        return GetEnvironmentVariableA("VKCF_AV2_MARGIN",v,2)==1&&v[0]>='1'&&v[0]<='8'?
             unsigned(v[0]-'0'):0u;
     }();
     unsigned margin()const{
@@ -2235,12 +2236,12 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                         s->quotaChecked+=tiles;s->checks+=tiles;s->quotaErrors+=bad;s->errors+=bad;
                     }
                 }
-                if(temporalLayer==0 && s->fan()){
+                if(temporalLayer==0 && s->fan() && (s->margin()<7 || cells>15*tiles)){
                     ++s->fanFrames;s->fanGroups+=4*tiles;
                     if(!(s->fan()&1u)){
                         unsigned bad=0;
                         for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
-                            auto vote=(map[11*tiles+y*nx+x]>>(8*q))&255u;
+                            auto vote=(map[(s->margin()>=7?14:11)*tiles+y*nx+x]>>(8*q))&255u;
                             bad+=vote!=av2::OpenMe::fanVote(*table,planes[0],x,y,q);
                         }
                         s->fanChecked+=4*tiles;s->checks+=4*tiles;s->fanErrors+=bad;s->errors+=bad;
@@ -2724,7 +2725,8 @@ void vkcf_margin_record(void* opaque,unsigned layer,unsigned grade,unsigned cand
     auto* s=static_cast<Session*>(opaque);
     if(!s)return;
     const bool reverse=grade>=4;
-    const unsigned threshold=(reverse?6u:3u)-(s->marginMode-1u)/2u;
+    const unsigned threshold=s->marginMode>=7?(reverse?(layer<=2?4u:layer==3?5u:6u):2u):
+        (reverse?6u:3u)-(s->marginMode-1u)/2u;
     if(!s->marginMode || layer>=8 || grade>=7 || (grade && !reverse && layer<5) || intra>1 ||
        bool(candidates)!=(grade>=threshold) || (!candidates&&ns) ||
        ((s->marginMode&1u)&&candidates&&(bool(intra)!=reverse||ns))){++s->errors;return;}

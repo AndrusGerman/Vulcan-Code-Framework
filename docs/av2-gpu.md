@@ -2325,3 +2325,24 @@ Prueba exploratoria loop322-tip96, 96 fotogramas 4K, preset 5, CRF 132, LP 0. VM
 | margin3 | 48,98 | +70,21 % | 1.092.097 | 96,720 |
 
 margin3 omitió familias que reunían 834.981 candidatos generados antes de las podas internas. La media de uso global de GPU fue 3,43 % con pico del 36 % y 2.563 envíos. AVM verificó los 96 fotogramas de las cuatro salidas, 10 bits, CICP 9/16/9 y MDCV. Falta replicación para medir estabilidad y rendimiento sostenido.
+
+## 3.23 · Dos decisiones por región en el mismo envío Vulkan
+
+Los modos experimentales margin7 y margin8 combinan la máscara angular de la capa base con los márgenes de la versión 3.22. El shader calcula los nueve errores una vez. En la capa base escribe además una máscara de ocho direcciones en otra sección, si la capacidad permite mantener libre la última palabra. No cambia la cantidad de envíos. Se exige grado 2 para omitir intra en la capa 5 y grado 4, 5 y 6 para descartar movimiento en las capas 0–2, 3 y superiores, respectivamente.
+
+Pasaron las pruebas escalares y de sincronización con SwiftShader, incluidos 720 cuadrantes con ambos órdenes de referencias, y las de perfiles con 336 casos de margen alterados. En la RTX 5070 Laptop, la auditoría margin8 sobre tip96 verificó 775.200 márgenes y 48.960 máscaras direccionales sin discrepancias y conservó la huella del control. El tiempo máximo de GPU por lote fue 24,67 ms en esa sonda.
+
+### Escena de acción
+
+Dos rondas alternadas en loop323-action240, 240 fotogramas por ejecución, 3840×2160 HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. El tiempo incluye el arranque y el vaciado del codificador. La verificación posterior queda fuera.
+
+| Ruta | Ronda 1 | Ronda 2 | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 141,274 s | 138,881 s | 984.448 | 95,507 | 54,089 dB |
+| Híbrido margin7 | 68,647 s | 69,357 s | 1.030.841 | 94,769 | 53,630 dB |
+
+La relación de fps fue 2,0580× y 2,0024×. El total de 480 fotogramas por ruta da 2,0300× (+103,00 %), +4,71 % de tamaño y −0,738 puntos VMAF tras mapeo de tonos. Las dos rondas de cada ruta coinciden por SHA-256. La segunda terminó solo 83 ms por debajo de la mitad del tiempo de CPU. Ninguna de las dos referencias CPU superó el 0,004 % medio de actividad global de GPU.
+
+Cada ejecución híbrida empleó 5.342 envíos y excluyó 385.153 pruebas direccionales. Las clases descartadas por margen agrupaban 669.823 candidatos generados antes de los filtros internos. El trabajo de GPU cronometrado sumó 4,46 y 4,43 segundos. La utilización global media del dispositivo fue 6,86 % y 7,50 %, con picos de 46 % y 53 % y 546 MiB máximos registrados. La decisión de modos estuvo activa unos 36 segundos en cada ejecución. Sigue siendo una ruta híbrida.
+
+Se comprobaron las huellas de los cuatro archivos. AVM decodificó las dos secuencias distintas de 240 fotogramas sin errores, con 10 bits, rango limitado, CICP 9/16/9 y MDCV correcto. La escena pasó los criterios individuales. La validación completa exige una segunda escena independiente.
