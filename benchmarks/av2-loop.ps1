@@ -762,6 +762,7 @@ for($round=0;$round -lt $Rounds;$round++){
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
             localIntraSkip=$localGpu.intra_skipped;localRdSkip=$localGpu.refine_skipped;localPairSkip=$localGpu.compound_skipped;
+            jointRounds=[long]$joint.rounds;jointPairEvaluations=[long]$joint.pair_evaluations
             jointMode=[int]$joint.mode;jointCalls=[int]$joint.compute.calls;jointMs=$joint.compute.ms;jointPairs=$joint.pairs;jointBlocks=$joint.blocks;
             jointWide=$joint.wide.calls;jointWideMs=$joint.wide.ms;cdefFinishMs=$p.filters.cdef_finish.ms;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;

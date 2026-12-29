@@ -11,7 +11,24 @@ function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
         throw 'Incomplete direct frame profile'
     }
 }
+function Assert-Av2JointRounds($j){
+    if(!$j){return}
+    # Older binaries predate the GPU convergence counter.
+    if($null -eq $j.rounds -and $null -eq $j.exhaustive_rounds -and
+       $null -eq $j.pair_evaluations -and $null -eq $j.exhaustive_pairs){return}
+    $calls=$j.compute.calls
+    foreach($v in $calls,$j.rounds,$j.pairs,$j.pair_evaluations,$j.exhaustive_pairs,$j.exhaustive_rounds){
+        if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw 'Invalid joint work counter'}
+    }
+    if($j.pairs -lt $calls -or $j.pairs -gt 1024L*$calls -or $j.differences -or
+       $j.exhaustive_rounds -ne 180L*$calls -or $j.exhaustive_pairs -ne 180L*$j.pairs -or
+       $j.rounds -lt 43L*$calls -or $j.rounds -gt 148L*$calls -or
+       $j.pair_evaluations -lt 43L*$j.pairs -or $j.pair_evaluations -gt 148L*$j.pairs -or
+       ($calls -eq 1 -and $j.pair_evaluations -ne $j.pairs*$j.rounds) -or
+       ($j.mode -eq 2 -and $j.checked -ne 8L*$calls)){throw 'Inconsistent joint search history'}
+}
 function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,1)][int]$Staged=0,[ValidateRange(0,1)][int]$Compact=0){
+    Assert-Av2JointRounds $Profile.joint_gpu
     $m=$Profile.cdef_gpu
     if(!$m){return}
     if([int]$m.staged -ne $Staged){throw 'CDEF transfer policy mismatch'}

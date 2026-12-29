@@ -1230,3 +1230,24 @@ En 24 cuadros de tip96 a 3840×2160 con la regla 17, lotes de cuatro bandas y me
 & ./tests/av2_cdef_layout.ps1
 & ./tests/av2_cdef_software.ps1 -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo -Stage -FusedBatch 4 -Compact
 ```
+
+## 2.97 · Convergencia de la selección conjunta CDEF
+
+En una imagen, SVT busca soluciones de una a ocho intensidades. Para una solución de N intensidades se agregan N pares y se hacen 4N rotaciones de reemplazo. Las 180 rondas de evaluación originales incluyen prefijos idénticos. Vulkan calcula cada prefijo una vez y comparte el ganador con todos los conjuntos mayores. La solución de tamaño uno queda terminada al elegir su primer par.
+
+Para cada conjunto, el shader registra cuántos reemplazos consecutivos vuelven a elegir el mismo par que salía de la lista. Después de N coincidencias sucesivas se ha repetido un ciclo entero. Con costes inmutables y desempate por índice, las siguientes vueltas repiten la misma secuencia. El shader aplica la permutación residual para conservar tanto el orden como el coste de SVT. No se detiene por mera igualdad de errores. La decisión se conserva en el dispositivo y se lee junto al resultado al final de la búsqueda. Los contadores de rondas y evaluaciones representan el trabajo de cálculo de costes. Los comandos de las vueltas que convergieron pueden seguir en la cola y salir sin calcular esos costes.
+
+El test independiente de Vulkan por software comparó 16 casos con las 180 rondas completas de la referencia C++. Incluyó empates, más de 32 bits de suma, costes individuales de hasta UINT32_MAX, 128 y 135 pares, 4 096 bloques y 32×32 pares. En las 128 soluciones coincidieron todos los costes y todos los índices en orden. Se ejecutaron 966 rondas de evaluación de 2 880. La verificación rechazó cinco entradas inválidas y 30 perfiles inconsistentes.
+
+En los primeros 24 cuadros UHD de tip96 con los ajustes de 2.96 y VKCF_AV2_JOINT=2 se verificaron las 96 soluciones (12 imágenes por ocho tamaños de lista) contra la búsqueda de SVT. Sin discrepancias. Las rondas de evaluación bajaron de 2 160 a 783 y los pares evaluados de 768 600 a 330 988 (−56,94 %). En SwiftShader, el intervalo medido dentro del cálculo conjunto pasó de 20,142 a 12,559 segundos en una muestra por versión. Este dato sirve para diagnosticar el simulador. La velocidad de la RTX y de la conversión completa se miden aparte. Se completaron 232 envíos y AVM confirmó los 24 cuadros HDR10. El flujo de 444 080 bytes coincidió por SHA-256 con el de SVT en 2.95.
+
+Una prueba física acotada de 16 cuadros de 642×362 en la RTX 5070 Laptop utilizó LP 3, preset 5, CRF 132, contest5, regla 17, lotes de cuatro bandas, memoria separada y costes compactos. Completó los 76 envíos con capas de validación y sin eventos de reinicio en el intervalo vigilado. El máximo de tiempo de GPU por lote registrado fue de 1,670 ms. Se calcularon 267 419 de 755 280 pares. El vídeo coincidió por SHA-256 con sw295-odd/rank17 y AVM decodificó los 16 cuadros de 10 bits. Esta comprobación no valida la estabilidad en 4K. Se mantiene pendiente identificar la causa del reinicio previo antes de repetir una carga UHD en la RTX.
+
+```powershell
+cmake --build build --target av2_joint_rounds_test av2_sw_runtime vkcf -j 2
+$env:VK_DRIVER_FILES = $rutaIcdSoftware
+$env:VK_INSTANCE_LAYERS = 'VK_LAYER_KHRONOS_validation'
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+& ./bin/av2_joint_rounds_test.exe
+& ./tests/av2_joint_profile.ps1
+```

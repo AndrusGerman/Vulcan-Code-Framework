@@ -195,6 +195,9 @@ $cases=foreach($directory in $Directories){
             throw "Invalid memory profile $base"
         }
         if($p.failures -or $p.mismatches -or ![double]::IsFinite([double]$row.seconds) -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
+        Assert-Av2JointRounds $p.joint_gpu
+        if([long]$row.jointRounds -ne [long]$p.joint_gpu.rounds -or
+           [long]$row.jointPairEvaluations -ne [long]$p.joint_gpu.pair_evaluations){throw "Joint CDEF workload mismatch $base"}
         if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
            $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}
         if($row.mode -eq $Mode){

@@ -5,6 +5,7 @@
 #include "tip-rows.hpp"
 #include "field.hpp"
 #include "cdef-map.hpp"
+#include "joint.hpp"
 #include "recon-window.hpp"
 #include "gate.hpp"
 #include "gdf.hpp"
@@ -250,6 +251,7 @@ struct Session {
         return v[0]=='1'?1:v[0]=='2'?2:0;
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
+    Counter jointRounds{0},jointEvaluations{0};
     Counter tplWide{0},tplWideSad{0};
     Counter tplSad{0},tplSadWrong{0},tplWinners{0};
     Profile tplExec;
@@ -636,6 +638,8 @@ struct Session {
         if(cdefIsolation())j["cdef_isolation"]={{"mode",cdefIsolation()},
             {"map_queries",nativeMapQueries.load()},{"joint_queries",nativeJointQueries.load()}};
         if(jointMode&&!(cdefIsolation()&2u))j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
+            {"rounds",jointRounds.load()},{"exhaustive_rounds",av2::Joint::exhaustive*jointExec.count.load()},
+            {"pair_evaluations",jointEvaluations.load()},{"exhaustive_pairs",av2::Joint::exhaustive*jointPairs.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"compact",cdefMap->compact},{"dense_bytes",cdefMap->denseBytes},
@@ -1494,40 +1498,12 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(!s->field||s->failures)return 0;
         // Combined modes reserve at least Gdf::inBytes/Gdf::outBytes.
-        static_assert(av2::Gdf::inBytes>=72*4096*4&&av2::Gdf::outBytes>=(80+8*2048)*4);
+        static_assert(av2::Gdf::inBytes>=72*4096*4&&av2::Gdf::outBytes>=av2::Joint::outputBytes);
         auto& g=s->field->engine;
-        if(!s->jointPipe){
-            static const uint32_t code[]=
-#include "av2_joint.inc"
-            ;
-            s->jointPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
-        }
         const unsigned offset=2*s->field->plane/4;
-        std::memcpy(static_cast<uint32_t*>(g.input.ptr)+offset,columns.data(),columns.size()*4);
-        g.device->resetCommandPool(*g.commands);
-        auto cmd=g.cb;
-        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-        g.startTiming(compute::Search::Cdef);
-        g.trace.point(cmd,compute::DeviceTrace::Joint);
-        auto cp=vk::PipelineBindPoint::eCompute;
-        cmd.bindPipeline(cp,*s->jointPipe);
-        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
-        auto cs=vk::PipelineStageFlagBits::eComputeShader;
-        const auto access=vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite;
-        vk::MemoryBarrier ready(access,access);
-        for(unsigned step=0;step<40;step++)for(unsigned select=0;select<2;select++){
-            if(step&&select==0&&ny*nu>128){
-                uint32_t prep[]={offset,blocks,ny,nu,step,2};
-                cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
-                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(prep),prep);
-                cmd.dispatch((blocks+127)/128,8-step/5,1);
-            }
-            uint32_t args[]={offset,blocks,ny,nu,step,select};
-            if(step||select)cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
-            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
-            cmd.dispatch(select?1:ny*nu,8-step/5,1);
-        }
-        g.finish();
+        const auto rounds=av2::Joint::run(g,s->jointPipe,offset,columns.data(),blocks,ny,nu);
+        s->jointRounds+=rounds;
+        s->jointEvaluations+=rounds*ny*nu;
         auto result=static_cast<const uint32_t*>(g.output.ptr);
         for(unsigned k=0;k<8;k++,result+=10){
             out->costs[k]=(uint64_t(result[9])<<32)|result[8];

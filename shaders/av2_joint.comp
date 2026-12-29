@@ -1,6 +1,7 @@
 #version 450
 // Whole-frame CDEF greedy search. One group per (option count, Y/UV pair).
-// 8 independent histories, 1..8 greedy additions then 4*N rotations.
+// Greedy additions are common to all larger option counts. Once a
+// complete rotation reproduces every removed pair, only order can change.
 // No shaderInt64 requirement. The host verifies that per-block sums fit.
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) buffer Input {uint mse[];};
@@ -19,7 +20,8 @@ uvec2 columns(uint pair){
 }
 void main(){
     uint lane=gl_LocalInvocationIndex;
-    uint slot=gl_WorkGroupID.y+p.stepIndex/5u;
+    uint first=p.stepIndex==0u?0u:max(1u,p.stepIndex/5u);
+    uint slot=gl_WorkGroupID.y+first;
     uint n=slot+1u;
     uint base=slot*10u;
     uint tmp=80u+slot*2048u;
@@ -27,6 +29,10 @@ void main(){
     uint minima=p.start+(p.ny+p.nuv+slot)*p.blocks;
     uint step=p.stepIndex;
     uint used=min(step,n-1u);
+    uint state=80u+8u*2048u+slot;
+    // The selection pass alone writes this word, after its last barrier.
+    // Initial additions never read state from an older frame.
+    if(step>=n && p.selectBest!=1u && (result[state]&255u)>=n)return;
     if(p.selectBest==2u){
         // A wide search would otherwise re-evaluate the previous options
         // for each of up to 1024 new pairs. Compute them once per block.
@@ -87,8 +93,28 @@ void main(){
             barrier();
         }
         if(lane==0u){
-            if(step>=n)for(uint j=0u;j<used;j++)result[base+j]=result[base+j+1u];
-            result[base+used]=ids[0];
+            uint same=0;
+            if(step>=n){
+                same=result[state]&255u;
+                if(same>=n)return;
+                same=ids[0]==result[base]?same+1u:0u;
+                for(uint j=0u;j<used;j++)result[base+j]=result[base+j+1u];
+                result[base+used]=ids[0];
+                if(same==n){
+                    // The remaining rotations change the order seen by SVT.
+                    // Finish the permutation even when the SSE is unchanged.
+                    uint left=(5u*n-1u-step)%n;
+                    for(uint k=0u;k<left;k++){
+                        uint old=result[base];
+                        for(uint j=0u;j<used;j++)result[base+j]=result[base+j+1u];
+                        result[base+used]=old;
+                    }
+                }
+            }else{
+                // Only slot==step runs a greedy addition at this step.
+                for(uint k=slot;k<8u;k++)result[10u*k+used]=ids[0];
+            }
+            result[state]=(step<<8)|same;
             result[base+8u]=totals[0].x;
             result[base+9u]=totals[0].y;
         }
