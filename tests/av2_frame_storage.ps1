@@ -75,3 +75,36 @@ foreach($test in @(
     throw "Invalid benchmark preflight accepted $test"
 }
 'Rejected 5 incomplete benchmark configurations'
+Assert-Av2WorkerStorage @{} 0
+foreach($case in 'ok','disabled','policy','mapping','negative','missing','calls','float','fraction',
+                 'size','stride','count','total','assigned','macro','cache','extraWorker'){
+    $p=New-FrameTrace
+    $p.storage.assigned=220MB
+    $p.storage.allocations=180
+    $p.pools.ready.count=4
+    $p.worker_storage=@{rate_costs=@{calls=4;bytes=30036544};mode_cache=@{calls=4;bytes=3384320}
+        candidates=@{calls=4;bytes=3214400};macroblock=@{calls=4;bytes=8171648}}
+    $s=$p.worker_storage
+    switch($case){
+        ok {Assert-Av2WorkerStorage $p 1}
+        policy {$p.Remove('worker_storage')}
+        mapping {$p.storage.mapped=$false}
+        negative {$s.mode_cache.bytes=-4}
+        missing {$s.Remove('macroblock')}
+        calls {$s.rate_costs.calls--}
+        float {$s.rate_costs.bytes=30036544.0}
+        fraction {$s.mode_cache.bytes++}
+        size {$s.rate_costs.bytes+=4}
+        stride {$s.candidates.bytes+=4}
+        count {$p.pools.ready.Remove('count')}
+        total {$p.storage.allocations=162}
+        assigned {$p.storage.assigned=130MB}
+        macro {$s.macroblock.bytes+=4}
+        cache {$s.mode_cache.bytes+=4}
+        extraWorker {$p.pools.ready.count++}
+    }
+    if($case -eq 'ok'){continue}
+    try{Assert-Av2WorkerStorage $p ([int]($case -ne 'disabled'))}catch{continue}
+    throw "Invalid worker table accepted $case"
+}
+'Rejected 16 inconsistent worker storage measurements'

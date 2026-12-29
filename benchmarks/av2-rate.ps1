@@ -194,6 +194,7 @@ $settings=[ordered]@{
     VKCF_AV2_RESTORE=[int]$gpu.restore_filters.mode
     VKCF_AV2_GATE=[int]$gpu.gate_gpu.mode
     VKCF_AV2_FRAME_STORAGE=[int][bool]$gpu.frame_storage
+    VKCF_AV2_WORKER_STORAGE=[int][bool]$gpu.worker_storage
     VKCF_AV2_MI_LAYOUT=[int]$gpu.mi_layout.mode
     VKCF_AV2_MAPPED=[int][bool]$gpu.storage.mapped
     VKCF_AV2_POOLS=[int]$gpu.pools.policy
@@ -237,6 +238,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     Assert-Av2Frames $p $frameApi $cpu.frames
     Assert-Av2FrameStorage $p $settings.VKCF_AV2_FRAME_STORAGE
+    Assert-Av2WorkerStorage $p $settings.VKCF_AV2_WORKER_STORAGE
     Assert-Av2MiLayout $p $settings.VKCF_AV2_MI_LAYOUT
     Assert-Av2Direct $p $direct
     Assert-Av2Stop $p $stopMode

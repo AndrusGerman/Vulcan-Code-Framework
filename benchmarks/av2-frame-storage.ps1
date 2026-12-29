@@ -1,14 +1,30 @@
 #requires -Version 7.0
 # Use reports from the same build on the same input. Compare memory only.
-param([Parameter(Mandatory)][string]$Control,[Parameter(Mandatory)][string]$Packed,[switch]$MiLayout)
+param([Parameter(Mandatory)][string]$Control,[Parameter(Mandatory)][string]$Packed,[switch]$MiLayout,[switch]$WorkerStorage)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-review.ps1"
 $a=Get-Content -LiteralPath "$Control.json" -Raw|ConvertFrom-Json
 $b=Get-Content -LiteralPath "$Packed.json" -Raw|ConvertFrom-Json
-Assert-Av2FrameStorage $a ([int][bool]$MiLayout)
+if($WorkerStorage -and $MiLayout){throw 'Change only one memory policy per comparison'}
+Assert-Av2FrameStorage $a ([int]($MiLayout -or $WorkerStorage))
 Assert-Av2FrameStorage $b 1
-Assert-Av2MiLayout $a ([int][bool]$MiLayout)
-Assert-Av2MiLayout $b (2*[int][bool]$MiLayout)
+Assert-Av2WorkerStorage $a 0
+Assert-Av2WorkerStorage $b ([int][bool]$WorkerStorage)
+$workerBytes=0L
+if($WorkerStorage){
+    Assert-Av2MiLayout $a ([int]$a.mi_layout.mode)
+    Assert-Av2MiLayout $b ([int]$a.mi_layout.mode)
+    foreach($k in 'rate_costs','macroblock','mode_cache','candidates'){
+        $workerBytes+=$b.worker_storage.$k.bytes
+    }
+    if($b.storage.assigned-$a.storage.assigned -ne $workerBytes -or
+       $b.storage.allocations-$a.storage.allocations -ne 4*$b.pools.ready.count){
+        throw 'Unexpected change to worker allocations'
+    }
+}else{
+    Assert-Av2MiLayout $a ([int][bool]$MiLayout)
+    Assert-Av2MiLayout $b (2*[int][bool]$MiLayout)
+}
 if($MiLayout){
     foreach($key in 'assigned','alignment','reserved'){
         if($a.storage.$key -ne $b.storage.$key){throw "Different mapped $key"}
@@ -25,7 +41,7 @@ foreach($p in $a,$b){
        $p.failures -or $p.mismatches -or $p.device_trace.device_lost -or $p.open_me.pending -or
        $p.device_trace.batch -ne $p.device_trace.completed){throw 'Incomplete frame storage run'}
 }
-if((!$MiLayout -and $a.storage.alignment -ne 65536) -or $a.mode -ne $b.mode -or $a.gpu -ne $b.gpu -or
+if((!$MiLayout -and !$WorkerStorage -and $a.storage.alignment -ne 65536) -or $a.mode -ne $b.mode -or $a.gpu -ne $b.gpu -or
    $a.pools.policy -ne $b.pools.policy -or $a.stop_gpu.mode -ne $b.stop_gpu.mode -or
    [bool]$a.cdef_view -ne [bool]$b.cdef_view -or
    $a.host_timing.frame_api -ne $b.host_timing.frame_api -or
@@ -40,6 +56,7 @@ if((Get-Item -LiteralPath "$Control.ivf").Length -le 44 -or
     $hash -ne (Get-FileHash -LiteralPath "$Packed.ivf").Hash){throw 'Frame storage changed the encoded stream'}
 [pscustomobject]@{
     sha256=$hash
+    workerMappedMiB=$workerBytes/1MB
     initialCommitSavedMiB=($a.pools.ready.commit-$b.pools.ready.commit)/1MB
     peakCommitBeforeMiB=$a.storage.peak_commit/1MB
     peakCommitAfterMiB=$b.storage.peak_commit/1MB

@@ -1784,3 +1784,42 @@ La RTX produjo el mismo vídeo que SwiftShader con la regla activa. Se completar
 En `loop309-96`, LP 0, preset 5, CRF 132, el control CPU SIMD codificó 96 fotogramas en 97,644 s. Su archivo de 1 047 909 bytes conservó la huella de 3.01. La espera de 180 s previa a Vulkan terminó con 3381 MiB disponibles para comprometer y 10 164 MiB de RAM física libre. La prueba con la API de fotogramas `loop309b-96` no llegó a iniciar el control CPU tras 125 s de espera. Quedaban 3612 MiB y 9969 MiB respectivamente. La caída de margen durante la ruta con copias en la serie 3.08 había alcanzado 5474 MiB. No hay comparación de velocidad válida para 3.09.
 
 Se compilaron mediciones de tamaño con los indicadores de Release y la cabecera de SVT utilizada por el proyecto. Cada uno de los 20 trabajadores de decisión de modos reserva una tabla de costes de 7 509 136 bytes, 143,23 MiB en total. El caché de modos equivale a 16,14 MiB con superbloques de 128 o 64,58 MiB con superbloques de 256. Estos son tamaños lógicos, no ahorros verificados. Se usan las tablas en `enc_dec_process.c` para refrescar costes en función del estado de entropía. Los costes adaptativos requieren almacenamiento independiente. Sigue pendiente la validación de velocidad y se conserva el original de Shang-Chi.
+
+## 3.10 · Tablas de decisión privadas por trabajador
+
+Con `VKCF_AV2_MAPPED=1`, `VKCF_AV2_FRAME_STORAGE=1` y `VKCF_AV2_WORKER_STORAGE=1`, la construcción de cada trabajador de SVT asigna cuatro áreas independientes en los archivos temporales de la sesión. Cada una conserva la vida útil y los requisitos de inicialización de SVT. El valor por defecto de la opción nueva es cero. Las tablas de costes se modifican durante el análisis, por lo que no se comparten datos entre hilos. La asignación normal de SVT queda disponible como alternativa y el banco descarta las pruebas si se necesitó recurrir a ella. La destrucción de los búferes interiores del macrobloque precede a la devolución del bloque exterior. El cierre de sesión verifica que no queden vistas prestadas.
+
+| Grupo en 4K con LP 0 | Reservas | Bytes totales |
+| --- | ---: | ---: |
+| Costes de modos, vectores y coeficientes | 20 | 150 182 720 |
+| Cachés de modos | 20 | 67 712 000 |
+| Macrobloques de trabajo | 20 | 40 858 240 |
+| Candidatos rápidos | 20 | 16 072 000 |
+
+La opción `-WorkerStorage` de `benchmarks/av2-frame-storage.ps1` compara dos perfiles con igual número de trabajadores y la misma huella SHA-256 de salida. Comprueba la diferencia en reservas y bytes solicitados. Los diagnósticos de CPU con cuatro trabajadores se hicieron con la misma compilación. Los de 4K se compararon con 3.09, sin cambios de shader. El control de 96 imágenes de CPU usó el proceso FFmpeg y los de 16 imágenes usaron la API directa. Las mediciones del proceso FFmpeg corresponden al codificador hijo.
+
+| Prueba | Pico privado anterior | Pico privado nuevo | Pico de RAM anterior | Pico de RAM nuevo |
+| --- | ---: | ---: | ---: | ---: |
+| CPU, 642 × 362, 16 imágenes | 234,03 MiB | 191,17 MiB | 252,04 MiB | 249,80 MiB |
+| CPU SIMD, 4K, 96 imágenes | 2008,82 MiB | 1736,50 MiB | 6443,45 MiB | 6440,04 MiB |
+| Híbrido RTX, 4K, 16 imágenes | 1796,64 MiB | 1643,89 MiB | 2831,37 MiB | 2738,16 MiB |
+
+En CPU 4K se desviaron 262,09 MiB hacia archivos mapeados y el máximo privado se redujo 272,32 MiB (13,56 %). Los archivos temporales reservaron 256 MiB adicionales. En la RTX, con seis trabajadores, se desviaron 78,63 MiB. El máximo privado bajó un 8,50 %. Las diferencias entre picos también incluyen el resto de las asignaciones y la variación entre ejecuciones. El almacenamiento mapeado sigue consumiendo RAM cuando se accede a sus páginas. No es un aumento de VRAM ni una prueba de aceleración.
+
+Los controles rechazaron 16 perfiles de trabajadores inconsistentes. Los diagnósticos de 642 × 362 por CPU y en las dos rutas de CDEF de SwiftShader conservaron el vídeo de control. En 4K la repetición de SwiftShader no comenzó por falta de margen de memoria. El shader de 3.09 se mantuvo idéntico. Se comparó la salida de la RTX con el IVF de SwiftShader 3.09 ya verificado. Los 297 607 bytes coincidieron. Los 420 lotes de la RTX terminaron, con un máximo de 14,54 ms de GPU por lote. AVM confirmó los 16 fotogramas, CICP 9/16/9, 10 bits y MDCV sin errores. El vídeo de CPU de 96 fotogramas conservó los 1 047 909 bytes y la huella del control de 3.01.
+
+### Comparación 4K con las tablas activadas en ambas rutas
+
+Serie `loop310-96` de una ronda, `tip96.mkv`, preset 5, CRF 132, LP 0, GOP normal, plan Silent sin cambios. Se usó la API de fotogramas de FFmpeg para las tres pasadas. Cada una tomó prestados los 96 fotogramas, sin conversiones. El banco verificó los 20 trabajadores, la identidad de la entrada y las políticas de memoria. La CPU mantuvo la salida de referencia. Los tiempos excluyen la espera de admisión e incluyen la inicialización del codificador.
+
+| Ruta | Segundos | fps | Ventaja en fps | Bytes de vídeo | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 84,113 | 1,141 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan stop9 | 55,421 | 1,732 | +51,77 % | 1 092 716 | 96,684 | 52,425 dB |
+| Vulkan stop9 con CDEF directo | 58,273 | 1,647 | +44,34 % | 1 092 716 | 96,684 | 52,425 dB |
+
+Ambas variantes híbridas dieron la misma huella SHA-256. AVM decodificó los 96 fotogramas sin errores y confirmó 10 bits, BT.2020, PQ, rango limitado y el MDCV esperado. La pérdida de 0,542 puntos VMAF tras mapear a SDR y el incremento de tamaño del 4,28 % pasan los límites de esta escena. No es una evaluación perceptual HDR nativa.
+
+La variante más rápida registró un uso de toda la RTX del 4 % de media, un 38 % de pico y 632 MiB máximos, frente al 5,28 %, 66 % y 652 MiB con CDEF directo. El margen mínimo de memoria comprometida del sistema bajó a 961 MiB en la ruta más rápida. El control CPU registró 0 % de GPU con cobertura válida del 95,97 %. CDEF directo evitó 2 836 684 800 bytes de copias de CPU pero la selección de modos estuvo activa 34,03 s frente a 31,40 s en la otra ejecución. Esta serie no aísla el efecto de CDEF ni el de la memoria sobre la velocidad. También cambió el mecanismo de entrega de fotogramas respecto de la comparación de 3.08.
+
+En la ejecución de 55,421 s el intervalo instrumentado fue de 52,654 s. La selección de modos estuvo activa durante el 59,64 % de ese intervalo y fue la única etapa registrada durante 15,93 s. Las esperas de GPU fuera de selección de modos ocuparon 2,79 s. Para llegar al doble de velocidad faltaba reducir 13,36 s. La serie no pasa el umbral de 2×, ni el mínimo de 60 segundos por pasada, ni la exigencia de repetición. Se mantiene la conversión completa de Shang-Chi pendiente.

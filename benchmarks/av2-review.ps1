@@ -257,6 +257,39 @@ function Assert-Av2LoopInputs([string[]]$Modes,[string]$Layout,[string]$FrameSto
     }
 }
 
+function Assert-Av2WorkerStorage($Profile,[ValidateRange(0,1)][int]$Expected){
+    $w=$Profile.worker_storage
+    if(!$Expected){
+        if($null -ne $w){throw 'Unrequested worker storage'}
+        return
+    }
+    Assert-Av2FrameStorage $Profile 1
+    $n=$Profile.pools.ready.count
+    if(($n -isnot [long] -and $n -isnot [int]) -or $n -lt 1 -or $n -gt 4096){throw 'Invalid worker count'}
+    $sum=0L
+    foreach($field in 'rate_costs','mode_cache','macroblock','candidates'){
+        $t=$w.$field
+        foreach($k in 'calls','bytes'){
+            if(($t.$k -isnot [long] -and $t.$k -isnot [int]) -or $t.$k -lt 1){
+                throw "Missing worker table $field $k"
+            }
+        }
+        if($t.calls -ne $n -or $t.bytes%$n){throw "Worker storage mismatch in $field"}
+        $bytes=[long]($t.bytes/$n)
+        if(($field -eq 'rate_costs' -and $bytes -ne 7509136) -or
+           ($field -eq 'macroblock' -and $bytes -ne 2042912) -or
+           ($field -eq 'candidates' -and $bytes%656) -or
+           ($field -eq 'mode_cache' -and $bytes%16)){throw "Wrong size of $field"}
+        $sum+=$t.bytes
+    }
+    $count=4L*$n
+    foreach($field in 'motion','decision','vkcf_map','final_blocks'){
+        $sum+=$Profile.frame_storage.$field.bytes
+        $count+=$Profile.frame_storage.$field.calls
+    }
+    if($sum -gt $Profile.storage.assigned -or $count -gt $Profile.storage.allocations){throw 'Worker totals exceed arena'}
+}
+
 function Assert-Av2MiLayout($Profile,[ValidateRange(0,2)][int]$Expected){
     $m=$Profile.mi_layout
     if(!$Expected){

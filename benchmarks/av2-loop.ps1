@@ -21,6 +21,10 @@ param(
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
+if($env:VKCF_AV2_WORKER_STORAGE -and ($env:VKCF_AV2_WORKER_STORAGE -notmatch '^[01]\z' -or
+    ($env:VKCF_AV2_WORKER_STORAGE -eq '1' -and ($env:VKCF_AV2_FRAME_STORAGE -ne '1' -or $env:VKCF_AV2_MAPPED -ne '1')))){
+    throw 'Worker storage requires mapped frame tables'
+}
 Assert-Av2LoopInputs $Modes $env:VKCF_AV2_MI_LAYOUT $env:VKCF_AV2_FRAME_STORAGE $env:VKCF_AV2_MAPPED
 if($env:VKCF_AV2_CDEF_ISOLATE -and $env:VKCF_AV2_CDEF_ISOLATE -ne '0'){throw 'CDEF isolation is diagnostic only'}
 if($env:VKCF_AV2_DIAGNOSTIC -eq '1'){throw 'Device tracing is diagnostic only'}
@@ -388,6 +392,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
         Assert-Av2FrameStorage $p ([int]($env:VKCF_AV2_FRAME_STORAGE -eq '1'))
+        Assert-Av2WorkerStorage $p ([int]$env:VKCF_AV2_WORKER_STORAGE)
         Assert-Av2MiLayout $p ([int]$env:VKCF_AV2_MI_LAYOUT)
         Assert-Av2CdefBatch $p ([int]$env:VKCF_AV2_CDEF_FUSED) ([int]$env:VKCF_AV2_CDEF_STAGE) ([int]$env:VKCF_AV2_CDEF_COMPACT)
         $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
@@ -774,6 +779,7 @@ for($round=0;$round -lt $Rounds;$round++){
             miniGop=[int]$p.host_timing.requested_mini_gop;
             storageMapped=[int][bool]$p.storage.mapped;storageBytes=[long]$p.storage.assigned;
             storagePeakWS=[long]$p.storage.peak_working_set;
+            workerStorage=[int][bool]$p.worker_storage;
             miLayout=[int]$p.mi_layout.mode;miPages=[long]$p.mi_layout.pages;miResident=[long]$p.mi_layout.resident
             frameStorage=[int][bool]$p.frame_storage;storagePeakCommit=[long]$p.storage.peak_commit;
             poolChildren=[int]$p.pools.children.count;

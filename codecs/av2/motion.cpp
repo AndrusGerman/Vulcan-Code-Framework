@@ -74,7 +74,12 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_FRAME_STORAGE",v,2)==1&&v[0]=='1';
     }();
     struct FrameTable {Counter count{0},bytes{0};};
-    FrameTable frameTables[5]{};
+    const bool workerStorage=frameStorage&&[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_WORKER_STORAGE",v,2)==1&&v[0]=='1';
+    }();
+    static constexpr unsigned workerBase=5;
+    FrameTable frameTables[9]{};
     Counter tableFallback{0};
     av2::PictureStorage pictures{frameStorage};
     // A mode-info allocation is bound to a child picture slot for the
@@ -611,10 +616,14 @@ struct Session {
             if(frameStorage){
                 auto& f=j["frame_storage"];
                 f["heap_fallback"]=tableFallback.load();
-                static constexpr const char* labels[]={"omitted_cdef","motion","decision","vkcf_map","final_blocks"};
+                static constexpr const char* labels[]={"omitted_cdef","motion","decision","vkcf_map","final_blocks",
+                    "rate_costs","mode_cache","macroblock","candidates"};
                 static_assert(std::size(labels)==std::size(frameTables));
-                for(unsigned i=0;i<std::size(labels);++i)
-                    f[labels[i]]={{"calls",frameTables[i].count.load()},{"bytes",frameTables[i].bytes.load()}};
+                for(unsigned i=0;i<std::size(labels);++i){
+                    if(i>=workerBase&&!workerStorage)break;
+                    auto& group=i<workerBase?f:j["worker_storage"];
+                    group[labels[i]]={{"calls",frameTables[i].count.load()},{"bytes",frameTables[i].bytes.load()}};
+                }
             }
         }
         if(pool[1].count){
@@ -986,6 +995,7 @@ int vkcf_frame_table(void* owner,unsigned category,uint64_t bytes,void** view){
     // Lazy final-block chunks use the worker's picture owner instead.
     auto s=owner?static_cast<Session*>(owner):buildingPools;
     if(!s||!s->frameStorage||!bytes||category>=std::size(s->frameTables))return 0;
+    if(category>=Session::workerBase&&!s->workerStorage)return 0;
     if(category){
         if(!view)return 0;
         try{*view=s->pictures.take(size_t(bytes));}
