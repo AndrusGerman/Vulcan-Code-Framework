@@ -34,6 +34,31 @@ int main(){
        parts.contains("submit_fence"))return 5;
     if(trace.report(12*ms,17*ms).at("longest_queue_gap").at("uncovered_ms")!=5)return 6;
     if(trace.report(5*ms,5*ms).contains("longest_queue_gap"))return 7;
+    Activity mdTrace;
+    // POC 7 overlaps itself, then a second picture, CDEF and a fence.
+    mdTrace.record(3,3*ms,8*ms,7,2);
+    mdTrace.record(3,0,6*ms,7,2);
+    mdTrace.record(3,6*ms,10*ms,8,8);
+    mdTrace.record(5,ms,2*ms);
+    Activity::fence(&mdTrace,4*ms,5*ms);
+    mdTrace.record(3,11*ms,13*ms,7,2);
+    const auto a=mdTrace.report().at("md_frames");
+    const auto& x=a.at("pictures").at(0);
+    const auto& y=a.at("pictures").at(1);
+    if(a.at("frames")!=2||a.at("invalid")!=0||a.at("multi_ms")!=2||
+       a.at("multi_alone_ms")!=2||a.at("peak_frames")!=2||
+       x.at("poc")!=7||x.at("peak_workers")!=2||x.at("wall_ms")!=10||
+       x.at("tasks")!=3||x.at("worker_ms")!=13||x.at("unique_ms")!=8||
+       x.at("alone_ms")!=7||x.at("alone_without_fence_ms")!=6||
+       y.at("poc")!=8||y.at("unique_ms")!=2||y.at("layer")!=8||
+       y.at("alone_without_fence_ms")!=2)return 8;
+    if(mdTrace.report().at("md_frames")!=a)return 9;
+    Activity adjacent;
+    adjacent.record(3,0,ms,0,1);
+    adjacent.record(3,ms,2*ms,1,1);
+    if(adjacent.report().at("md_frames").at("peak_frames")!=1)return 10;
+    adjacent.record(3,2*ms,3*ms,0,2);
+    if(adjacent.report().at("md_frames").at("invalid")==0)return 11;
     trace.record(1,5,4);
     trace.record(Activity::fenceWait+1,4,6);
     trace.record(11,10*ms,13*ms);

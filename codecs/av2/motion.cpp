@@ -2605,6 +2605,14 @@ void vkcf_frame_size(void* opaque,uint64_t poc,unsigned bytes,unsigned layer,uns
     auto s=static_cast<Session*>(opaque);
     if(s&&s->rate)s->rate->record({poc,bytes,layer,qindex,type,reference,shown,tip});
 }
+void vkcf_md_time(void* opaque,uint64_t tick,uint64_t poc,unsigned layer,unsigned intra){
+    if(!opaque)return;
+    auto& s=*static_cast<Session*>(opaque);
+    const uint64_t end=vkcf_me_clock();
+    auto& profile=s.stage[7];
+    profile.ns+=end-tick;++profile.count;
+    if(s.activity)s.activity->record(3,tick,end,poc,intra?av2::MdActivity::intra:(layer<8?layer:255u));
+}
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
     if(!opaque)return;
     auto& s=*static_cast<Session*>(opaque);

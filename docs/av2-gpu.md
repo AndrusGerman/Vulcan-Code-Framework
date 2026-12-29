@@ -2428,3 +2428,30 @@ Una ronda exploratoria de loop326-scene240 con 240 fotogramas, preset 5, CRF 132
 Las salidas coinciden por SHA-256 con los archivos de CPU y margin7 ya decodificados y verificados en 3.23. Los dos híbridos produjeron exactamente el mismo vídeo, +4,35 % en tamaño y −0,979 puntos VMAF respecto a CPU. Ambos realizaron 6.183 envíos. La utilización global media del dispositivo fue del 7,03 % para margin7 y del 6,60 % para origin1. Los picos de uso de memoria del dispositivo fueron 753 y 737 MiB. El control CPU registró 0,37 % de actividad media de GPU con un pico de 43 %. La carga de otras aplicaciones y las diferencias de tiempo entre tandas impiden atribuir la variación solo al cambio de código.
 
 origin1 evitó el cálculo central sobre 209.884.288 píxeles, pero en esta ronda tardó 3,81 s más que margin7. La selección de modos estuvo activa 43,62 s frente a 41,12 s y ocupó en exclusiva 19,51 s frente a 16,95 s. Se mantiene desactivada la reutilización por defecto. El objetivo de duplicar la tasa de la CPU en esta tanda exigía 63,564 s o menos.
+
+## 3.27 · Concurrencia efectiva en la selección de modos
+
+Con VKCF_AV2_ACTIVITY=1, SVT captura número de imagen, capa temporal y tipo intra antes de publicar la tarea al siguiente consumidor. La información cabe en los 16 bytes del evento original. Al cerrar la sesión se reconstruye la cronología de tareas terminadas en orden temporal. Se cuentan las imágenes distintas activas y se descuenta el trabajo en paralelo para medir la duración de cada tramo una sola vez. La capa 8 identifica imágenes intra. La traza conserva el límite de eventos del perfilador y rechaza resultados incompletos para este análisis.
+
+Para consultar el perfil se puede ejecutar `./benchmarks/av2-md-frames.ps1 -Profile ruta/diagnostic.json -Frames 240`. Se contrastan tareas, trabajo acumulado, cobertura y tiempo exclusivo frente al perfil global. El tiempo exclusivo corresponde a intervalos en que solo estaba activa la selección de modos entre las etapas instrumentadas. Las filas por capa requieren además que todos los trabajadores de selección de modos estén procesando la misma imagen. La métrica sin espera de valla descuenta los intervalos señalizados de espera Vulkan. No mide por sí misma la inactividad de toda la tarjeta ni representa un ahorro garantizado.
+
+### Resultados de diagnóstico
+
+Sondas probe327-action y probe327-md en la RTX 5070 Laptop, margin7, 4K HDR10, preset 5, CRF 132, LP 0, trazas detalladas y validación Vulkan activadas. Estos tiempos sirven para localizar trabajo y se excluyen del banco de velocidad.
+
+| Métrica de selección de modos | Acción | Segunda escena |
+| --- | ---: | ---: |
+| Fotogramas contabilizados | 240 | 240 |
+| Tareas terminadas | 6.691 | 7.273 |
+| Máximo de trabajadores simultáneos | 14 | 13 |
+| Máximo de fotogramas simultáneos | 2 | 2 |
+| Tiempo activo | 37,602 s | 47,400 s |
+| Tiempo con dos fotogramas en paralelo | 5,721 s | 8,803 s |
+| Tiempo exclusivo total | 14,886 s | 20,424 s |
+| Tiempo exclusivo con dos fotogramas | 2,292 s | 4,586 s |
+| Tiempo exclusivo de las 10 imágenes de capa 0 | 7,881 s | 7,387 s |
+| Tiempo exclusivo de las 112 imágenes de capa 5 | 0,368 s | 0,396 s |
+
+En las dos escenas, las cinco imágenes con mayor tiempo exclusivo sin espera de valla pertenecían a la capa 0. Esa capa concentró el 52,94 % y el 36,17 % del tiempo exclusivo total, respectivamente. En la segunda escena, las imágenes 96 y 128 sumaron 2,759 s de tiempo exclusivo. La capa 5 sumó más segundos de trabajadores que la capa 0 en ambos casos, pero gran parte de ese trabajo coincidió con otras tareas. La siguiente iteración GPU debe preevaluar candidatos de la capa base y comprobar su efecto sobre los fotogramas dependientes. Acelerar solo su tiempo exclusivo sería insuficiente para cerrar la diferencia de 12,47 s observada en la ronda de 3.26.
+
+Ambas sondas reprodujeron byte por byte las salidas HDR10 verificadas de 3.23. No se perdieron eventos ni aparecieron discrepancias de identidad. El mayor tiempo de GPU por lote fue de 35,97 ms y 36,41 ms, respectivamente. Pasaron los ensayos de tareas fuera de orden, tareas coincidentes y disjuntas, fronteras de igual instante, identificación de imágenes, sincronización con SwiftShader y 15 perfiles alterados. El nuevo diagnóstico conserva la decisión del codificador.

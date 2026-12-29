@@ -111,6 +111,7 @@ VKCF_ME unsigned vkcf_cdef_dispatch(void*,const uint16_t*,unsigned,unsigned,unsi
 VKCF_ME void vkcf_cdef_cost(void*,unsigned,unsigned);
 VKCF_ME void vkcf_cdef_used(void*,unsigned,unsigned);
 VKCF_ME uint64_t vkcf_me_clock(void);
+VKCF_ME void vkcf_md_time(void*,uint64_t,uint64_t,unsigned,unsigned);
 VKCF_ME void vkcf_me_time(void*,unsigned,uint64_t);
 typedef struct VkcfMePlane {
     const uint8_t* data;

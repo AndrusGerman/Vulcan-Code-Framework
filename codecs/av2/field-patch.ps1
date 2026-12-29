@@ -323,6 +323,17 @@ function Add-StageClock([string]$file,[string]$kernel,[string]$stage) {
     if(!$anchor.Success -or !$stop.Success -or $stop.Index -lt $anchor.Index){throw "Clock $file"}
     $next=$body.Insert($stop.Index,"`n        vkcf_me_time(vkcf_owner,vkcf_phase,vkcf_begin);")
     $next=$next.Insert($anchor.Index+$anchor.Length,"`n        void *vkcf_owner=scs->static_config.vkcf_session;`n        const unsigned vkcf_phase=$stage;`n        uint64_t vkcf_begin=vkcf_me_clock();")
+    if($file -eq 'enc_dec_process'){
+        # The downstream stages can recycle pcs before this worker returns.
+        $next=$next.Replace('const unsigned vkcf_phase=7;',@'
+const uint64_t vkcf_poc=pcs->picture_number;
+        const unsigned vkcf_layer=pcs->ppcs->temporal_layer_index;
+        const unsigned vkcf_is_intra=pcs->slice_type==I_SLICE;
+'@)
+        $next=$next.Replace('vkcf_me_time(vkcf_owner,vkcf_phase,vkcf_begin);',
+            'vkcf_md_time(vkcf_owner,vkcf_begin,vkcf_poc,vkcf_layer,vkcf_is_intra);')
+        if(!$next.Contains('vkcf_md_time(') -or !$next.Contains('vkcf_poc=')){throw 'MD picture clock'}
+    }
     Update-Source $path $body ("#include `"vkcf_hooks.h`"`n"+$next)
 }
 Add-StageClock me_process motion_estimation '(in_results_ptr->task_type == TASK_TFME ? 5 : 4)'
