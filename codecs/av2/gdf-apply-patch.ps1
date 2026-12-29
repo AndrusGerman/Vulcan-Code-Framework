@@ -6,6 +6,42 @@ $signature='void gdf_optimizer(const YV12_BUFFER_CONFIG* src, AV2_COMMON* cm, in
 foreach($file in "$g.h","$g.c"){
     Update-Source $file $signature 'int gdf_optimizer(const YV12_BUFFER_CONFIG* src, AV2_COMMON* cm, int prune_qp_cands, void *vkcf_session, int vkcf_need_recon)'
 }
+# Only the optimizer can bypass the CPU stripe edits. The subsequent CPU
+# filter, including the audit, still needs the unmodified SVT implementation.
+$impl=[IO.File]::ReadAllText("$g.c")
+$from=$impl.IndexOf('int gdf_optimizer(')
+$to=$impl.IndexOf('    vkcf_gdf_end(vkcf_batch);',$from)
+if($from -lt 0 -or $to -le $from){throw 'GDF optimizer bounds'}
+$region=$impl.Substring($from,$to-$from)
+$marker='    int       tile_blk_stripe0 = 0;'
+$insert=@'
+    int       tile_blk_stripe0 = 0;
+    int vkcf_frame=0;
+    if (vkcf_batch && num_tile_rows==1 && num_tile_cols==1 &&
+        !cm->features.has_lossless_segment && !cm->bru.enabled && !cm->bru.frame_inactive_flag &&
+        !cm->bridge_frame_info.is_bridge_frame && GDF_TEST_STRIPE_OFF==8 &&
+        RESTORATION_CTX_VERT==2 && GDF_TEST_FRAME_BOUNDARY_SIZE==0 && GDF_TEST_INP_PREC==10 &&
+        cm->gdf_info.gdf_block_size>0 && cm->gdf_info.gdf_block_size%64==0) {
+        const RestorationStripeBoundaries* bounds=&cm->rst_info[0].boundaries;
+        if (bounds->stripe_boundary_above && bounds->stripe_boundary_below &&
+            bounds->stripe_boundary_stride>=rec_width+RESTORATION_BORDER_HORZ &&
+            bounds->num_stripes>0 && rec_stride>=rec_width && org_stride>=rec_width) {
+            vkcf_frame=vkcf_gdf_frame(vkcf_batch,rec_width,rec_height,
+                cm->gdf_info.inp_ptr,cm->gdf_info.inp_stride,rec_pnt,rec_stride,org_pnt,org_stride,
+                bounds->stripe_boundary_above+RESTORATION_BORDER_HORZ,
+                bounds->stripe_boundary_below+RESTORATION_BORDER_HORZ,
+                bounds->stripe_boundary_stride,bounds->num_stripes);
+        }
+    }
+'@
+if(!$region.Contains($marker)){throw 'GDF stripe index'}
+$modified=$region.Replace($marker,$insert)
+foreach($fn in 'gdf_setup_reference_lines','gdf_setup_processing_stripe_leftright_boundary',
+               'gdf_restore_processing_stripe_leftright_boundary','gdf_unset_reference_lines'){
+    if($region.Split("$fn(").Count -ne 2){throw "Unexpected optimizer calls to $fn"}
+    $modified=$modified.Replace("$fn(","if (!vkcf_frame) $fn(")
+}
+Update-Source "$g.c" $region $modified
 # Keep exclusive ownership only while the model, reconstructed input and
 # scores are needed for this picture. The original path releases immediately.
 Update-Source "$g.c" '    vkcf_gdf_end(vkcf_batch);' @'

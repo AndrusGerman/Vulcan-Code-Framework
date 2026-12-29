@@ -72,6 +72,7 @@ if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13579]|1[13])$'){
     $runMode=$Matches[1]
     $stopMode=[int]$Matches[2]
 }
+Assert-Av2GdfPlanes $gpu ([int]$gpu.gdf_planes.mode)
 Assert-Av2Stop $gpu $stopMode $warpCache
 $seedMode=0
 if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-seed([135])$'){
@@ -226,9 +227,10 @@ $settings=[ordered]@{
     VKCF_AV2_TIP=[int]$gpu.tip_gpu.mode
     VKCF_AV2_JOINT=[int]$gpu.joint_gpu.mode
     VKCF_AV2_LOCAL=[int]$gpu.local_gpu.mode
+    VKCF_AV2_GDF_PLANES=[int]$gpu.gdf_planes.mode
     VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
 }
-if($settings.VKCF_AV2_MOSAIC -in 2,4 -or $settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4,6 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+if($settings.VKCF_AV2_MOSAIC -in 2,4 -or $settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4,6 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_PLANES -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
     throw 'Select a direct GPU mode for calibration'
 }
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -255,6 +257,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2MiLayout $p $settings.VKCF_AV2_MI_LAYOUT
     Assert-Av2Direct $p $direct
     Assert-Av2Final $p $finalMode
+    Assert-Av2GdfPlanes $p $settings.VKCF_AV2_GDF_PLANES
     Assert-Av2Stop $p $stopMode $warpCache
     Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode

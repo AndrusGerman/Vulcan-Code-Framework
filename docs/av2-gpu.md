@@ -2004,3 +2004,40 @@ La caché vive en la CPU, dentro de la misma clase de candidatos y bloque de lum
 | Ampliada | 159 653 | 121 265 | 404 779 456 |
 
 La ampliación evitó otras 24 707 predicciones y 89 968 000 píxeles a costa de 193 465 consultas adicionales. El incremento del 25,59 % en predicciones omitidas mide trabajo local. El reloj detectó una suspensión de 97,84 s durante CPU y se excluye la ronda entera de la comparación de velocidad. El coste de consultar la caché y el impacto neto en fps quedan por medir con carga estable. La opción ampliada continúa siendo experimental.
+
+## 3.15 · Preparación del filtro GDF por fotograma en Vulkan
+
+En la prueba de 240 imágenes de 3.13, el filtro de detalle guiado (GDF) recibió 246 840 unidades en 121 imágenes. Preparar sus datos de entrada consumió 2,04 s y la búsqueda completa del filtro registró 4,71 s. Las mediciones de etapas se solapan con otras tareas.
+
+La nueva ruta `VKCF_AV2_GDF_PLANES=1` entrega al shader los planos visibles, las filas de referencia de las franjas y un directorio de posiciones y tamaños. Cada grupo de trabajo reconstruye los bordes que necesita. La imagen guía precede a la restauración y puede diferir de la reconstrucción utilizada para calcular la distorsión. Se comparan todos los píxeles visibles antes de compartir ese plano. Si difieren, se transfieren ambos. El modo 2 calcula también los costes de SVT para comprobarlos. El modo 0 conserva la preparación por unidades. Los casos que exceden la capacidad de 2 048 unidades, las geometrías incompatibles y los fotogramas con varias teselas conservan la ruta por unidades.
+
+La aplicación de la corrección se compila como un segundo shader, separado del cálculo de costes. Para ambas rutas con reutilización de errores, el motor intenta reservar una vez 16 MiB en VRAM. Allí reúne las unidades elegidas y copia el intervalo resultante a memoria de lectura con una barrera de cómputo a transferencia y otra de transferencia a host. Si falta presupuesto, mantiene la escritura directa. El perfil informa de las unidades y la capacidad del búfer. Los bytes de entrada comparan los datos que empaqueta la aplicación y excluyen los coeficientes comunes. No miden todo el tráfico físico del bus.
+
+### Verificación en la RTX 5070 Laptop
+
+En el mismo clip HDR10 de 16 imágenes, el control por unidades, la auditoría y la ruta por planos completaron 420 envíos cada uno con validación de sincronización, sin pérdida del dispositivo. La auditoría de SVT verificó 16 320 unidades y 44 924 928 píxeles reconstruidos sin divergencias. Las tres variantes produjeron el mismo IVF de 298 599 bytes que 3.14, con SHA-256 `F36B23B04BF2313FE656F05369004D1D21C0FBEE009E66649164514A6E36E474`. En los ocho fotogramas filtrados se compartió el plano de reconstrucción. Los datos de entrada pasaron de 456 437 760 a 273 907 200 bytes (−39,99 %). El búfer de lectura procesó las 11 048 unidades elegidas.
+
+El diagnóstico de 16 imágenes mide la corrección. Para aislar el coste del filtro, `benchmarks/av2-gdf.ps1 -OutputDir <directorio-nuevo>` ejecuta el binario `av2_gdf_test.exe --4k` con validación Vulkan y reloj supervisado. Compara cinco pares por tipo de imagen, alternando el orden, con planos idénticos y con una diferencia en el último píxel. Comprueba los cinco costes por unidad y los píxeles finales. Los datos sintéticos se preparan fuera del intervalo medido, incluidos los bordes del control por unidades. Las pruebas pequeñas incluyen dimensiones de 130 × 122, filas con rellenos distintos, dos píxeles finales, reuso parcial y vaciado entre grupos.
+
+| Medianas de diez imágenes por ruta | Preparación | Costes | Aplicación y lectura | Total GDF |
+| --- | ---: | ---: | ---: | ---: |
+| Por unidades y búfer local | 11,864 ms | 1,874 ms | 4,141 ms | 17,929 ms |
+| Por planos y búfer local | 5,616 ms | 1,889 ms | 4,129 ms | 11,704 ms |
+
+En esta prueba el tiempo mediano de GDF bajó un 34,72 %. Las medianas de las fases se calculan por separado. En el prototipo con escritura directa la latencia era muy variable. Se repitió la comparación final con el mismo búfer local en ambos casos. La mejora del filtro por sí sola no determina la velocidad de codificación.
+
+### Comparación de la conversión completa
+
+Una ronda de 240 imágenes de `scene240.mkv` con preset 5, CRF 132, LP 0, GOP normal y la API de fotogramas en las tres rutas. Las dos variantes híbridas emplearon stop13 con GDF por planos y solo cambiaron la política de caché de varianza. La medición incluye el inicio y vaciado del codificador.
+
+| Ruta | Tiempo | fps | Relación con CPU | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 162,801 s | 1,474 | 1,0000× | 1 801 234 | 96,534 | 53,638 dB |
+| Vulkan warp0 | 81,449 s | 2,947 | 1,9988× | 1 878 745 | 95,572 | 52,859 dB |
+| Vulkan warp3 | 84,682 s | 2,834 | 1,9225× | 1 878 745 | 95,572 | 52,859 dB |
+
+El control CPU y las dos variantes coincidieron por SHA-256 con las salidas respectivas ya decodificadas y verificadas en 3.13. Se recalcularon las métricas. El VMAF después del mapeo tonal bajó 0,962 puntos y el tamaño aumentó un 4,30 %. La opción warp3 requirió 1 167 088 consultas para evitar 351 151 predicciones. Quedó detrás de warp0 en esta ronda. Se prioriza warp0 para las repeticiones.
+
+En 117 de las 121 imágenes filtradas se compartió el plano. Las otras cuatro conservaron la guía y la reconstrucción independientes. Las entradas de GDF se redujeron de 6 903 621 120 a 4 209 201 600 bytes. Las 161 484 unidades elegidas para la aplicación pasaron por el búfer local. La preparación de warp0 tardó 0,936 s y la búsqueda GDF completa 2,233 s, frente a 20,146 s en el control SIMD para la búsqueda. Los tiempos de las etapas pueden solaparse.
+
+**Estado experimental.** El mejor resultado quedó a 0,048 s de la mitad del tiempo CPU. La actividad global media de la GPU bajo CPU fue de 8,65 %, superior al límite de 5 % del banco. El reloj fue válido, pero la ronda se excluye de la demostración de rendimiento sostenido. Se requieren dos rondas por escena, dos escenas, al menos 60 s por codificación, una salida estable, velocidad mínima 2×, tamaño como máximo un 5 % mayor y pérdida inferior a un punto VMAF.

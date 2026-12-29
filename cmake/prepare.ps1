@@ -47,6 +47,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef_fused.comp -o av2_cdef_fused.in
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF fused'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef.comp -o av2_cdef.inc
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF'}
+glslc --target-env=vulkan1.1 -O -mfmt=c -DVKCF_GDF_APPLY=1 av2_gdf.comp -o av2_gdf_apply.inc
+if($LASTEXITCODE){throw 'GLSL AV2 GDF apply'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_gdf.comp -o av2_gdf.inc
 if($LASTEXITCODE){throw 'GLSL AV2 GDF'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_temporal.comp -o av2_temporal.inc

@@ -35,6 +35,7 @@ $budgetSetting=$null
 $reconSetting=$null
 $localSetting=$null
 $gdfSetting=$null
+$gdfPlaneSetting=$null
 $cases=foreach($directory in $Directories){
     $dir=(Resolve-Path -LiteralPath $directory).Path
     Assert-Av2Timing $dir
@@ -537,6 +538,12 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid GDF reconstruction profile $base"
             }
             $gdfSetting=[int]$row.gdfReuse
+            $planeMode=[int]$row.gdfPlanes
+            if($planeMode -notin 0,1 -or ($null -ne $gdfPlaneSetting -and $gdfPlaneSetting -ne $planeMode) -or
+               [long]$row.gdfPlaneBytes -ne [long]$p.gdf_planes.uploaded_bytes -or
+               [long]$row.gdfPlaneUnits -ne [long]$p.gdf_planes.units){throw "Invalid GDF plane profile $base"}
+            Assert-Av2GdfPlanes $p $planeMode ([BitConverter]::ToUInt16($head,12)) ([BitConverter]::ToUInt16($head,14))
+            $gdfPlaneSetting=$planeMode
         }
         if($row.mode -ne $Mode){
             if($p.mode -ne 0 -or $p.gpu -or $p.planes_saved -or $p.tip_gpu.bypassed -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}

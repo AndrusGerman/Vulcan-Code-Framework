@@ -197,6 +197,8 @@ VKCF_ME void vkcf_gate_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned
 VKCF_ME void vkcf_av2_pair_stats(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_intra_stats(void*,unsigned);
 VKCF_ME void* vkcf_gdf_begin(void*,int,const int16_t*,const int16_t*,const int32_t*,const int8_t*,const int (*)[2]);
+VKCF_ME int vkcf_gdf_frame(void*,unsigned,unsigned,const uint16_t*,unsigned,uint16_t*,unsigned,
+                           const uint16_t*,unsigned,const uint16_t*,const uint16_t*,unsigned,unsigned);
 VKCF_ME int vkcf_gdf_unit(void*,unsigned,unsigned,const uint16_t*,unsigned,uint16_t*,unsigned,
         const uint16_t*,unsigned,uint16_t*const*,unsigned,const uint32_t*,unsigned,
         int64_t*,int64_t*,int64_t*,int64_t*,int64_t*);

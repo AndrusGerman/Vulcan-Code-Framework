@@ -451,6 +451,8 @@ for($round=0;$round -lt $Rounds;$round++){
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
         Assert-Av2Frames $p $FrameApi.IsPresent $frames
+        $planeMode=if($mode -in 'cpu','cpu-reference'){0}else{[int]$env:VKCF_AV2_GDF_PLANES}
+        Assert-Av2GdfPlanes $p $planeMode
         $reused=$p.gdf_reuse
         if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_GDF_REUSE -in '1','2'){
             if(!$reused -or $reused.mode -ne [int]$env:VKCF_AV2_GDF_REUSE -or $reused.differences -or
@@ -871,6 +873,7 @@ for($round=0;$round -lt $Rounds;$round++){
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
+            gdfPlanes=$planeMode;gdfPlaneBytes=$p.gdf_planes.uploaded_bytes;gdfPlaneUnits=$p.gdf_planes.units
             gdfReuse=[int]$reused.mode;applyCalls=$reused.compute.calls;applyPixels=$reused.pixels;
             applyChecked=$reused.checked;applyMs=$reused.compute.ms;publishMs=$reused.publish.ms;
             deviceSamples=$validSamples;deviceMissing=$invalidSamples;

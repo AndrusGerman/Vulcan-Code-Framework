@@ -19,20 +19,60 @@ struct Gdf {
         uint16_t* recon=nullptr;
         unsigned stride=0,width=0,height=0;
     };
-    struct Params {uint32_t start,stride,levels,cacheBase,scale;};
+    struct Params {
+        uint32_t start,stride,levels,cacheBase,scale;
+        uint32_t pitch=0,guide=0,rec=0,src=0,borders=0;
+    };
+    // Frame planes and the two pairs of boundary rows per stripe share the
+    // legacy upload allocation. Offsets in Params are in 16-bit samples.
+    const uint16_t *frameRec=nullptr,*frameSrc=nullptr;
+    unsigned frameHeight=0,recPitch=0,srcPitch=0;
+    static constexpr unsigned directory=capacity*2;
     compute::Search& gpu;
-    vk::UniquePipeline pipeline;
+    vk::UniquePipeline pipeline,applyPipeline;
+    memory::Buffer filtered;
+    vk::UniqueDescriptorPool applyPool;
+    vk::DescriptorSet applySet;
+    uint64_t stagedUnits=0;
     std::array<Score,capacity> units;
     unsigned count=0,batches=0,saved=0,selected=0;
     std::array<uint32_t,capacity> index{};
     uint64_t selectedPixels=0;
     Params pc;
+    // Avoid scattered shader writes directly into the host readback heap.
+    // Never alias the planes, the error cache or another engine's descriptors.
+    void prepareReadback(){
+        auto dev=*gpu.device;
+        memory::Budget budget;
+        budget.probe(gpu.physical,VK_API_VERSION_1_1);
+        if(budget.available(gpu.physical)<applyBytes+(128u<<20))return;
+        try{
+            filtered.create(dev,gpu.physical,applyBytes,false,true);
+            if(!filtered.local){filtered.release();return;}
+            vk::DescriptorPoolSize ps(vk::DescriptorType::eStorageBuffer,2);
+            applyPool=dev.createDescriptorPoolUnique({{},1,1,&ps});
+            applySet=dev.allocateDescriptorSets({*applyPool,1,&*gpu.dsl})[0];
+            vk::DescriptorBufferInfo in(*gpu.input.buf,0,gpu.inputCapacity),out(*filtered.buf,0,applyBytes);
+            auto type=vk::DescriptorType::eStorageBuffer;
+            vk::WriteDescriptorSet writes[]={{applySet,0,0,1,type,nullptr,&in},{applySet,1,0,1,type,nullptr,&out}};
+            dev.updateDescriptorSets(2,writes,0,nullptr);
+        }catch(const vk::OutOfDeviceMemoryError&){
+            applyPool.reset();filtered.release();
+        }
+    }
     Gdf(compute::Search& engine,unsigned offset,bool cache=false):
         gpu(engine),pc{offset/4,words,0,cache?(offset+inBytes)/4:0u,0}{
         static const uint32_t code[]=
 #include "av2_gdf.inc"
         ;
         pipeline=compute::kernel(*gpu.device,*gpu.layout,code,sizeof(code));
+        if(cache){
+            static const uint32_t applyCode[]=
+#include "av2_gdf_apply.inc"
+            ;
+            applyPipeline=compute::kernel(*gpu.device,*gpu.layout,applyCode,sizeof(applyCode));
+            prepareReadback();
+        }
     }
     void begin(bool intra,const int16_t* alpha,const int16_t* weight,const int32_t* bias,
                const int8_t* errors,const int (*coords)[2]){
@@ -47,6 +87,43 @@ struct Gdf {
         std::copy_n(errors,intra?4096:1000,dest+384);
         count=batches=saved=selected=pc.scale=0;
         selectedPixels=0;
+        pc.pitch=0;
+        frameRec=frameSrc=nullptr;
+    }
+    unsigned frame(unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
+                   const uint16_t* src,unsigned ss,const uint16_t* above,const uint16_t* below,
+                   unsigned bs,unsigned n){
+        if(!w||!h||w>65535||h>65535||((w|h)&1)||count||batches||pc.pitch||
+           !guide||!rec||!src||!above||!below||gs<w||rs<w||ss<w||bs<w)return 0;
+        const unsigned stripes=(h+8+63)/64;
+        if(stripes>n||((w+63)/64)*stripes>capacity)return 0;
+        const unsigned samples=w*h,edgeSamples=4*w*stripes;
+        // Loop restoration can modify the current reconstruction after
+        // taking the guide snapshot. Compare the complete visible planes.
+        bool same=true;
+        for(unsigned y=0;y<h&&same;y++)
+            same=std::memcmp(guide+size_t(y)*gs,rec+size_t(y)*rs,w*2)==0;
+        const unsigned bytes=((same?2u:3u)*samples+edgeSamples)*2;
+        if(params*4+directory*4+bytes>inBytes)return 0;
+        pc.pitch=w;
+        pc.guide=2*(pc.start+params+directory);
+        pc.rec=pc.guide+(same?0:samples);
+        pc.src=pc.rec+samples;
+        pc.borders=pc.src+samples;
+        auto base=static_cast<uint16_t*>(gpu.input.ptr);
+        auto rows=[&](unsigned at,const uint16_t* plane,unsigned stride,unsigned lines){
+            for(unsigned y=0;y<lines;y++)
+                std::memcpy(base+at+y*w,plane+size_t(y)*stride,w*2);
+        };
+        if(!same)rows(pc.guide,guide,gs,h);
+        rows(pc.rec,rec,rs,h);
+        rows(pc.src,src,ss,h);
+        for(unsigned i=0;i<stripes;i++){
+            rows(pc.borders+4*w*i,above+size_t(2*i)*bs,bs,2);
+            rows(pc.borders+4*w*i+2*w,below+size_t(2*i)*bs,bs,2);
+        }
+        frameRec=rec;frameSrc=src;frameHeight=h;recPitch=rs;srcPitch=ss;
+        return bytes;
     }
     void pack(unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
               const uint16_t* src,unsigned ss,uint16_t*const* lap,unsigned ls,const uint32_t* cls,unsigned cs,
@@ -54,6 +131,20 @@ struct Gdf {
         if(count>=capacity||!w||!h||w>64||h>64||((w|h)&1)||gs<w+12||rs<w||ss<w||ls<w||cs<w/2)
             throw std::invalid_argument("GDF grid");
         (void)lap;(void)cls;
+        if(pc.pitch){
+            const auto delta=rec-frameRec;
+            if(rs!=recPitch||ss!=srcPitch||delta<0||size_t(delta)>=size_t(rs)*frameHeight)
+                throw std::invalid_argument("GDF frame origin");
+            unsigned x=unsigned(delta%rs),y=unsigned(delta/rs);
+            if(x%64||(y&&(y+8)%64)||x+w>pc.pitch||y+h>frameHeight||
+               w!=std::min(64u,pc.pitch-x)||h!=std::min(y?64u:56u,frameHeight-y)||
+               src!=frameSrc+size_t(y)*ss+x)throw std::invalid_argument("GDF frame geometry");
+            auto hdr=static_cast<uint32_t*>(gpu.input.ptr)+pc.start+params+2*count;
+            hdr[0]=x|(y<<16);
+            hdr[1]=w|(h<<16);
+            units[count++]={sums,{},rec,rs,w,h};
+            return;
+        }
         auto dst=scratch.data();
         dst[0]=w;dst[1]=h;
         auto tile=reinterpret_cast<uint16_t*>(dst+2);
@@ -124,11 +215,19 @@ struct Gdf {
         vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
         cmd.pipelineBarrier(cs,cs,{},1,&read,0,nullptr,0,nullptr);
         auto cp=vk::PipelineBindPoint::eCompute;
-        cmd.bindPipeline(cp,*pipeline);
-        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        const bool stage=bool(applyPool);
+        cmd.bindPipeline(cp,*applyPipeline);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,stage?&applySet:&g.ds,0,nullptr);
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         cmd.dispatch(1,4,selected);
-        g.finish();
+        if(stage){
+            vk::MemoryBarrier ready(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eTransferRead);
+            cmd.pipelineBarrier(cs,vk::PipelineStageFlagBits::eTransfer,{},1,&ready,0,nullptr,0,nullptr);
+            vk::BufferCopy region(0,0,selected*8192u);
+            cmd.copyBuffer(*filtered.buf,*g.output.buf,1,&region);
+        }
+        g.finish(stage);
+        if(stage)stagedUnits+=selected;
         return true;
     }
     uint64_t publish(bool audit)const{

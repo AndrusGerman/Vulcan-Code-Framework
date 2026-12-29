@@ -4,11 +4,13 @@
 layout(local_size_x=16,local_size_y=16) in;
 layout(set=0,binding=0,std430) buffer Data { uint data[]; };
 layout(set=0,binding=1,std430) writeonly buffer Scores { uint scores[]; };
-layout(push_constant) uniform Params { uint start,stride,levels,cacheBase,scale; } p;
+layout(push_constant) uniform Params { uint start,stride,levels,cacheBase,scale,pitch,guideBase,recBase,srcBase,borders; } p;
+#ifndef VKCF_GDF_APPLY
 shared uint residual[256];
 shared uint diff[5][256];
 shared int guide[28*28];
 shared ivec4 edges[64];
+#endif
 int read16(uint off){
     return int((data[off>>1]>>((off&1u)*16u))&65535u);
 }
@@ -16,32 +18,53 @@ int roundSigned(int v,int shift){
     int n=(abs(v)+(1<<(shift-1)))>>shift;
     return v<0?-n:n;
 }
+#ifdef VKCF_GDF_APPLY
+uint applyPair(uint samples,int errors){
+    int lo=clamp(int(samples&65535u)+roundSigned(int(p.scale)*bitfieldExtract(errors,0,8),2),0,1023);
+    int hi=clamp(int(samples>>16)+roundSigned(int(p.scale)*bitfieldExtract(errors,8,8),2),0,1023);
+    return uint(lo)|(uint(hi)<<16);
+}
+#else
+// The guide contains the snapshot before loop restoration. SVT substitutes
+// two rows at either end of each 64-line stripe, replicating the outer row.
+// The first stripe starts eight rows above the picture.
+int frameGuide(uvec2 origin,uint height,uint u,uint v){
+    uint col=uint(clamp(int(origin.x+u)-6,0,int(p.pitch)-1));
+    uint stripe=(origin.y+8)/64;
+    if(v<6u||v>=6u+height){
+        uint row=v<6u?uint(max(0,int(v)-4)):2u+min(1u,v-6u-height);
+        return read16(p.borders+(4u*stripe+row)*p.pitch+col);
+    }
+    return read16(p.guideBase+(origin.y+v-6u)*p.pitch+col);
+}
+#endif
 void main(){
     uint unit=gl_WorkGroupID.z;
     uint lane=gl_LocalInvocationIndex;
-    if(p.scale!=0u){
-        // One invocation applies the selected model to four luma samples.
-        // The second pass reads the packed errors retained by the first.
-        uint srcUnit=data[p.start+unit];
-        uint block=p.start+4608+srcUnit*p.stride;
-        uint x=4*gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
-        if(x>=data[block]||y>=data[block+1])return;
-        uint pos=16*y+(x>>2);
-        uint errors=data[p.cacheBase+srcUnit*1024+pos];
-        uint samples=(block+2)*2+76*76+pos*4;
-        uvec4 corrected;
-        for(int k=0;k<4;k++){
-            int e=bitfieldExtract(int(errors),8*k,8);
-            corrected[k]=uint(clamp(read16(samples+k)+roundSigned(int(p.scale)*e,2),0,1023));
-        }
-        uint off=2*(unit*1024+pos);
-        scores[off]=corrected.x|(corrected.y<<16);
-        scores[off+1]=corrected.z|(corrected.w<<16);
-        return;
-    }
+    bool frame=p.pitch!=0u;
+#ifdef VKCF_GDF_APPLY
+    uint id=data[p.start+unit];
+#else
+    uint id=unit;
+#endif
+    uint block=p.start+4608+id*(frame?2u:p.stride);
+    uint first=data[block],second=data[block+1];
+    uvec2 origin=uvec2(first&65535u,first>>16);
+    uint width=frame?(second&65535u):first,height=frame?(second>>16):second;
+#ifdef VKCF_GDF_APPLY
+    // Even widths permit aligned 32-bit loads. Never touch the word beyond
+    // a two-sample tail. Each lane owns both words of its destination.
+    uint x=4*gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
+    if(x>=width||y>=height)return;
+    uint pos=16*y+(x>>2);
+    uint errors=data[p.cacheBase+id*1024+pos];
+    uint samples=frame?(p.recBase+(origin.y+y)*p.pitch+origin.x+x)/2:block+2+76*76/2+pos*2;
+    uint off=2*(unit*1024+pos);
+    scores[off]=applyPair(data[samples],int(errors));
+    if(x+2u<width)scores[off+1]=applyPair(data[samples+1],int(errors>>16));
+#else
     uint x=gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
-    uint block=p.start+4608+unit*p.stride;
-    uint width=data[block],height=data[block+1];
+    uint sampleOffset=(origin.y+y)*p.pitch+origin.x+x;
     uint at=(block+2)*2;
     uint reco=at+76*76;
     uint coord=y*64+x;
@@ -49,7 +72,7 @@ void main(){
     uvec2 local=gl_LocalInvocationID.xy;
     for(uint z=lane;z<784;z+=256){
         uint u=pos.x+z%28,v=pos.y+z/28;
-        guide[z]=u<width+12&&v<height+12?read16(at+v*76+u):0;
+        guide[z]=u<width+12&&v<height+12?(frame?frameGuide(origin,height,u,v):read16(at+v*76+u)):0;
     }
     barrier();
     if(lane<64){
@@ -94,7 +117,8 @@ void main(){
         }
         int err=int(data[p.start+384+idx]);
         packedError=uint(err)&255u;
-        int a=read16(reco+coord),b=read16(reco+4096+coord);
+        int a=frame?(p.guideBase==p.recBase?pixel:read16(p.recBase+sampleOffset)):read16(reco+coord);
+        int b=frame?read16(p.srcBase+sampleOffset):read16(reco+4096+coord);
         for(int m=0;m<=4;m++){
             int v=clamp(a+roundSigned(m*err,2),0,1023)-b;
             s[m]=uint(v*v);
@@ -111,4 +135,5 @@ void main(){
         barrier();
     }
     if(lane<5)scores[(unit*16+gl_WorkGroupID.y*4+gl_WorkGroupID.x)*5+lane]=diff[lane][0];
+#endif
 }

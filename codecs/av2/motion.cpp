@@ -262,6 +262,13 @@ struct Session {
         if(GetEnvironmentVariableA("VKCF_AV2_GDF_REUSE",v,2)!=1)return 0u;
         return v[0]=='1'?1u:v[0]=='2'?2u:0u;
     }();
+    const unsigned gdfPlanes=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_GDF_PLANES",v,2)!=1)return 0u;
+        return v[0]=='1'?1u:v[0]=='2'?2u:0u;
+    }();
+    Counter gdfShared{0},gdfPlanar{0},gdfFrameUnits{0},gdfPlaneBytes{0};
+    bool auditGdf()const{return mode==10||(gdfPlanes==2&&gdf&&gdf->pc.pitch);}
     bool cacheGdf()const{return gdfReuse&&(mode==69||mode==71);}
     Counter appliedUnits{0},appliedPixels{0},gdfCompared{0},gdfMismatch{0};
     Profile centerExec,centerPack;
@@ -880,7 +887,12 @@ struct Session {
             {"luma_trials",lumaTrials.load()},{"luma_scores",lumaUsed.load()},{"luma_errors",lumaErrors.load()}};
         if(gdf&&cacheGdf())j["gdf_reuse"]={{"mode",gdfReuse},{"compute",gdfApply.dump()},{"publish",gdfPublish.dump()},
             {"units",appliedUnits.load()},{"pixels",appliedPixels.load()},{"checked",gdfCompared.load()},
-            {"differences",gdfMismatch.load()},{"cache_bytes",av2::Gdf::errorBytes}};
+            {"differences",gdfMismatch.load()},{"cache_bytes",av2::Gdf::errorBytes},
+            {"staged_units",gdf->stagedUnits},{"staging_bytes",gdf->applyPool?av2::Gdf::applyBytes:0u}};
+        if(gdf&&gdfPlanes)j["gdf_planes"]={{"mode",gdfPlanes},{"frames",gdfPlanar.load()},
+            {"shared",gdfShared.load()},{"units",gdfFrameUnits.load()},
+            {"uploaded_bytes",gdfPlaneBytes.load()+8*gdfFrameUnits.load()},
+            {"legacy_bytes",uint64_t(av2::Gdf::words)*4*gdfFrameUnits.load()}};
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
             {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
@@ -2764,16 +2776,32 @@ void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* 
         return s;
     }catch(...){s->failed(__func__,__LINE__);return nullptr;}
 }
+int vkcf_gdf_frame(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,
+                   uint16_t* rec,unsigned rs,const uint16_t* src,unsigned ss,const uint16_t* above,
+                   const uint16_t* below,unsigned bs,unsigned stripes){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->gdfPlanes||s->failures||!s->gdf)return 0;
+    const auto t=vkcf_me_clock();
+    const auto bytes=s->gdf->frame(w,h,guide,gs,rec,rs,src,ss,above,below,bs,stripes);
+    s->gdfNs+=vkcf_me_clock()-t;
+    if(!bytes)return 0;
+    s->gdfPlaneBytes+=bytes;
+    ++s->gdfPlanar;
+    if(s->gdf->pc.guide==s->gdf->pc.rec)++s->gdfShared;
+    // Audit must retain the CPU's boundary setup and scoring.
+    return !s->auditGdf();
+}
 void vkcf_gdf_flush(void* opaque){
     auto s=static_cast<Session*>(opaque);
     if(!s||s->failures||!s->gdf->count)return;
     try{
         auto t=vkcf_me_clock();
         auto n=s->gdf->count;
-        auto diff=s->gdf->execute(s->mode==10);
+        auto diff=s->gdf->execute(s->auditGdf());
+        if(s->gdf->pc.pitch)s->gdfFrameUnits+=n;
         s->gdfExec.add(t);
         s->gdfUnits+=n;
-        if(s->mode==10){s->checks+=n;s->gdfChecks+=n;s->gdfErrors+=diff;s->errors+=diff;}
+        if(s->auditGdf()){s->checks+=n;s->gdfChecks+=n;s->gdfErrors+=diff;s->errors+=diff;}
     }catch(...){s->failed(__func__,__LINE__);}
 }
 int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
@@ -2788,12 +2816,12 @@ int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsig
         s->gdf->pack(w,h,guide,gs,rec,rs,src,ss,lap,ls,cls,cs,{orig,a,b,c,d});
         s->gdfNs+=vkcf_me_clock()-t;
         s->gdfPixels+=uint64_t(w)*h;
-        return s->mode==10?0:1;
+        return s->auditGdf()?0:1;
     }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_gdf_check(void* opaque,int64_t orig,const int64_t* flg){
     auto s=static_cast<Session*>(opaque);
-    if(s&&s->mode==10&&!s->failures&&s->gdf->count)
+    if(s&&s->auditGdf()&&!s->failures&&s->gdf->count)
         s->gdf->units[s->gdf->count-1].expected={orig,flg[0],flg[1],flg[2],flg[3]};
 }
 int vkcf_gdf_resident(void* opaque){

@@ -1,3 +1,41 @@
+function Assert-Av2GdfPlanes($Profile,[ValidateRange(0,2)][int]$Mode,[int]$Width=0,[int]$Height=0){
+    $r=$Profile.gdf_planes
+    $a=$Profile.gdf_reuse
+    if($null -ne $a.staging_bytes -or $null -ne $a.staged_units -or ($Mode -and $a)){
+        foreach($name in 'staging_bytes','staged_units','units'){
+            $v=$a.$name
+            if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid GDF $name"}
+        }
+        if($a.staging_bytes -notin 0,16777216 -or $a.staged_units -ne [int][bool]$a.staging_bytes*$a.units){
+            throw 'Invalid GDF readback coverage'
+        }
+    }
+    if(!$Mode){
+        if($null -ne $r){throw 'Unexpected GDF plane upload'}
+        return
+    }
+    $g=$Profile.gdf
+    foreach($pair in @(@($r,'mode','shared','frames','units','uploaded_bytes','legacy_bytes'),
+                      @($g,'frames','units','checked','differences'))){
+        foreach($name in $pair[1..($pair.Count-1)]){
+            $v=$pair[0].$name
+            if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid GDF $name"}
+        }
+    }
+    if($r.mode -ne $Mode -or !$r.frames -or $r.shared -gt $r.frames -or $r.frames -gt $g.frames -or
+       $r.units -lt $r.frames -or $r.units -gt $g.units -or $r.units -gt 2048L*$r.frames -or
+       $r.legacy_bytes -ne 27968L*$r.units -or $r.uploaded_bytes -le 8L*$r.units -or
+       $r.uploaded_bytes -gt 27968L*2048*$r.frames -or $g.differences -or
+       $g.checked -ne $(if($Profile.mode -eq 10){$g.units}elseif($Mode -eq 2){$r.units}else{0})){
+        throw 'GDF frame upload or score coverage mismatch'
+    }
+    if($Width -and $Height){
+        $stripes=[long][Math]::Ceiling(($Height+8)/64.0)
+        $units=[long][Math]::Ceiling($Width/64.0)*$stripes*$r.frames
+        $expected=2L*$Width*($Height*(3L*$r.frames-$r.shared)+4L*$stripes*$r.frames)+8L*$units
+        if($units -ne $r.units -or $r.uploaded_bytes -ne $expected){throw 'GDF plane geometry mismatch'}
+    }
+}
 function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
     $h=$Profile.host_timing
     if([bool]$h.frame_api -ne $Direct -or $Count -le 0){throw 'AV2 frame transport mismatch'}
