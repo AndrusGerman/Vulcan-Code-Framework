@@ -442,13 +442,13 @@ struct Session {
         char v[3]{};
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_ROOT",v,3);
         if(n==1&&v[0]>='1'&&v[0]<='9')return unsigned(v[0]-'0');
-        return n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='2'?10u+unsigned(v[1]-'0'):0u;
+        return n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='8'?10u+unsigned(v[1]-'0'):0u;
     }();
     unsigned rootPolicy()const{
         return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
     }
     struct SeedLayer {
-        Counter counts[48][9]{};
+        Counter counts[48][9]{},expand{0},shrink{0};
         Counter tried{0},accepted{0},used{0},small{0},medium{0},large{0},cells{0},matches{0},ns{0};
     } seedLayers[8]{};
     uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
@@ -820,6 +820,13 @@ struct Session {
                 {"accepted",l.accepted.load()},{"used",l.used.load()},{"leaves32",l.small.load()},
                 {"leaves64",l.medium.load()},{"leaves128",l.large.load()},{"cells",l.cells.load()},
                 {"matches",l.matches.load()},{"pd0_worker_ms",l.ns.load()/1e6}});
+            if(rootPolicy()>=13){
+                for(unsigned layer=0;layer<8;layer++){
+                    auto& r=t["layers"][layer];
+                    r["expand64"]=seedLayers[layer].expand.load();
+                    r["shrink64"]=seedLayers[layer].shrink.load();
+                }
+            }
             if(rootPolicy()&&!(rootPolicy()&1)){
                 for(unsigned layer=0;layer<8;layer++){
                     auto& h=t["layers"][layer]["sizes"];
@@ -2984,6 +2991,13 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&1)++v.empty;
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
+}
+void vkcf_root_refines(void* opaque,unsigned layer,unsigned expand,unsigned shrink){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    if(s->rootPolicy()<13||layer>=8||expand>16||shrink>16){++s->errors;return;}
+    s->seedLayers[layer].expand+=expand;
+    s->seedLayers[layer].shrink+=shrink;
 }
 void vkcf_root_histogram(void* opaque,unsigned layer,const unsigned (*rows)[9]){
     auto s=static_cast<Session*>(opaque);

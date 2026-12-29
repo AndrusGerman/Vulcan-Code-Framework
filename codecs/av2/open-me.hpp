@@ -783,7 +783,7 @@ struct OpenMe {
     }
     static unsigned seedTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned x,unsigned y,bool coarse=false,bool spatial=false,unsigned profile=0){
         if(2*x+1>=table.nx||2*y+1>=table.ny||!table.refs)return 0;
-        unsigned mask=0,weak=0,identity=0;
+        unsigned mask=0,weak=0,identity=0,extra=0;
         bool root=true;
         for(unsigned k=0;k<4;k++){
             const unsigned bx=2*x+k%2,by=2*y+k/2;
@@ -812,7 +812,13 @@ struct OpenMe {
             if(spatial){
                 const bool hard=peak>4608||spread>12288;
                 weak+=hard;
-                if(profile){
+                if(profile>=4){
+                    const bool split=hard||peak>2560||best>sum+1024+sum/8;
+                    if(split&&detail>=2){
+                        if(profile!=5&&combined>=12288)extra|=1u<<(12+k);
+                        if(profile!=4&&peak>4608)extra|=1u<<(16+k);
+                    }
+                }else if(profile){
                     constexpr unsigned peaks[]={0,2304,3328,1664},limits[]={0,5632,8192,4096};
                     if(profile>3)throw std::invalid_argument("Invalid root profile");
                     const bool gain=best>sum+1536+sum/6;
@@ -828,7 +834,7 @@ struct OpenMe {
             if(peak>48||spread>6144||(coarse?best>sum+2400+sum/4:peak>20||best>sum+768+sum/12))mask|=1u<<k;
             if(token!=identity||best>10240||peak>6||best>sum+512)root=false;
         }
-        return 0xd4000000u|(weak<<8)|(root&&!mask?16u:mask);
+        return 0xd4000000u|extra|(weak<<8)|(root&&!mask?16u:mask);
     }
     static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false,bool consistent=false){
         auto block=table.block(bx,by);
@@ -899,7 +905,7 @@ struct OpenMe {
         if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
-        if(rootMap&&(rootMap>12||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
+        if(rootMap&&(rootMap>18||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 root map capacity or policy");
         if(rays&&(!rayVotes||!margin||!fan||dipVotes||rays>6||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 ray map capacity or policy");

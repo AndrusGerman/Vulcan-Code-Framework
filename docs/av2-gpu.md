@@ -2559,3 +2559,27 @@ Una ronda de loop331-scene240 con 240 fotogramas 3840×2160 HDR10, preset 5, CRF
 Los cuatro híbridos sustituyeron 28.560 de las 33.150 búsquedas iniciales. root11 redujo el coste acumulado en PD1 de 124,65 s a 118,38 s respecto de root5. Registró una media global de uso de GPU del 7,76 %, un pico del 45 %, 528 MiB de memoria máxima del dispositivo y 6.187 envíos. CPU y root5 reprodujeron las huellas de 3.29. La pérdida de VMAF de root11 fue 1,0845 puntos. Un aumento de la coincidencia con PD0 no garantizó una mejor compresión. Se conserva root5 como control rápido y margin7 como control de calidad.
 
 AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Se verificaron 10 bits, CICP 9/16/9, rango limitado y el MDCV esperado.
+
+## 3.32 · Refinamiento selectivo en la segunda pasada
+
+Se conserva el árbol inicial de root5. Dentro del mismo shader, una región de 64 que se divide en cuatro bloques de 32 puede activar dos decisiones de refinamiento. Se exige que al menos dos cuadrantes superen un error de 3.328, medido como el mínimo entre el SAD temporal y la estimación espacial. Si el error combinado alcanza 12.288, root13 permite ampliar la búsqueda un nivel. Si el máximo supera 4.608, root15 permite bajarla un nivel. root17 permite las dos opciones cuando se cumplen ambas condiciones. Las máscaras ocupan los bits 12 a 19 de la palabra de árbol original. Se valida que señalen hijos de 64 realmente divididos y que las direcciones coincidan con el modo solicitado.
+
+Las pruebas de SwiftShader bajo validación de sincronización contrastaron las siete políticas de árboles con el cálculo escalar. Los ensayos de perfiles rechazaron 360 casos alterados. La sonda probe332-root18 comprobó 121.380 árboles completos o de borde de 238 imágenes inter en la RTX 5070 Laptop sin discrepancias. Mantuvo la huella de margin7. La duración máxima de un lote fue 38,27 ms. Las marcas habilitan alternativas de PD1 y el codificador conserva sus demás restricciones. Las cantidades no miden el número de ganadores modificados.
+
+### Segunda escena 4K
+
+Una ronda de loop332-scene240, 240 fotogramas 3840×2160 HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. Tiempos con arranque y vaciado, VMAF en SDR 1080p tras mapeo tonal y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 150,570 s | — | 1.801.234 | — | 96,534 | 53,638 dB |
+| root5 | 74,594 s | +101,85 % | 1.983.037 | 10,09 % | 95,513 | 52,816 dB |
+| root13 | 83,149 s | +81,08 % | 1.965.452 | 9,12 % | 95,531 | 52,817 dB |
+| root15 | 83,295 s | +80,77 % | 1.954.608 | 8,51 % | 95,511 | 52,813 dB |
+| root17 | 89,701 s | +67,86 % | 1.934.033 | 7,37 % | 95,491 | 52,816 dB |
+
+Las cuatro variantes sustituyeron 28.560 de 33.150 búsquedas iniciales y usaron el árbol en 7.365 superbloques. De ellos, 1.200 corresponden a la capa temporal base. En root17 hubo 12.435 regiones con opción de ampliar y 11.246 con opción de subdividir. Ahorró 49.004 bytes frente a root5 a cambio de 15,11 s adicionales y una caída de 0,0224 puntos VMAF. El tiempo acumulado de los hilos en PD1 pasó de 126,65 s a 148,51 s. En los diez fotogramas de capa base, el tiempo de decisión de modo sin actividad simultánea de otras imágenes en las etapas registradas pasó de 5,20 a 13,06 s. Esa diferencia equivale al 52 % del aumento de duración total. Conviene que la GPU seleccione directamente el tamaño en las regiones de mayor confianza y limitar las comparaciones adicionales en la capa base.
+
+Con root5 el uso global del dispositivo fue del 6,44 % en promedio, con un pico del 52 % y 528 MiB máximos observados. La marca de tiempo de las operaciones de GPU sumó 4,60 s en 6.092 envíos. La CPU sigue participando en las decisiones de modo y la codificación final. Se comprobó por SHA-256 que CPU y root5 reprodujeron, cada uno, sus respectivas salidas en 3.29, 3.31 y 3.32. El cociente entre tiempos acumulados fue 2,057× en esta escena. El exceso del 10,09 % y la pérdida de 1,0212 puntos dejan a root5 fuera del objetivo conjunto. Ninguna de estas variantes supera los tres umbrales a la vez.
+
+AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Se verificaron en cada una 10 bits, CICP 9/16/9, rango limitado y los metadatos de la pantalla de masterización HDR10.

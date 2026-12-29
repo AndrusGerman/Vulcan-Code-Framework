@@ -299,7 +299,7 @@ int main(){
             previousRayCount=excluded;
             std::printf("Ray policy %u checked %u excluded %u\n",policy,rayCols*rayRows,excluded);
         }
-        for(unsigned policy:{6u,8u,10u,12u}){
+        for(unsigned policy:{6u,8u,10u,12u,14u,16u,18u}){
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
             false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true,false,0,nullptr,policy);
         const unsigned firstRoot=tc+15*nt,cols128=(tw+127)/128,rows128=(th+127)/128;

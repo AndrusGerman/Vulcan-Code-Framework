@@ -1019,11 +1019,18 @@ void seedTrees(){
         bool split=hard || (p.tree==26u ? best>children+2400u+children/4u :
                                best>children+768u+children/12u || peak>20u);
         bool merge=!split && peak<=6u && best<=10240u && best<=children+512u;
+        uint expand=0u,shrink=0u;
         if(p.tree==28u){
             hard=peak>4608u || spread>12288u;
             split=hard || peak>2560u || best>children+1024u+children/8u;
             merge=!split && peak<=1280u && best<=6144u && best<=children+384u;
-            if(p.txMode!=0u){
+            if(p.txMode>=4u){
+                // Keep the original proposal and signal selected sibling
+                // groups where PD1 should test a neighbouring depth.
+                bool richNode=split && detailed>=2u;
+                expand=uint(richNode && p.txMode!=5u && combined>=12288u);
+                shrink=uint(richNode && p.txMode!=4u && peak>4608u);
+            }else if(p.txMode!=0u){
                 // A large inter error alone is weak evidence of texture.
                 // Allow large spatially predictable blocks across MV changes.
                 bool broad=p.txMode==2u;
@@ -1036,22 +1043,24 @@ void seedTrees(){
                 id=0u;
             }
         }
-        sad8[i]=uint(split)|(uint(merge)<<1)|(uint(hard)<<2);
+        sad8[i]=uint(split)|(uint(merge)<<1)|(uint(hard)<<2)|(expand<<3)|(shrink<<4);
         sad8[128u+i]=id;
     }
     barrier();
     if(k!=0u || n>=count)return;
     uint word=0u;
     if(full){
-        uint mask=0u,weak=0u;
+        uint mask=0u,weak=0u,extra=0u;
         bool root=true;
         for(uint j=0u;j<4u;j++){
             uint flags=sad8[i+j];
             mask|=(flags&1u)<<j;
-            weak+=flags>>2;
+            weak+=(flags>>2)&1u;
+            extra|=((flags>>3)&1u)<<(12u+j);
+            extra|=((flags>>4)&1u)<<(16u+j);
             if((flags&2u)==0u || sad8[128u+i+j]!=sad8[128u+i])root=false;
         }
-        word=0xd4000000u|(weak<<8)|(root?16u:mask);
+        word=0xd4000000u|extra|(weak<<8)|(root?16u:mask);
     }
     outData[(p.tree==28u?p.slots:base+11u*tiles)+n]=word;
 }

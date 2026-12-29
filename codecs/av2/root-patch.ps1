@@ -1,5 +1,33 @@
 param([string]$AV2)
 $p="$AV2/Source/Lib/Codec/enc_dec_process.c"
+Update-Source $p '        Pd0Info* unit=ctx->pd0_info+(y/4)*MAX_MIB_SIZE+x/4;' @'
+        if(size==32 && seed->policy>=13){
+            const unsigned word=seed->roots[(y/128)*2+x/128];
+            const unsigned bit=(x/64%2)+2*(y/64%2);
+            info.refine_up=(word>>(12+bit))&1u;
+            info.refine_down=(word>>(16+bit))&1u;
+        }
+        Pd0Info* unit=ctx->pd0_info+(y/4)*MAX_MIB_SIZE+x/4;
+'@
+Update-Source $p '        if((word&~0x71fu)!=0xd4000000u || ((word&16u)&&(word&15u)) || ((word>>8)&7u)>4)return false;' @'
+        const unsigned fields=mode>=13?0xff71fu:0x71fu;
+        const unsigned up=(word>>12)&15u,down=(word>>16)&15u;
+        if((word&~fields)!=0xd4000000u || ((word&16u)&&(word&15u)) || ((word>>8)&7u)>4 ||
+           ((up|down)&~word) || ((mode==13||mode==14)&&down) || ((mode==15||mode==16)&&up))return false;
+'@
+Update-Source $p '    seed->accepted=1;
+    if(!(mode&1u))return false;' @'
+    seed->accepted=1;
+    if(mode>=13){
+        unsigned up=0,down=0;
+        for(unsigned i=0;i<4;i++)for(unsigned j=0;j<4;j++){
+            up+=(seed->roots[i]>>(12+j))&1u;
+            down+=(seed->roots[i]>>(16+j))&1u;
+        }
+        vkcf_root_refines(p->scs->static_config.vkcf_session,p->temporal_layer_index,up,down);
+    }
+    if(!(mode&1u))return false;
+'@
 Update-Source $p '       p->is_highest_layer || !p->temporal_layer_index || (side!=128 && side!=256) ||' @'
        p->is_highest_layer || (side!=128 && side!=256) ||
 '@
