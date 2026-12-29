@@ -6,7 +6,7 @@ layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
 layout(set=0,binding=1,std430) buffer Out { uint outData[]; };
 layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence;} p;
 shared uint winner;
-shared uint sad8[10*64];
+shared uint sad8[10*64],sad16[10*16],sad32[10*4],sad64[10];
 
 int load8(uint offset,ivec2 xy){
     ivec2 coord=clamp(xy,ivec2(0),ivec2(p.w,p.h)-1);
@@ -14,13 +14,30 @@ int load8(uint offset,ivec2 xy){
     return int(src[offset+(idx>>2)]>>((idx&3)*8))&255;
 }
 ivec2 offsetXY(uint i,int n){return ivec2(int(i)%n,int(i)/n)-n/2;}
-uint test(uint ref,ivec2 origin,ivec2 mv,int step){
-    uint sum=uint(2*(abs(mv.x)+abs(mv.y)));
-    for(int y=0;y<64;y+=step)for(int x=0;x<64;x+=step){
-        ivec2 xy=origin+ivec2(x,y);
-        sum+=uint(abs(load8(p.base,xy)-load8(ref,xy+mv)));
+// makePairs and the search are disjoint dispatches. Alias their scratch
+// storage to stay within 16 KiB of workgroup memory on Vulkan 1.1.
+shared int pairPixels[98*25];
+int sampleRef(ivec2 xy){
+    uint x=uint(xy.x+20),y=uint(xy.y+19);
+    return int(uint(pairPixels[25*y+(x>>2)])>>((x&3)*8))&255;
+}
+int sampleSource(ivec2 xy){
+    uint idx=uint(xy.y)*p.w+uint(xy.x);
+    return int(src[p.base+(idx>>2)]>>((idx&3)*8))&255;
+}
+// Offsets [-19,15] over the 64x64 tile need samples [-19,78].
+// Plane width is a multiple of four. Aligned words crossing a horizontal
+// boundary are entirely outside, so replicate one edge byte four times.
+void preload(uint lane,uint ref,ivec2 origin){
+    for(uint i=lane;i<98*25;i+=128u){
+        int x=origin.x+int(i%25)*4-20;
+        int y=clamp(origin.y+int(i/25)-19,0,int(p.h)-1);
+        int pos=clamp(x,0,int(p.w)-1);
+        uint v=src[ref+(uint(y)*p.w+uint(pos))/4u];
+        if(x<0)v=(v&255u)*0x01010101u;
+        if(x>=int(p.w))v=(v>>24)*0x01010101u;
+        pairPixels[i]=int(v);
     }
-    return sum;
 }
 ivec2 morton(uint i){
     uint x=(i&1)|((i>>1)&2)|((i>>2)&4);
@@ -213,7 +230,6 @@ void makeTree(){
 // 128 invocations load 256 source samples plus seven predictions once.
 // All N + N*(N-1)/2 costs use exactly those samples. The input vectors
 // and the output proposal reside in disjoint sections of the ME table.
-shared int pairPixels[8*256];
 shared uint pairPartial[112];
 // Order is V, H, 45, 135, 113, 157, 203, 67 degrees. Normalize every
 // finite difference to a two-pixel step (fixed point, eight fractional bits).
@@ -479,6 +495,11 @@ void budget(){
         outData[base+cells+9u*tiles]=0xb1000000u|(confidence<<12)|offsets;
     }
 }
+uint sadFour(uint a,uint b){
+    uint d=0u;
+    for(int k=0;k<4;k++)d+=uint(abs(int((a>>(8*k))&255u)-int((b>>(8*k))&255u)));
+    return d;
+}
 void main(){
     if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
     if((p.tree>=4 && p.tree<=10)||p.tree==18u||p.tree==19u){makePairs();return;}
@@ -486,37 +507,89 @@ void main(){
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;
     uint ref=p.base+((p.slots>>(4*gl_WorkGroupID.z))&15)*p.plane;
+    preload(lane,ref,origin);
     if(lane==0)winner=0xffffffffu;
     barrier();
-    if(lane<64)atomicMin(winner,(test(ref,origin,4*offsetXY(lane,8),8)<<6)|(lane^36));
+    // Stripes of four sampled rows share the SAD; preserve
+    // the original Manhattan penalty and tie ordering once per vector.
+    uint id=lane&63u;
+    ivec2 mv0=4*offsetXY(id,8);
+    uint cost=0;
+    for(int y=int(lane/64)*32;y<int(lane/64)*32+32;y+=8)for(int x=0;x<64;x+=8){
+        ivec2 xy=origin+ivec2(x,y);
+        cost+=uint(abs(sampleSource(xy)-sampleRef(xy-origin+mv0)));
+    }
+    totals[lane]=cost;
+    barrier();
+    if(lane<64)atomicMin(winner,((cost+totals[lane+64]+uint(2*(abs(mv0.x)+abs(mv0.y))))<<6)|(lane^36));
     barrier();
     ivec2 coarse=4*offsetXY((winner&63)^36,8);
     barrier();
     if(lane==0)winner=0xffffffffu;
+    id=lane&31u;
+    ivec2 mv1=coarse+offsetXY(id,5);
+    cost=0;
+    if(id<25u){
+        for(int y=int(lane/32)*16;y<int(lane/32)*16+16;y+=4)for(int x=0;x<64;x+=4){
+            ivec2 xy=origin+ivec2(x,y);
+            cost+=uint(abs(sampleSource(xy)-sampleRef(xy-origin+mv1)));
+        }
+    }
+    totals[lane]=cost;
     barrier();
-    if(lane<25)atomicMin(winner,(test(ref,origin,coarse+offsetXY(lane,5),4)<<5)|(lane^12));
+    if(lane<25)atomicMin(winner,((cost+totals[lane+32]+totals[lane+64]+totals[lane+96]+uint(2*(abs(mv1.x)+abs(mv1.y))))<<5)|(lane^12));
     barrier();
     ivec2 center=coarse+offsetXY((winner&31)^12,5);
-    // Morton order makes all 8x8 children of any square contiguous.
-    ivec2 corner=origin+8*morton(lane&63);
+    // One lane scores a full 8x8 square for each of five candidates.
+    // Four adjacent bytes come from at most two words in the shared window.
+    ivec2 corner=8*morton(lane&63);
+    uint row0=((uint(origin.y+corner.y)*p.w)+uint(origin.x+corner.x))/4u;
     for(uint k=lane/64;k<10;k+=2){
-        ivec2 mv=candidate(center,k);
+        ivec2 pos=corner+candidate(center,k)+ivec2(20,19);
+        uint offset=uint(pos.y)*25u+uint(pos.x)/4u;
+        uint shift=(uint(pos.x)&3u)*8u;
         uint value=0;
-        for(int y=0;y<8;y++)for(int x=0;x<8;x++){
-            ivec2 xy=corner+ivec2(x,y);
-            value+=uint(abs(load8(p.base,xy)-load8(ref,xy+mv)));
+        for(uint y=0u;y<8u;y++){
+            uint first=offset+25u*y;
+            uint mid=uint(pairPixels[first+1]);
+            uint a=uint(pairPixels[first])>>shift;
+            uint b=mid>>shift;
+            if(shift!=0u){
+                a|=mid<<(32u-shift);
+                b|=uint(pairPixels[first+2])<<(32u-shift);
+            }
+            uint row=p.base+row0+y*(p.w/4u);
+            value+=sadFour(src[row],a)+sadFour(src[row+1],b);
         }
         sad8[64*k+(lane&63)]=value;
     }
     barrier();
-    if(lane>=85)return;
-    uint count=lane==0?64:lane<5?16:lane<21?4:1;
-    uint first=lane==0?0:lane<5?lane-1:lane<21?lane-5:lane-21;
+    // Morton children are contiguous. Reuse each four-way subtotal in
+    // the next level; lanes 0..9 own one complete 64x64 candidate each.
+    for(uint i=lane;i<160u;i+=128u){
+        uint j=4u*i;
+        sad16[i]=sad8[j]+sad8[j+1]+sad8[j+2]+sad8[j+3];
+    }
+    barrier();
+    if(lane<40u){
+        uint j=4u*lane;
+        sad32[lane]=sad16[j]+sad16[j+1]+sad16[j+2]+sad16[j+3];
+    }
+    barrier();
+    if(lane<10u){
+        uint j=4u*lane;
+        sad64[lane]=((sad32[j]+sad32[j+1]+sad32[j+2]+sad32[j+3])<<4)|lane;
+    }
+    barrier();
+    if(lane>=85u)return;
     uint score=0xffffffffu;
-    for(uint k=0;k<10;k++){
-        uint cost=0;
-        for(uint j=0;j<count;j++)cost+=sad8[64*k+first*count+j];
-        score=min(score,(cost<<4)|k);
+    for(uint k=0;k<10u;k++){
+        uint v;
+        if(lane>=21u)v=(sad8[64*k+lane-21u]<<4)|k;
+        else if(lane>=5u)v=(sad16[16*k+lane-5u]<<4)|k;
+        else if(lane>=1u)v=(sad32[4*k+lane-1u]<<4)|k;
+        else v=sad64[k];
+        score=min(score,v);
     }
     ivec2 mv=candidate(center,score&15);
     uint tile=gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x;

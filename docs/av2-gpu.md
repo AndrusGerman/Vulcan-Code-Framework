@@ -657,3 +657,22 @@ El primer grupo se interrumpió con 3838 MiB disponibles de los 3900 MiB de comp
 El parámetro opcional -MemoryWaitSeconds permite esperar hasta 3600 segundos a que se cumplan ambos umbrales. Por defecto la espera es cero. Se registra admissionMs antes de iniciar telemetría y se mantienen la comprobación final de memoria y las exclusiones de series incompletas. El control negativo con un umbral imposible de 1 TiB se detuvo sin iniciar el codificador con dos plazos, 0 y 2 segundos. Las esperas registradas fueron 0 y 2002 ms.
 
 En loop276 se usó el mismo clip reducido con 40 s de plazo y 4300 MiB de compromiso libre mínimo. Pasaron la comprobación temporal y la decodificación HDR10 de los tres archivos. Los tiempos previos fueron 10, 1 y 0 ms. El control CPU tardó 21,312 s. Con cohere1 sin ajuste de presupuesto se midieron 15,227 s, 1,400×, +5,75 % de tamaño y −1,151 VMAF. Al mantener en SVT la primera decisión de partición mediante review1 con presupuesto 5 se obtuvieron 14,159 s, 1,505×, +1,17 % y −1,046 VMAF. Ningún perfil cumple el conjunto de objetivos. La variación del control CPU entre series requiere cautela al comparar velocidades.
+
+## 2.77. Búsqueda entera y reducción SAD en Vulkan
+
+Se ensayaron once variantes de av2_open_me.comp respecto al shader de b421579. Se seleccionó la novena. Para los 64 vectores gruesos trabajan dos hilos por vector y para los 25 siguientes trabajan cuatro. La ventana compartida de referencia almacena 98 filas de 25 palabras. Se extienden los bordes por repetición. Cada hilo cuenta cuatro muestras por palabra para la búsqueda final y las sumas de cuatro hijos se reutilizan en los niveles de 16, 32 y 64. La memoria de la ventana también sirve para el análisis de pares, en un despacho distinto. Los arreglos compartidos suman 3776 palabras de 32 bits, 15 104 bytes. Se mantienen las reglas de desempate, el formato de 85 registros y el número de envíos.
+
+El banco av2_open_me_bench recibe las rutas de dos o más SPIR-V locales compilados con glslc --target-env=vulkan1.1 -O. La opción --luma8 lee ocho planos consecutivos UHD de luminancia de ocho bits por entrada estándar. Se usa el cuarto como imagen actual. Las seis ventanas se extrajeron de tip96 y action96 con FFmpeg, extractplanes=y y escala de rango completo sin tramado. Por ventana se compara la tabla completa de 1 178 100 registros y sus mapas de decisiones en 14 repeticiones con orden alternado, incluidas dos de calentamiento. Se contrastan también 19 040 registros de la referencia con el cálculo C++ por ventana. Los tiempos son medianas en ms de las doce repeticiones medidas. La llamada incluye preparación de la entrada con referencias calientes, envío, espera y lectura de resultados. Se excluyen la decodificación, la validación y el resto del codificador.
+
+| Fragmento | Posición solicitada | GPU anterior | GPU nueva | Llamada anterior | Llamada nueva |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tip96 | 0 | 3,5462 | 2,0110 | 8,7731 | 7,4726 |
+| tip96 | 44 | 3,5392 | 1,9147 | 8,2826 | 6,6734 |
+| tip96 | 88 | 3,4416 | 1,8793 | 7,7058 | 6,2346 |
+| action96 | 0 | 3,4797 | 1,9687 | 8,7652 | 7,3410 |
+| action96 | 44 | 3,3769 | 1,9331 | 8,0206 | 6,3396 |
+| action96 | 88 | 3,3652 | 1,8907 | 7,9166 | 6,4551 |
+
+Media de medianas en RTX 5070 Laptop con siete referencias. El tiempo de GPU pasó de 3,458 a 1,933 ms (−44,1 %) y la llamada completa de 8,244 a 6,753 ms (−18,1 %). Las seis ventanas coincidieron. Se verificaron los límites −19 y +15 en una única región de 64, las cuatro alineaciones de bytes, el SAD máximo y los empates. Pasaron las 14 pruebas CTest, la validación de sincronización Vulkan en av2_coherence_test y spirv-val.
+
+En loop277 se repitieron los tres perfiles de loop276. Los tres vídeos coinciden byte por byte con sus respectivos controles. El total de GPU en OpenME para 95 imágenes pasó de 110,74 a 62,52 ms en cohere1 y de 105,12 a 59,61 ms en review1 con presupuesto 5. La duración de CPU base varió de 21,312 a 29,856 s entre series. La medición nueva del último perfil fue 19,569 s, 1,526×, +1,17 % de bytes y −1,046 VMAF en 1920×1088. No permite inferir una ventaja total de la optimización en UHD. En el par 4K anterior, OpenME acumuló 339 ms de GPU durante 50,323 s de codificación, lo cual limita el ahorro directo posible de este cambio.

@@ -36,5 +36,32 @@ int main(){
             }
         }
     }
+    // Force coarse, fine and final searches toward opposite extremes.
+    // A single 64x64 plane touches every apron and has a padded CPU pitch.
+    av2::OpenMe edge(gpu);
+    constexpr int n=64,stride=76;
+    uint8_t source[n*stride]{},target[n*stride]{};
+    for(auto& px:target)px=uint8_t(rng());
+    VkcfMePlane pair[]={{source,stride,10},{target,stride,11}};
+    for(int dy:{-19,15})for(int dx:{-19,-18,-17,-16,12,13,14,15}){
+        for(int y=0;y<n;++y)for(int x=0;x<n;++x){
+            const bool coarse=!((x|y)&7),fine=!((x|y)&3);
+            auto shift=[&](int d){return std::clamp(d,coarse?-16:fine?-18:-19,coarse?12:fine?14:15);};
+            const int i=std::clamp(y+shift(dy),0,n-1)*stride+std::clamp(x+shift(dx),0,n-1);
+            source[y*stride+x]=target[i];
+        }
+        av2::MotionTable table(n,n,1);
+        edge.run(gpu,0,table,pair,n,n,true,0,nullptr,nullptr,false,false,false);
+        const uint32_t want=uint16_t(dx)|(uint32_t(dy)<<16);
+        if(edge.differences||av2::MotionTable::vectorBits(table.words[0])!=want){
+            std::fprintf(stderr,"edge %d,%d got %08x\n",dx,dy,av2::MotionTable::vectorBits(table.words[0]));
+            return 3;
+        }
+    }
+    std::fill_n(target,n*stride,255);
+    std::fill_n(source,n*stride,0);
+    av2::MotionTable limit(n,n,1);
+    edge.run(gpu,0,limit,pair,n,n,true,0,nullptr,nullptr,false,false,false);
+    if(edge.differences||edge.verified!=17*85||limit.words[0]!=64*64*255)return 4;
     return 0;
 }
