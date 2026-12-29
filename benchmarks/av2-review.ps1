@@ -280,7 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|root(?:[2468]|1[02468])|origin[12])$'){return "$($Matches[1])-margin7"}
+    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|root(?:[2468]|1[02468]|2[024])|origin[12])$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -470,8 +470,8 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
 }
 function Get-Av2BranchMode([string]$Mode){
     $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0;root=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-9]|1[0-8])$'){
-        $maxMode=if($Matches[2] -eq 'root'){18}elseif($Matches[2] -in 'phase','margin'){8}else{6}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-9]|1[0-9]|2[0-4])$'){
+        $maxMode=if($Matches[2] -eq 'root'){24}elseif($Matches[2] -in 'phase','margin'){8}else{6}
         if([int]$Matches[3] -gt $maxMode){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
@@ -843,7 +843,7 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
-function Assert-Av2Seed($Profile,[ValidateRange(0,18)][int]$Mode,[switch]$Spatial){
+function Assert-Av2Seed($Profile,[ValidateRange(0,24)][int]$Mode,[switch]$Spatial){
     if(!$Spatial -and $Mode -gt 6){throw 'Invalid seed policy'}
     $s=if($Spatial){$Profile.root_gpu}else{$Profile.seed_gpu}
     if($Spatial -and $Mode -and ($Profile.stop_gpu.mode -ne 13 -or $Profile.margin_gpu.mode -ne 7 -or
@@ -864,9 +864,20 @@ function Assert-Av2Seed($Profile,[ValidateRange(0,18)][int]$Mode,[switch]$Spatia
        $s.checked -ne [int]($Mode%2 -eq 0)*$s.roots -or $s.errors -or $s.layers.Count -ne 8){
         throw 'Incomplete partition tree coverage'
     }
-    $total=$used=$tried=$layer=$up=$down=0
+    $total=$used=$tried=$layer=$up=$down=$rects=0
     foreach($l in $s.layers){
-        if($Mode -ge 13){
+        $pairs=0L
+        if($Mode -ge 19){
+            foreach($name in 'leaves64x32','leaves32x64'){
+                $n=$l.$name
+                if(($n -isnot [long] -and $n -isnot [int]) -or $n -lt 0 -or $n%2 -or $n -gt $l.cells/8){
+                    throw 'Invalid rectangular leaf pair'
+                }
+                $pairs+=$n
+            }
+            $rects+=$pairs
+        }elseif($null -ne $l.leaves64x32 -or $null -ne $l.leaves32x64){throw 'Unexpected rectangular proposal'}
+        if($Mode -ge 13 -and $Mode -le 18){
             foreach($name in 'expand64','shrink64'){
                 $n=$l.$name
                 if(($n -isnot [long] -and $n -isnot [int]) -or $n -lt 0 -or
@@ -882,7 +893,7 @@ function Assert-Av2Seed($Profile,[ValidateRange(0,18)][int]$Mode,[switch]$Spatia
         if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
            (!$Spatial -and $layer -lt (1+[int]($Mode -le 2)) -and $l.tried) -or $l.accepted -gt $l.tried -or
            $l.used -ne ($Mode%2)*$l.accepted -or $l.cells -lt 64L*$l.accepted -or $l.cells -gt 256L*$l.accepted -or
-           ($l.cells-64L*$l.accepted)%192 -or $l.cells -ne 4L*$l.leaves32+16L*$l.leaves64+64L*$l.leaves128 -or
+           ($l.cells-64L*$l.accepted)%192 -or $l.cells -ne 4L*$l.leaves32+16L*$l.leaves64+64L*$l.leaves128+8L*$pairs -or
            $l.leaves32%4 -or $l.matches -gt $l.cells -or (!$l.accepted -and $ms) -or
            ($Mode%2 -and ($ms -or $l.matches))){throw 'Invalid partition outcome'}
         $total+=$l.accepted
@@ -890,7 +901,8 @@ function Assert-Av2Seed($Profile,[ValidateRange(0,18)][int]$Mode,[switch]$Spatia
         $tried+=$l.tried
         ++$layer
     }
-    if($Mode -ge 13 -and (([bool]$up -ne ($Mode -notin 15,16)) -or
+    if($Mode -ge 19 -and !$rects){throw 'No rectangular pairs'}
+    if($Mode -ge 13 -and $Mode -le 18 -and (([bool]$up -ne ($Mode -notin 15,16)) -or
         ([bool]$down -ne ($Mode -ge 15)))){throw 'Missing or unexpected refinement direction'}
     if(!$total -or $used -gt $Profile.field.pd0_replaced -or $tried-$used -gt $Profile.pd0.calls){
         throw 'No consistent PD0 opportunities'

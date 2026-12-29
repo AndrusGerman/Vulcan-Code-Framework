@@ -211,7 +211,7 @@ VKCF_ME unsigned vkcf_tx_policy(void*);
 VKCF_ME void vkcf_tx_result(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_root_policy(void*);
 VKCF_ME void vkcf_root_refines(void*,unsigned,unsigned,unsigned);
-VKCF_ME void vkcf_root_histogram(void*,unsigned,const unsigned (*)[9]);
+VKCF_ME void vkcf_root_histogram(void*,unsigned,const unsigned (*)[11]);
 VKCF_ME unsigned vkcf_seed_policy(void*);
 VKCF_ME void vkcf_seed_record(void*,unsigned,unsigned,unsigned,const unsigned*,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_finish_policy(void*);

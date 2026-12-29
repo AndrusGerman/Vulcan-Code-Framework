@@ -5,17 +5,20 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-review.ps1"
 $p=Get-Content -Raw -LiteralPath $Profile |ConvertFrom-Json
 $s=$p.root_gpu
-if($s.mode -notin 2,4,6,8,10,12,14,16,18){throw 'An audited Vulkan tree profile is required'}
+if($s.mode -notin 2,4,6,8,10,12,14,16,18,20,22,24){throw 'An audited Vulkan tree profile is required'}
 Assert-Av2Seed $p $s.mode -Spatial
 $rows=@{}
+$shapes=if($s.mode -ge 19){5}else{3}
+$columns=if($shapes -eq 5){11}else{9}
 foreach($layer in 0..7){
     $l=$s.layers[$layer]
-    if($l.sizes.Count -ne 48){throw 'Missing partition histograms'}
+    if($l.sizes.Count -ne 16*$shapes){throw 'Missing partition histograms'}
     $expected=@((4L*$l.leaves32),(16L*$l.leaves64),(64L*$l.leaves128))
+    if($shapes -eq 5){$expected+=@((8L*$l.leaves64x32),(8L*$l.leaves32x64))}
     $equalSizes=0L
-    foreach($bin in 0..47){
+    foreach($bin in 0..(16*$shapes-1)){
         $v=$l.sizes[$bin]
-        if($v.Count -ne 9){throw 'Malformed partition counts'}
+        if($v.Count -ne $columns){throw 'Malformed partition counts'}
         foreach($n in $v){
             if(($n -isnot [long] -and $n -isnot [int]) -or $n -lt 0 -or $n -gt $l.cells){throw 'Invalid count'}
         }
@@ -24,7 +27,8 @@ foreach($layer in 0..7){
         foreach($j in 0..5){$total+=$v[$j]}
         if($v[6] -or $v[7] -gt $total -or $v[8] -gt $total){throw 'Invalid PD0 samples'}
         $expected[$size]-=$total
-        $equalSizes+=$v[1+$size]
+        if($shapes -eq 5 -and $v[9]+$v[10] -gt $v[5]){throw 'Invalid rectangle counts'}
+        $equalSizes+=$v[@(1,2,3,9,10)[$size]]
         if(!$total){continue}
         $key=switch($Group){
             layer {$layer}
@@ -32,14 +36,14 @@ foreach($layer in 0..7){
             texture {$bin -band 3}
             all {0}
         }
-        $idx=$key*3+$size
-        if(!$rows.ContainsKey($idx)){$rows[$idx]=[long[]]::new(9)}
-        foreach($j in 0..8){$rows[$idx][$j]+=$v[$j]}
+        $idx=$key*$shapes+$size
+        if(!$rows.ContainsKey($idx)){$rows[$idx]=[long[]]::new(11)}
+        foreach($j in 0..($columns-1)){$rows[$idx][$j]+=$v[$j]}
     }
     if($equalSizes -ne $l.matches -or ($expected -ne 0)){throw 'Histogram does not match SVT and GPU decisions'}
 }
 foreach($idx in $rows.Keys|Sort-Object){
     $v=$rows[$idx]
-    [pscustomobject]@{group=[int][math]::Floor($idx/3);gpu=32 -shl ($idx%3);small=$v[0];s32=$v[1];s64=$v[2];
-        s128=$v[3];s256=$v[4];rect=$v[5];up=$v[7];down=$v[8]}
+    [pscustomobject]@{group=[int][math]::Floor($idx/$shapes);gpu=@(32,64,128,'64x32','32x64')[$idx%$shapes];small=$v[0];s32=$v[1];s64=$v[2];
+        s128=$v[3];s256=$v[4];rect=$v[5];up=$v[7];down=$v[8];wide=if($shapes -eq 5){$v[9]};tall=if($shapes -eq 5){$v[10]}}
 }

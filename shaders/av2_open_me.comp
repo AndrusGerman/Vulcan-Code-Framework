@@ -979,6 +979,14 @@ uint sadFour(uint a,uint b){
 }
 // One lane per 64x64 node. A quartet builds a 128x128 subtree.
 // Read only completed PA tables and variance estimates, never SVT state.
+// Cost of giving two adjacent quadrants one motion vector. Each pair
+// can choose its own reference. Penalize disagreement in integer pixels.
+uint rectPenalty(uint a,uint b,uint minimum){
+    ivec2 u=ivec2(int(a<<6)>>26,int(a)>>26);
+    ivec2 v=ivec2(int(b<<6)>>26,int(b)>>26);
+    ivec2 d=abs(u-v);
+    return (a&0xfffffu)+(b&0xfffffu)-minimum+min(4096u,384u*uint(d.x+d.y));
+}
 void seedTrees(){
     uint i=gl_LocalInvocationIndex,n=gl_GlobalInvocationID.x/4u,k=i&3u;
     uint nx=p.w/64u,ny=p.h/64u,stride=(p.w+63u)/64u,tiles=stride*((p.h+63u)/64u);
@@ -1024,7 +1032,23 @@ void seedTrees(){
             hard=peak>4608u || spread>12288u;
             split=hard || peak>2560u || best>children+1024u+children/8u;
             merge=!split && peak<=1280u && best<=6144u && best<=children+384u;
-            if(p.txMode>=4u){
+            if(p.txMode>=7u && split){
+                // Pairs 01/23 form wide leaves, 02/13 tall ones.
+                uvec4 regret=uvec4(0xffffffffu);
+                for(uint r=0u;r<p.refs;r++){
+                    uint at=addr+85u*r+1u;
+                    uvec4 m=uvec4(outData[at],outData[at+1u],outData[at+2u],outData[at+3u]);
+                    regret=min(regret,uvec4(rectPenalty(m.x,m.y,sub.x+sub.y),rectPenalty(m.z,m.w,sub.z+sub.w),
+                                             rectPenalty(m.x,m.z,sub.x+sub.z),rectPenalty(m.y,m.w,sub.y+sub.w)));
+                }
+                uint rowCost=regret.x+regret.y,colCost=regret.z+regret.w;
+                uint limit=p.txMode==7u?512u:p.txMode==8u?1536u:3072u;
+                uint gap=p.txMode==7u?256u:p.txMode==8u?96u:0u;
+                if(min(rowCost,colCost)<=limit && max(rowCost,colCost)>min(rowCost,colCost)+gap){
+                    expand=uint(rowCost<colCost);
+                    shrink=uint(colCost<rowCost);
+                }
+            }else if(p.txMode>=4u){
                 // Keep the original proposal and signal selected sibling
                 // groups where PD1 should test a neighbouring depth.
                 bool richNode=split && detailed>=2u;

@@ -442,13 +442,14 @@ struct Session {
         char v[3]{};
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_ROOT",v,3);
         if(n==1&&v[0]>='1'&&v[0]<='9')return unsigned(v[0]-'0');
-        return n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='8'?10u+unsigned(v[1]-'0'):0u;
+        if(n!=2||v[1]<'0'||v[1]>'9')return 0u;
+        return v[0]=='1'?10u+unsigned(v[1]-'0'):v[0]=='2'&&v[1]<='4'?20u+unsigned(v[1]-'0'):0u;
     }();
     unsigned rootPolicy()const{
         return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
     }
     struct SeedLayer {
-        Counter counts[48][9]{},expand{0},shrink{0};
+        Counter counts[80][11]{},expand{0},shrink{0};
         Counter tried{0},accepted{0},used{0},small{0},medium{0},large{0},cells{0},matches{0},ns{0};
     } seedLayers[8]{};
     uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
@@ -823,16 +824,26 @@ struct Session {
             if(rootPolicy()>=13){
                 for(unsigned layer=0;layer<8;layer++){
                     auto& r=t["layers"][layer];
-                    r["expand64"]=seedLayers[layer].expand.load();
-                    r["shrink64"]=seedLayers[layer].shrink.load();
+                    auto& l=seedLayers[layer];
+                    if(rootPolicy()>=19){
+                        const auto wide=l.expand.load(),tall=l.shrink.load();
+                        r["leaves64x32"]=2*wide;
+                        r["leaves32x64"]=2*tall;
+                        r["leaves32"]=l.small.load()-4*(wide+tall);
+                    }else{
+                        r["expand64"]=l.expand.load();
+                        r["shrink64"]=l.shrink.load();
+                    }
                 }
             }
             if(rootPolicy()&&!(rootPolicy()&1)){
                 for(unsigned layer=0;layer<8;layer++){
                     auto& h=t["layers"][layer]["sizes"];
-                    for(auto& row:seedLayers[layer].counts){
-                        std::array<uint64_t,9> values{};
-                        for(unsigned i=0;i<9;i++)values[i]=row[i].load();
+                    const bool rect=rootPolicy()>=19;
+                    for(unsigned bin=0;bin<(rect?80u:48u);bin++){
+                        auto& row=seedLayers[layer].counts[bin];
+                        std::vector<uint64_t> values(rect?11:9);
+                        for(unsigned i=0;i<values.size();i++)values[i]=row[i].load();
                         h.push_back(values);
                     }
                 }
@@ -2999,10 +3010,10 @@ void vkcf_root_refines(void* opaque,unsigned layer,unsigned expand,unsigned shri
     s->seedLayers[layer].expand+=expand;
     s->seedLayers[layer].shrink+=shrink;
 }
-void vkcf_root_histogram(void* opaque,unsigned layer,const unsigned (*rows)[9]){
+void vkcf_root_histogram(void* opaque,unsigned layer,const unsigned (*rows)[11]){
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->rootPolicy()||(s->rootPolicy()&1)||layer>=8||!rows)return;
-    for(unsigned i=0;i<48;i++)for(unsigned j=0;j<9;j++){
+    for(unsigned i=0;i<80;i++)for(unsigned j=0;j<11;j++){
         if(rows[i][j])s->seedLayers[layer].counts[i][j]+=rows[i][j];
     }
 }

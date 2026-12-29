@@ -2583,3 +2583,33 @@ Las cuatro variantes sustituyeron 28.560 de 33.150 búsquedas iniciales y usaron
 Con root5 el uso global del dispositivo fue del 6,44 % en promedio, con un pico del 52 % y 528 MiB máximos observados. La marca de tiempo de las operaciones de GPU sumó 4,60 s en 6.092 envíos. La CPU sigue participando en las decisiones de modo y la codificación final. Se comprobó por SHA-256 que CPU y root5 reprodujeron, cada uno, sus respectivas salidas en 3.29, 3.31 y 3.32. El cociente entre tiempos acumulados fue 2,057× en esta escena. El exceso del 10,09 % y la pérdida de 1,0212 puntos dejan a root5 fuera del objetivo conjunto. Ninguna de estas variantes supera los tres umbrales a la vez.
 
 AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Se verificaron en cada una 10 bits, CICP 9/16/9, rango limitado y los metadatos de la pantalla de masterización HDR10.
+
+## 3.33 · Particiones rectangulares decididas por Vulkan
+
+Sobre los nodos de 64×64 que root5 partiría en cuatro, el shader considera dos rectángulos de 64×32 o dos de 32×64. Para cada pareja de cuadrantes calcula el exceso de SAD de usar la misma referencia frente a elegir dos referencias por separado. Le suma 384 por píxel de distancia Manhattan entre sus vectores enteros, hasta 4.096 de penalización. Cada pareja elige su propia referencia. Se suman los dos costes en cada orientación. Si la mejor opción tiene coste suficientemente bajo y ventaja suficiente sobre la otra, se propone esa orientación a PD1. Se conservan los cuadrados en empates. Se trata de una estimación a partir del preanálisis. SVT conserva sus restricciones de partición y las decisiones finales.
+
+Se reutilizan las dos máscaras de 3.32 en modos independientes, sin aumentar el tamaño del mapa ni agregar envíos para calcular estas propuestas. Se rechazan máscaras simultáneas en un mismo nodo. Los umbrales de coste y diferencia son 512 y 256 en root19, 1.536 y 96 en root21, 3.072 y 0 en root23. Las variantes pares auditan. El informe distingue el número de hojas de cada forma y comprueba la suma de áreas. Los recuentos por orientación de SVT son subconjuntos del total de rectángulos.
+
+### Corrección
+
+SwiftShader pasó la comparación con el cálculo escalar y la validación de sincronización en los dos órdenes de referencias. Las pruebas de perfiles rechazaron 576 casos inválidos y 15 histogramas alterados. La auditoría probe333-root24 de la RTX 5070 Laptop comprobó 121.380 árboles de 238 imágenes inter sin diferencias, con un máximo de 33,12 ms por lote. La secuencia conservó la huella de margin7.
+
+Sobre 1.885.440 celdas de 16×16, 544.144 propuestas coincidieron con la forma nativa. En las regiones donde Vulkan propuso 64×32, SVT eligió esa forma en 50.608 de 241.152 muestras. Para 32×64 coincidieron 4.720 de 213.872. En total SVT eligió 197.952 muestras de 64×32 y 19.832 de 32×64. Esa asimetría recomienda medir las dos orientaciones por separado en más contenido.
+
+### Segunda escena 4K
+
+loop333-scene240, una ronda por ruta, 240 imágenes HDR10 3840×2160, preset 5, CRF 132 y LP 0. API de fotogramas con arranque y vaciado incluidos, VMAF sobre SDR 1080p tras mapeo tonal y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 155,837 s | — | 1.801.234 | — | 96,534 | 53,638 dB |
+| root5 | 73,546 s | +111,89 % | 1.983.037 | 10,09 % | 95,513 | 52,816 dB |
+| root19 | 75,286 s | +106,99 % | 1.986.398 | 10,28 % | 95,456 | 52,789 dB |
+| root21 | 76,626 s | +103,37 % | 1.979.606 | 9,90 % | 95,408 | 52,735 dB |
+| root23 | 72,086 s | +116,18 % | 1.971.289 | 9,44 % | 95,443 | 52,746 dB |
+
+Las cuatro rutas híbridas sustituyeron 28.560 de 33.150 búsquedas iniciales. root23 propuso 30.144 hojas de 64×32 y 26.734 de 32×64. Frente a root5, el tiempo acumulado de PD1 entre hilos bajó de 123,07 a 119,37 s. Esta ejecución ahorró 1,46 s de reloj y 11.748 bytes, con una caída de 0,071 puntos VMAF. La GPU registró un 9,50 % de uso medio global, un pico del 42 % y 565 MiB de memoria máxima observada. Los 6.139 envíos sumaron 4,94 s de GPU.
+
+root23 perdió 1,0918 puntos VMAF frente a CPU y excedió en 79.994 bytes el máximo admitido. Las capas intermedias 1 a 4 sumaron 168.848 bytes de exceso. En la última capa, 83 de las 112 imágenes perdieron al menos un punto. Queda pendiente recuperar calidad y tamaño antes de la prueba repetida en dos escenas.
+
+AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Las cinco conservaron los 10 bits, el rango limitado, CICP 9/16/9 y los metadatos MDCV esperados.
