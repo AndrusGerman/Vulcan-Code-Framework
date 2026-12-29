@@ -884,3 +884,36 @@ El ensayo loop282-uhd usó tip96, preset 5, CRF 132, LP automático, CDEF en gru
 El perfil habitual redujo el tiempo en el 36,81 % y requeriría otros 11,405 s de ahorro para duplicar los fps de esta CPU. La RTX registró 3,75 % de uso medio con pico del 35 % en 104 muestras. Rank11 omitió 32 162 candidatos y tardó 1,393 s más. Registró 5,14 % medio y 50 % de pico en 109 muestras. Ambos perfiles llegaron a 448 MiB según la telemetría del dispositivo. El control CPU registró 0 % en las 36 de 95 muestras disponibles. Los tiempos GPU de la búsqueda abierta fueron 347,90 ms con TPL7 y 427,62 ms con rank11.
 
 El verificador independiente decodificó 96 imágenes por salida sin errores y confirmó CICP 9/16/9, rango limitado, 10 bits y un mensaje MDCV coincidente por vídeo. La validación de sincronización de Khronos y las 15 pruebas de CTest pasaron. Las pruebas de datos rechazaron 40 perfiles inconsistentes. El perfilador se consulta con benchmarks/av2-md.ps1 -Compound -Profile y las propuestas con benchmarks/av2-rank.ps1 -Profile. La opción experimental permanece desactivada. La ronda corta no demuestra 2× sostenido y no habilita la conversión completa.
+
+
+## 2.83. Sustitución de la búsqueda de refinamiento en SVT-AV2
+
+El shader av2_refinemv.comp recibe los dos planos de luma reconstruida de 10 bits del análisis TIP. El despacho comparte el envío y los búferes de entrada con TIP. Cada grupo usa 128 hilos para preparar dos ventanas de 24×24 y comparar los 24 desplazamientos simétricos de radio dos. La región de referencia se extiende tres muestras a la izquierda y arriba, cuatro a la derecha y abajo. En la búsqueda se comparan las filas alternas de 20×20 muestras. Se aplica el desplazamiento de dos bits al SAD de cada candidato antes de desempatar. El resultado ocupa una palabra por bloque de 16×16, con coste mínimo, primer y último índice. Al invertir las referencias se escoge el simétrico del último índice empatado.
+
+La integración en apply_mv_refinement conserva la decisión de salida anticipada, el coste del centro, la generación de predicciones, el tratamiento de croma y la selección posterior de SVT. El cálculo acelerado solo se acepta durante la predicción inter de 10 bits de un trabajador con un mapa válido del fotograma. Se exigen vectores enteros iguales en las dos referencias, posición alineada e interior, identidad de ambos planos, coincidencia de pasos de línea y de los píxeles de ambas ventanas completas. La posición de la tabla se invalida antes de reciclar cada imagen. Una vista local al hilo se instala mientras se ejecuta la predicción síncrona y se restaura al salir. Cada sesión posee la configuración, los contadores y su pipeline Vulkan.
+
+El selector VKCF_AV2_RMV está desactivado de serie. Funciona con TIP, reconstrucciones y estadísticas de referencia activadas en los perfiles dual y dual-flujo. En av2-loop.ps1 el sufijo -rmv2 calcula también el resultado de referencia en CPU y lo compara con la tabla de GPU, manteniendo la elección de CPU. El sufijo -rmv1 omite la búsqueda SIMD de 24 costes en cada coincidencia exacta. Ambas pruebas requieren el vídeo de control sin sufijo en la misma ronda, idéntico por SHA-256. Los ensayos de auditoría se excluyen de la aceptación de rendimiento.
+
+### Pruebas de corrección
+
+El ensayo sintético cubre ventanas planas, diferencias de 1023, empates, patrones desplazados, inversión de referencias, paso de línea con relleno, mapas truncados y un centinela de escritura. Se comprobaron ambas políticas. Pasaron las 15 pruebas CTest, las comprobaciones de sincronización de Khronos y spirv-val. tests/av2_refinemv.ps1 rechazó 78 perfiles alterados.
+
+En tip96 la primera auditoría comparó la ventana con cuatro píxeles de margen en todos los lados. Permitió 21 coincidencias. Después de aplicar la extensión asimétrica de SVT, la auditoría audit283b-uhd produjo la misma salida que la versión 2.82. Se comprobaron 6987 de 6987 búsquedas elegibles en 55 fotogramas con mapa, incluidas 1247 con orden invertido, sin diferencias de índice ni coste. El total de consultas en ese contexto fue 477 619. No se contabilizan las búsquedas de otras rutas ni las que terminaron en el centro antes de explorar vecinos.
+
+### Resultado 4K en modo de ahorro
+
+Se midió una ronda de 96 imágenes de tip96 en loop283-uhd, con LP automático, preset 5, CRF 132 y CDEF en grupos de 15 filas. Se usó VMAF tras mapeo de tonos a SDR de 1080p.
+
+| Ruta | Tiempo (s) | fps | Ventaja frente a CPU | Bytes | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU AVX-512 ICL | 106,179 | 0,904 | Referencia | 1 047 377 | 97,206 |
+| TPL7 | 56,341 | 1,704 | +88,46 % | 1 073 228 | 96,644 |
+| TPL7 con RMV1 | 63,788 | 1,505 | +66,46 % | 1 073 228 | 96,644 |
+
+La CPU tardó 86,449 s en la ronda anterior de la misma muestra. TPL7 pasó de 54,629 a 56,341 s. El mayor porcentaje frente a la CPU de esta ronda no demuestra una aceleración de TPL7. La conversión de la película completa queda pendiente de validar 2× de forma sostenida.
+
+RMV1 sustituyó efectivamente 6987 búsquedas de 24 candidatos. El vídeo resultante coincide por SHA-256 con TPL7 y con la auditoría. Tanto la salida CPU como la híbrida coinciden con los vídeos verificados en la versión 2.82, con CICP 9/16/9, rango limitado, 10 bits y MDCV de origen. La diferencia frente a CPU es de +2,47 % de tamaño y −0,562 VMAF.
+
+La GPU calculó 41 783 280 SAD de candidatos para 1 740 970 posiciones interiores, y la CPU evitó 167 688 cálculos. Eso equivale a un 0,40 % del trabajo anticipado. La cobertura de las consultas fue del 1,46 %. El tiempo acumulado de GPU en TIP pasó de 298,81 a 457,42 ms. Esta diferencia solo explica una parte del aumento de 7,45 s de tiempo total. La RTX registró 4,13 % medio y 43 % de pico en 108 muestras con TPL7, y 3,36 % medio y 45 % de pico en 124 con RMV1. El máximo de memoria registrado fue 448 MiB en ambos. Solo se obtuvieron 46 de 114 lecturas del control CPU, todas al 0 %.
+
+RMV1 se mantiene como opción experimental. Antes de calcular más posiciones interesa medir la distribución de vectores solicitados, su repetición y las causas de incompatibilidad. El script benchmarks/av2-refinemv.ps1 recibe los tres archivos IVF con -Baseline, -Audit y -Active y comprueba el vídeo, las dimensiones de la tabla y los recuentos de ambos modos.
