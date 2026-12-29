@@ -31,6 +31,7 @@ ivec2 candidate(ivec2 center,uint k){return k==0?ivec2(0):center+offsetXY(k-1,3)
 // Reuse the cost table before readback. Each group covers 128x128;
 // each quadrant is a 64x64 ME tile. Choose partitions by the actual gain
 // from letting children choose a different reference or displacement.
+shared uint coverage[4];
 shared uint tileCost[4],tileMv[4],children[4],worst[4];
 shared uint wants128,spatial[4],guidance[4];
 // Sample 16x16 regularly spaced pixels in each 64x64 region. Compare the
@@ -61,7 +62,7 @@ void makeTree(){
     bool valid=i<64 && coord.x<nx && coord.y<ny;
     uint addr=(coord.y*nx+coord.x)*p.refs*85;
     if(i<4){
-        children[i]=0;worst[i]=0;
+        children[i]=0;worst[i]=0;coverage[i]=0;
         spatial[i]=0;guidance[i]=0;
         tileCost[i]=0xffffffffu;tileMv[i]=0;
     }
@@ -96,7 +97,7 @@ void makeTree(){
                 uvec4 parts=uvec4(0);
                 for(uint j=0;j<4;j++)parts[j]=outData[ref+21+4*id+j]&0xfffffu;
                 uint child=parts.x+parts.y+parts.z+parts.w;
-                bool rapid=p.tree==12;
+                bool rapid=p.tree==12 || p.tree==16;
                 if(child<=err && 100*(err-child)<=(rapid?18u:9u)*err+(rapid?7200u:3200u)){
                     for(uint j=0;j<4;j++)if(parts[j]<=(rapid?896u:512u))votes|=1u<<j;
                     if(votes==15u && err<=(rapid?1664u:896u) &&
@@ -104,6 +105,10 @@ void makeTree(){
                     if(votes==31u && err<=(rapid?960u:512u) && (err<=128u||2*err<=intra))votes|=32u;
                 }
             }
+        }
+        if(p.tree>=15u){
+            // Three independent 5-bit counts per complete 64x64 region.
+            atomicAdd(coverage[q],uint((votes&15u)==15u)+32u*uint((votes&16u)!=0u)+1024u*uint((votes&32u)!=0u));
         }
         atomicAdd(children[q],err);
         atomicMax(worst[q],err);
@@ -134,6 +139,11 @@ void makeTree(){
     if(i>=64)return;
     uvec2 cell=coord*4+uvec2(c%4,c/4);
     if(cell.x>=pitch || cell.y>=(p.h+15)/16)return;
+    if(p.tree>=15u && c==0u){
+        uint stride=(p.w+63)/64,tiles=stride*((p.h+63)/64);
+        uint base=nx*ny*p.refs*85+pitch*((p.h+15)/16)+9u*tiles+1u;
+        outData[base+coord.y*stride+coord.x]=valid?0xc5000000u|coverage[q]:0u;
+    }
     uint size=16;
     if(valid){
         bool split=tileCost[q]>children[q]+(p.tree==1?2800:4800);

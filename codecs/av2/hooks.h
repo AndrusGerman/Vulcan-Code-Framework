@@ -90,6 +90,7 @@ typedef struct VkcfTfPic {
 VKCF_ME int vkcf_av2_temporal(void*,const VkcfTfPic*,unsigned,unsigned,unsigned,int,unsigned*,unsigned*);
 VKCF_ME int vkcf_av2_field(void*,const uint8_t*,uint32_t,uint32_t,uint32_t,uint64_t,uint32_t*,uint32_t);
 VKCF_ME void vkcf_av2_leaf(void*,unsigned);
+VKCF_ME unsigned vkcf_mosaic_pd0(void*,const uint32_t*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_av2_tree(void*,unsigned);
 VKCF_ME void vkcf_local_record(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_pair_stats(void*,unsigned,unsigned);

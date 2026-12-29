@@ -38,6 +38,10 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
+if($runMode -match '^(.+)-mosaic([13])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.mosaic_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched partition map'}
+}elseif($gpu.mosaic_gpu.mode){throw 'Missing partition map mode'}
 if($runMode -match '^(.+)-lr([13])$'){
     $runMode=$Matches[1]
     if([int]$gpu.lr_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched restoration policy'}
@@ -64,6 +68,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_MOSAIC=[int]$gpu.mosaic_gpu.mode
     VKCF_AV2_LR=[int]$gpu.lr_gpu.mode
     VKCF_AV2_ROWS=[int]$gpu.tip_rows.workers
     VKCF_AV2_ROWS_AUDIT=0
@@ -74,7 +79,7 @@ $settings=[ordered]@{
     VKCF_AV2_LOCAL=[int]$gpu.local_gpu.mode
     VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
 }
-if($settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+if($settings.VKCF_AV2_MOSAIC -in 2,4 -or $settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
     throw 'Select a direct GPU mode for calibration'
 }
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -97,6 +102,8 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
+       [int]$p.mosaic_gpu.mode -ne $settings.VKCF_AV2_MOSAIC -or $p.mosaic_gpu.differences -or
+       ($settings.VKCF_AV2_MOSAIC -and !$p.mosaic_gpu.used) -or
        [int]$p.lr_gpu.mode -ne $settings.VKCF_AV2_LR -or $p.lr_gpu.differences -or
        [int]$p.tip_rows.workers -ne $settings.VKCF_AV2_ROWS -or $p.tip_rows.audit -or $p.tip_rows.differences -or
        [int]$p.budget_gpu.mode -ne $settings.VKCF_AV2_BUDGET -or $p.budget_gpu.differences -or

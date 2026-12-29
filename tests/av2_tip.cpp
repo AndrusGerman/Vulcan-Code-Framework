@@ -160,7 +160,34 @@ static bool isolation(){
     const int closed=vkcf_me_close(active)|vkcf_me_close(bypass)|vkcf_me_close(cpu);
     return ok&&!closed;
 }
+static bool mosaicTest(unsigned mode){
+    const char opt[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
+    SetEnvironmentVariableA("VKCF_AV2_MOSAIC",opt);
+    void* s=vkcf_me_open(71,nullptr);
+    if(!s)return false;
+    std::array<uint32_t,512> map{};
+    for(unsigned i=0;i<16;i++){
+        map[144+i]=0xc5000000u+16+32*16+1024*16;
+        map[256+(i/4)*64+(i%4)*4]=0x30180;
+    }
+    auto decide=[&](unsigned layer){return vkcf_mosaic_pd0(s,map.data(),16,16,0,0,256,layer);};
+    bool ok=!decide(0)&&decide(1)==((mode&1)?65536:0);
+    ok&=!vkcf_mosaic_pd0(s,map.data(),16,16,64,0,256,2);
+    map[256+3*64+12]=64;
+    ok&=!decide(1)&&decide(2)==((mode&1)?0x18000:0);
+    map[159]=0xc5000000u+10+32*4;
+    ok&=decide(2)==(mode==3?0x18000:0);
+    map[159]=0;
+    ok&=!decide(2);
+    map[159]=0xc5000000u+16+32*12+1024*13;
+    ok&=!decide(2);
+    SetEnvironmentVariableA("VKCF_AV2_MOSAIC",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
+    return !vkcf_me_close(s)&&ok;
+}
 int main(){
+    for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
     if(!rowTest()||!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}

@@ -219,6 +219,13 @@ struct Session {
         return unsigned(v[0]-'0');
     }();
     Counter localCells{0},localChecked{0},localErrors{0},localStable{0},localInter{0},localClear{0};
+    const unsigned mosaicMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_MOSAIC",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    bool mosaic()const{return (mode==69||mode==71)&&(localMode&1u)&&mosaicMode;}
+    Counter mosaicTiles{0},mosaicWrong{0},mosaicTried{0},mosaicAccepted{0},mosaicLow{0},mosaicWeak{0};
     Counter localDropped[4]{};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
@@ -326,6 +333,9 @@ struct Session {
             {"disagree",lrDisagree.load()},{"sse",lrSse.load()},{"gain",lrGain.load()},{"local_gain",lrLocalGain.load()}};
         if(rowPool)j["tip_rows"]={{"workers",rowPool->size()},{"audit",rowAudit},{"time",rowTime.dump()},
             {"rows",rowCount.load()},{"samples",rowSamples.load()},{"differences",rowFailures.load()}};
+        if(mosaic())j["mosaic_gpu"]={{"mode",mosaicMode},{"checked",mosaicTiles.load()},{"differences",mosaicWrong.load()},
+            {"considered",mosaicTried.load()},{"proposed",mosaicAccepted.load()},{"low_layer",mosaicLow.load()},
+            {"weak_regions",mosaicWeak.load()},{"used",(mosaicMode&1u)?mosaicAccepted.load():0}};
         if(budgetMode)j["budget_gpu"]={{"mode",budgetMode},{"maps",budgetMaps.load()},
             {"checked",budgetChecks.load()},{"differences",budgetErrors.load()},{"eligible",budgetEligible.load()},
             {"changed",budgetChanged.load()},{"qindex_delta",budgetDelta.load()}};
@@ -1075,7 +1085,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u);
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic());
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -1091,6 +1101,22 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
             }
             if(audit){s->localChecked+=cells;s->checks+=cells;s->localErrors+=wrong;s->errors+=wrong;}
             s->localCells+=cells;s->localStable+=stable;s->localInter+=inter;s->localClear+=clear;
+            const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+            if(s->mosaic()&&cells>10*tiles){
+                unsigned diffCount=0;
+                for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                    unsigned v=0;
+                    if(x<w/64&&y<h/64){
+                        v=0xc5000000u;
+                        for(unsigned r=0;r<4;r++)for(unsigned c=0;c<4;c++){
+                            const unsigned flags=map[cells+(y*4+r)*pitch+x*4+c]>>10;
+                            v+=unsigned((flags&15u)==15u)+32u*((flags>>4)&1u)+1024u*((flags>>5)&1u);
+                        }
+                    }
+                    diffCount+=v!=map[9*tiles+y*nx+x];
+                }
+                s->mosaicTiles+=tiles;s->mosaicWrong+=diffCount;s->errors+=diffCount;s->checks+=tiles;
+            }
             if(s->budgetMode&&!audit&&cells>9*((w+63)/64)*((h+63)/64)){
                 ++s->budgetMaps;
                 const unsigned confidence=unsigned(50ull*(inter+clear)/cells);
@@ -1396,6 +1422,39 @@ void vkcf_av2_admitted(void* opaque,unsigned weak,unsigned stationary,uint64_t p
     if(weak)s.weakRejected.fetch_add(weak,std::memory_order_relaxed);
     if(stationary)s.stationaryRejected.fetch_add(stationary,std::memory_order_relaxed);
     if(pixels)s.rankPixels.fetch_add(pixels,std::memory_order_relaxed);
+}
+// Only invoked on superblocks which would otherwise run the complete PD0.
+// Bit 16 authorizes the map. The low bits flag 64x64 regions to refine.
+unsigned vkcf_mosaic_pd0(void* opaque,const uint32_t* map,unsigned pitch,unsigned rows,
+                         unsigned x,unsigned y,unsigned side,unsigned layer){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->mosaic()||s->failures||s->mosaicWrong||!map||!layer||side<128||side>256||
+       ((x|y|side)&63u)||x+side>pitch*16||y+side>rows*16)return 0;
+    const unsigned stride=(pitch+3)/4,tiles=stride*((rows+3)/4),cells=pitch*rows;
+    if(cells<=10*tiles)return 0;
+    ++s->mosaicTried;
+    const bool fast=s->mosaicMode>=3;
+    unsigned mask=0,weak=0,clear=0;
+    for(unsigned j=0;j<side/64;j++)for(unsigned i=0;i<side/64;i++){
+        const unsigned a=x/64+i,b=y/64+j;
+        unsigned votes=map[9*tiles+b*stride+a];
+        const unsigned decision=map[cells+4*b*pitch+4*a];
+        if((votes>>15)!=(0xc5000000u>>15)||!(decision&224u))return 0;
+        const unsigned stable=votes&31u,inter=(votes>>5)&31u,clean=(votes>>10)&31u;
+        if(stable>16||inter>stable||clean>inter)return 0;
+        const bool trusted=(decision>>16)&&(decision&256u);
+        if(!trusted){
+            if(layer==1||stable<(fast?8u:13u)||inter<(fast?2u:7u))return 0;
+            mask|=1u<<(4*j+i);
+            ++weak;
+        }
+        clear+=clean;
+    }
+    const unsigned total=(side/64)*(side/64);
+    if(layer==1&&clear<total*(fast?7u:12u))return 0;
+    if(weak*2>total*(fast?2u:1u))return 0;
+    ++s->mosaicAccepted;s->mosaicLow+=layer==1;s->mosaicWeak+=weak;
+    return (s->mosaicMode&1u)?0x10000u|mask:0u;
 }
 void vkcf_av2_tree(void* opaque,unsigned md){
     auto s=static_cast<Session*>(opaque);

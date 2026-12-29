@@ -230,7 +230,11 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
         y+sb_size > (unsigned)p->av2_cm->height || x+sb_size > 16*pitch || y+sb_size > 16*p->vkcf_h)
         return false;
     const uint32_t *sizes=p->vkcf_map+pitch*p->vkcf_h;
-    if(p->vkcf_level>=12 && !p->is_highest_layer &&
+    unsigned mosaic=0;
+    if(p->vkcf_level==56 && !p->is_highest_layer && p->temporal_layer_index==1)
+        mosaic=vkcf_mosaic_pd0(p->scs->static_config.vkcf_session,p->vkcf_map,pitch,p->vkcf_h,
+                               x,y,sb_size,p->temporal_layer_index);
+    if(!mosaic && p->vkcf_level>=12 && !p->is_highest_layer &&
         (p->vkcf_level==12 || p->temporal_layer_index<2)) return false;
     // Check every overlapping 64x64 region before mutating the SVT tree.
     // The GPU leaves the reference mask empty when prediction is unreliable.
@@ -240,6 +244,10 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
             for(unsigned col=x/64;col<=(x+sb_size-1)/64;col++){
                 const uint32_t vote=sizes[4*row*pitch+4*col];
                 if(!(vote>>16) || ((p->vkcf_level==37 || p->vkcf_level==39 || (p->vkcf_level>=54 && p->vkcf_level<=57)) && !(vote&256u))){
+                    if(!mosaic && p->vkcf_level==56)
+                        mosaic=vkcf_mosaic_pd0(p->scs->static_config.vkcf_session,p->vkcf_map,pitch,p->vkcf_h,
+                                               x,y,sb_size,p->temporal_layer_index);
+                    if(mosaic)continue;
                     vkcf_av2_tree(p->scs->static_config.vkcf_session,UINT32_MAX);
                     return false;
                 }
@@ -257,6 +265,12 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
                     side=MIN(side,sb_size);
                     if(side==16)side=32;
                 }else side=side==128 && sb_size>=128 ? 128 : side==16 ? 32 : 64;
+            }
+            // Keep one consistent 128x128 split for all four siblings.
+            if(mosaic){
+                unsigned bit=4*(row/64)+(col/64);
+                if(mosaic & (1u<<bit))side=32;
+                else if((mosaic & (0x33u<<(bit&10u))) && side==128)side=64;
             }
             Pd0Info choice = {.bsize=side==128 ? BLOCK_128X128 : side==64 ? BLOCK_64X64 : side==32 ? BLOCK_32X32 : BLOCK_16X16,
                 .refine_up=0, .refine_down=(p->vkcf_level==7 && side<=32)};

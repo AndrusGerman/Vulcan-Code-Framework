@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorMosaic=$env:VKCF_AV2_MOSAIC
+        $mosaicMode=0
+        if($mode -match '^(dual(?:-flujo)?-local[13](?:-[a-z0-9]+)*)-mosaic([1-4])$'){
+            $mode=$Matches[1]
+            $mosaicMode=[int]$Matches[2]
+        }
         $priorLr=$env:VKCF_AV2_LR
         $lrMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget[13])?(?:-rows[2-8])?)-lr([1-4])$'){
@@ -97,6 +103,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_MOSAIC="$mosaicMode"
             $env:VKCF_AV2_LR="$lrMode"
             $env:VKCF_AV2_ROWS="$workers"
             $env:VKCF_AV2_ROWS_AUDIT='0'
@@ -110,6 +117,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_MOSAIC=$priorMosaic
             $env:VKCF_AV2_LR=$priorLr
             $env:VKCF_AV2_ROWS=$priorRows
             $env:VKCF_AV2_ROWS_AUDIT=$priorRowsAudit
@@ -166,6 +174,13 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $mx=$p.mosaic_gpu
+        if($mosaicMode -ne [int]$mx.mode -or ($mosaicMode -and (!$mx.checked -or $mx.differences -or
+           $mx.proposed -gt $mx.considered -or $mx.low_layer -gt $mx.proposed -or
+           $mx.weak_regions -gt 16*$mx.proposed -or $mx.used -gt $p.field.pd0_replaced -or
+           ($mosaicMode -in 2,4 -and $mx.used) -or ($mosaicMode -in 1,3 -and $mx.used -ne $mx.proposed)))){
+            throw "Invalid Vulkan partition map $prefix"
         }
         $lr=$p.lr_gpu
         if($lrMode -ne [int]$lr.mode -or ($lrMode -and (!$lr.tiles -or $lr.differences -or
@@ -425,6 +440,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            mosaicMode=$mosaicMode;mosaicUsed=$mx.used;mosaicChecked=$mx.checked;
             lrMode=$lrMode;lrProbes=$lr.compute.calls;lrTiles=$lr.tiles;lrSkipped=$lr.skipped;lrProbeMs=$lr.compute.ms;
             tipWorkers=$workers;tipBuilds=$stripes.time.calls;tipRows=$stripes.rows;tipBuildMs=$stripes.time.ms;
             budgetMode=$budgetMode;budgetMaps=$budget.maps;budgetChanged=$budget.changed;budgetDelta=$budget.qindex_delta;
@@ -450,6 +466,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-mosaic[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "Partition audit output changed for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-lr[24]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+9*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+10*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -306,13 +306,14 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
         if(warp==10&&!dualSpace)warp=9;
         const unsigned count=((w+15)/16)*((h+15)/16);
         const bool rate=budget&&local&&tree==3&&proposals&&vectors&&warp==10&&count>9*tiles;
+        mosaic=mosaic&&local&&tree==3&&proposals&&vectors&&warp==10&&count>10*tiles;
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -359,7 +360,7 @@ struct OpenMe {
             auto cs=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
-            pc.tree=local&&tree==3?(local>=3?12u:11u):tree;
+            pc.tree=local&&tree==3?(local>=3?12u:11u)+(mosaic?4u:0u):tree;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
             g.cb.dispatch((w+127)/128,(h+127)/128,1);
             if(proposals){
@@ -384,6 +385,7 @@ struct OpenMe {
             if(proposals){
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
+                if(mosaic)std::memcpy(proposals+9*tiles,map+cells+9*tiles+1,tiles*4);
                 // A recycled picture must not expose another profile's masks.
                 if(vectors&&dualSpace&&warp!=10)proposals[8*tiles]=0;
                 if(vectors)anchors+=uint64_t(table.nx)*table.ny*table.refs;

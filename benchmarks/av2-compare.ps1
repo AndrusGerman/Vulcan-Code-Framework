@@ -7,6 +7,9 @@ param(
     [ValidateRange(1.0,2.0)][double]$MaxSizeRatio=1.05,
     [ValidateRange(0.01,10.0)][double]$MaxVmafLoss=1.0,
     [ValidateRange(1,86400)][int]$MinSeconds=60,
+    # Device-wide telemetry cannot be attributed to a process. Flag runs
+    # with substantial unrelated GPU activity even under CPU-only encoding.
+    [ValidateRange(0,100)][double]$MaxCpuDeviceLoad=5,
     # Supplement the same-CRF comparison, never replace its pass/fail gate.
     [ValidateRange(-1,255)][int]$ReferenceCrf=-1
 )
@@ -78,12 +81,18 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $policy=$Mode -replace '-lr[1-4]$',''
+            $withoutMosaic=$Mode -replace '-mosaic[1-4]$',''
+            $mx=[int]$row.mosaicMode
+            if($mx -ne [int]$p.mosaic_gpu.mode -or $mx -notin 0,1,3 -or $p.mosaic_gpu.differences -or
+               ($mx -and ($Mode -ne "$withoutMosaic-mosaic$mx" -or !$p.mosaic_gpu.used -or
+                $p.mosaic_gpu.used -ne [int]$row.mosaicUsed -or $p.mosaic_gpu.checked -ne [int]$row.mosaicChecked)) -or
+               (!$mx -and $withoutMosaic -ne $Mode)){throw "Invalid partition map $base"}
+            $policy=$withoutMosaic -replace '-lr[1-4]$',''
             $lr=[int]$row.lrMode
             if($lr -ne [int]$p.lr_gpu.mode -or $lr -notin 0,1,3 -or $p.lr_gpu.differences -or
-               ($lr -and ($Mode -ne "$policy-lr$lr" -or !$p.lr_gpu.tiles -or $p.lr_gpu.checked -or
+               ($lr -and ($withoutMosaic -ne "$policy-lr$lr" -or !$p.lr_gpu.tiles -or $p.lr_gpu.checked -or
                 $p.lr_gpu.skipped -ne [int]$row.lrSkipped -or $p.lr_gpu.compute.calls -ne [int]$row.lrProbes)) -or
-               (!$lr -and $policy -ne $Mode)){throw "Invalid restoration screening $base"}
+               (!$lr -and $policy -ne $withoutMosaic)){throw "Invalid restoration screening $base"}
             $stem=$policy -replace '-rows[2-8]$',''
             $workers=[int]$p.tip_rows.workers
             if($workers -ne [int]$row.tipWorkers -or $p.tip_rows.audit -or $p.tip_rows.differences -or
@@ -169,6 +178,10 @@ $cases=foreach($directory in $Directories){
     $size=($pairs|Measure-Object ratio -Maximum).Maximum
     $loss=($pairs|Measure-Object loss -Maximum).Maximum
     $shortest=($rows|Where-Object mode -ne cpu-reference|Measure-Object seconds -Minimum).Minimum
+    $loads=@($cpu|Where-Object {[int]$_.deviceSamples -gt 0 -and $_.deviceGpuAvg -ne ''}|
+        ForEach-Object {[double]$_.deviceGpuAvg})
+    $peakMean=($loads|Measure-Object -Maximum).Maximum
+    $quiet=$loads.Count -eq $cpu.Count -and $peakMean -le $MaxCpuDeviceLoad
     $extra=$null
     if($relative.Count){
         $extra=[pscustomobject]@{cpuCrf=$ReferenceCrf;stable=($ref.Count -ge 2 -and @($ref.sha256|Sort-Object -Unique).Count -eq 1);
@@ -178,6 +191,7 @@ $cases=foreach($directory in $Directories){
     }
     [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);rounds=$cpu.Count;frames=[int]$cpu[0].frames;
         crf=[int]$cpu[0].crf;reference=$extra;stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
-        passed=$stable -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
+        passed=$stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 [pscustomobject]@{mode=$Mode;scenes=@($cases);screenPassed=$seen.Count -ge 2 -and @($cases|Where-Object { !$_.passed }).Count -eq 0}
