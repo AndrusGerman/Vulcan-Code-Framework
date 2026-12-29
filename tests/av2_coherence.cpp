@@ -227,6 +227,17 @@ int main(){
         const unsigned value=out[tc+13*nt]>>28;
         const unsigned expected=direction<4?15u^(1u<<direction):0u;
         if(value!=expected)return 41;
+        // A key picture reuses the pipeline but may not alter any of the
+        // reference slots, including those outside the active reference list.
+        const auto saved=static_cast<const uint8_t*>(txGpu.input.ptr)+tw*th;
+        const std::vector<uint8_t> before(saved,saved+OpenMe::cacheSize*tw*th);
+        std::array<uint32_t,nt+2> votes{};
+        votes.front()=votes.back()=0x73524163u;
+        txMe.keyAngles(txGpu,0,refs[0],tw,th,votes.data()+1);
+        if(votes.front()!=0x73524163u || votes.back()!=0x73524163u ||
+           !std::equal(before.begin(),before.end(),saved))return 51;
+        for(unsigned i=0;i<nt;++i)
+            if(votes[i+1]!=(out[tc+13*nt+i]&0xf0f0f0f0u))return 52;
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
             const unsigned vote=out[tc+13*nt+y*tx+x]>>(8*q+4);
             if((vote&15u)!=OpenMe::angleVote(tm,refs[0],x,y,q))return 42;

@@ -1304,3 +1304,33 @@ La prioridad es identificar el trabajo de selección de modos anterior al primer
 ctest --test-dir build -R '^av2_(activity|picture_storage|segment_memory|device_trace)$' --output-on-failure -j 1
 & ./tests/av2_history.ps1
 ```
+
+## 3.00 · Preselección direccional de imágenes intra
+
+VKCF_AV2_KEY_ANGLE permite que la imagen intra utilice el kernel de movimiento sin elegir referencias temporales. Antes de publicar los segmentos, SVT pasa la luminancia de preanálisis a la ranura de imagen actual. Un envío de Vulkan recorre cada región de 64×64 con 128 hilos. Los cuatro cuadrantes de 32×32 comparten la misma comparación de costes espaciales que en las imágenes inter. Los bordes sin referencia superior o izquierda y las regiones de 64×64 incompletas no emiten vetos. En 3840×2160 se transfieren 8 294 400 bytes de entrada y 8160 de salida por imagen intra. No se escribe en las ocho ranuras de referencias.
+
+La opción se activa solo junto con angle1. En PD1, se necesita una predicción previa aceptada, rechazo en la familia correspondiente, ausencia de una alternativa protegida y voto unánime de los cuadrantes cubiertos. La regla 1 evalúa todas las direcciones elegibles para descarte. La regla 3 protege el ángulo central y sus vecinos inmediatos. Se excluyen bloques menores de 16×16, raíces, árboles de croma y segmentos sin pérdida. Las reglas 2 y 4 auditan las respectivas propuestas sin cambiar la selección y contrastan cada byte con C++. El banco requiere identidad SHA-256 con el flujo sin la nueva opción para las auditorías y las excluye del cálculo de velocidad.
+
+En los primeros 24 cuadros UHD de tip96, la auditoría 2 coincidió con C++ en los 8160 cuadrantes. De 182 745 descartes propuestos, 181 727 fueron rechazados por SVT y 223 eran ganadores locales. La regla 1 activa dejó 293 376 predicciones direccionales intra de 479 539, pero generó 445 810 bytes (+5,22 % frente a SIMD). Queda fuera del objetivo de tamaño. La regla 3 se conserva como candidata experimental y la opción sigue desactivada por defecto.
+
+| UHD, 24 cuadros | Predicciones intra antes y después | Ahorro de píxeles en este grupo | Bytes CPU / regla 3 | PSNR de regla 3 | Δ VMAF |
+|---|---:|---:|---:|---:|---:|
+| tip96 | 479 539 → 370 672 | 19,28 % | 423 707 / 444 021 (+4,79 %) | 50,862 dB | −0,182 |
+| action240 | 535 021 → 428 405 | 19,89 % | 202 197 / 209 124 (+3,43 %) | 53,289 dB | −0,026 |
+
+Las pruebas usaron preset 5, CRF 132, LP 0, contest5, rank17, angle1, key3, SwiftShader con validación de sincronización y CDEF en SVT. Se verificaron los flujos de entrada por SHA-256. Las dos ejecuciones completaron 77 envíos y AVM verificó todos los cuadros, 10 bits, rango limitado, CICP 9/16/9 y masterización. El VMAF usa una representación SDR de 1080p. El recuento de predicciones y píxeles se compara con angle1 sin key3. Las métricas de calidad y tamaño se comparan con CPU SIMD. Cada muestra incluía una imagen intra. No se extrapola el ahorro a la velocidad de una película.
+
+En la API de fotogramas se verificaron las cuatro políticas con un vídeo de 642×362. Las dos auditorías preservaron el flujo de control, con cinco ganadores locales expuestos por la regla 1 y ninguno por la regla 3. Cuatro rampas y una imagen plana en 628×564 probaron los bordes, los centinelas y la integridad de las ocho ranuras residentes. El validador rechazó 60 perfiles corruptos.
+
+En dos diagnósticos de 16 cuadros de 1920×1088 sobre la RTX 5070 Laptop, con la API por cuadros, LP 3 y CDEF completo (subida separada, mapa compacto y lotes de cuatro bandas), se completaron 108/108 envíos por prueba. Las dos salidas de 140 943 bytes coincidieron con SwiftShader por SHA-256 y preservaron la masterización al decodificarlas con AVM. Ninguna produjo eventos de controlador durante la ventana vigilada.
+
+En la segunda prueba se separó la creación de la tubería de búsqueda de los tiempos por imagen. Se observó una creación de 3,021 ms para una imagen intra y 15 inter. La pasada intra, incluida la copia desde el anfitrión hasta obtener el mapa, ocupó 0,668 ms y descartó 67 895 candidatos. La inicialización global contabilizada fue de 1006,17 ms e incluye los 3,021 ms. Los tiempos de la primera prueba mezclaban la creación y el trabajo por imagen. Las cachés pueden variar entre ejecuciones. No se infiere una aceleración por comparar ambos valores.
+
+El diagnóstico de 1920×1088 no descarta nuevas pérdidas del dispositivo en 4K. Las pruebas UHD físicas siguen pendientes de resolver la inestabilidad. Conservar siempre el tiempo completo al comparar la velocidad de codificación.
+
+```powershell
+& ./tests/av2_key_angle.ps1
+& ./tests/av2_cdef_isolation.ps1 -KeyAudit -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
+```
+
+El banco admite los sufijos -key1 a -key4 después de -contest5-angle1 u otra política contest impar con angle1. Para medir la variante conservadora se usa -key3 y para auditarla -key4 junto a su control sin sufijo.

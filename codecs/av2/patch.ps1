@@ -88,3 +88,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/tip8-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/contest-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/angle-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/key-angle-patch.ps1" -AV2 $AV2

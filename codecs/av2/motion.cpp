@@ -154,6 +154,18 @@ struct Session {
     }
     std::unique_ptr<av2::Field> field;
     std::unique_ptr<av2::OpenMe> open;
+    uint64_t openSetupNs=0,openBuilds=0;
+    // The first picture can be intra or inter. Both share the pipeline
+    // until the field is replaced. The caller holds fieldLock.
+    void prepareOpen(){
+        if(open)return;
+        const auto start=vkcf_me_clock();
+        open=std::make_unique<av2::OpenMe>(field->engine);
+        const auto elapsed=vkcf_me_clock()-start;
+        setup+=elapsed;
+        openSetupNs+=elapsed;
+        ++openBuilds;
+    }
     std::shared_mutex tableLock;
     std::unordered_map<const void*,std::unique_ptr<av2::MotionTable>> tables;
     Profile openExec;
@@ -336,13 +348,19 @@ struct Session {
     uint64_t dipFrames=0,dipBlocks=0,dipVerified=0,dipErrors=0;
     struct DipReport {
         Counter blocks{0},trials{0},removed{0},rejected{0},wins{0},misses{0},ns{0};
-    } dipReport[8]{},angleReport[8]{};
+    } dipReport[8]{},angleReport[8]{},keyReport{};
     const unsigned angleMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
     unsigned angle()const{return contest()?angleMode:0u;}
     uint64_t angleChecked=0,angleErrors=0;
+    const unsigned keyMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_KEY_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned keyAngle()const{return angle()==1?keyMode:0u;}
+    uint64_t keyFrames=0,keyTiles=0,keyBytes=0,keyNs=0,keyChecked=0,keyErrors=0;
     const unsigned contestMode=[](){
         char v[3]={};
         auto n=GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,3);
@@ -561,6 +579,14 @@ struct Session {
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
+        if(keyAngle()){
+            auto& l=keyReport;
+            j["key_angle_gpu"]={{"mode",keyAngle()},{"frames",keyFrames},{"quadrants",4*keyTiles},
+                {"checked",keyChecked},{"errors",keyErrors},{"upload_bytes",keyBytes},{"readback_bytes",4*keyTiles},
+                {"host_ms",keyNs/1e6},{"blocks",l.blocks.load()},{"trials",l.trials.load()},
+                {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
+                {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}};
+        }
         if(angle()){
             auto& r=j["angle_gpu"];
             r={{"mode",angle()},{"frames",contestFrames},{"quadrants",4*contestTiles},
@@ -696,6 +722,7 @@ struct Session {
         }
         if(open){
             j["open_me"]={{"frames",openExec.count.load()},{"ms",openExec.ns.load()/1e6},
+                {"pipeline_builds",openBuilds},{"pipeline_setup_ms",openSetupNs/1e6},
                 {"references",meRefs.load()},{"regions",meBlocks.load()},{"accepted",accepted.load()},{"segments",meSegments.load()},
                 {"probe_costs",open->probeCosts},{"probe_checked",open->probeChecks},{"probe_errors",open->probeErrors},
                 {"anchors",open->anchors},{"anchors_checked",open->anchorChecks},{"anchor_errors",open->anchorErrors},
@@ -1642,6 +1669,35 @@ void vkcf_cdef_used(void* opaque,unsigned n,unsigned errors){
     s->cdefUsed+=n;
     if(s->auditCdef()){s->checks+=n;s->errors+=errors;s->cdefErrors+=errors;}
 }
+void vkcf_key_angles(void* opaque,const VkcfMePlane* src,unsigned w,unsigned h,uint32_t* map,unsigned cells){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->keyAngle()||s->failures||!map||!src||!src->data||src->stride<w||
+       w<64||h<64||w>8192||h>8192||w%4||cells!=((w+15)/16)*((h+15)/16))return;
+    const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+    if(cells<=14*tiles+1)return;
+    map[14*tiles]=0;
+    try{
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
+        if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return;
+        s->prepareOpen();
+        auto t=vkcf_me_clock();
+        auto& g=s->field->engine;
+        auto votes=map+13*tiles;
+        s->open->keyAngles(g,2*s->field->plane+s->scratchBytes(w,h),*src,w,h,votes);
+        s->keyNs+=vkcf_me_clock()-t;
+        ++s->keyFrames;s->keyTiles+=tiles;s->keyBytes+=uint64_t(w)*h;
+        if(!(s->keyAngle()&1u)){
+            unsigned bad=0;
+            for(unsigned y=0;y<ny;++y)for(unsigned x=0;x<nx;++x)for(unsigned q=0;q<4;++q){
+                const unsigned expected=x<w/64&&y<h/64?av2::OpenMe::spatialVote(*src,x,y,q):0;
+                bad+=((votes[y*nx+x]>>(q*8))&255u)!=(expected<<4);
+            }
+            s->keyChecked+=4*tiles;s->checks+=4*tiles;s->keyErrors+=bad;s->errors+=bad;
+            if(bad)return;
+        }
+        map[14*tiles]=VKCF_KEY_ANGLE_TAG^s->keyAngle();
+    }catch(...){s->failed(__func__,__LINE__);}
+}
 int vkcf_av2_open_enabled(void* opaque){
     const auto* s=static_cast<const Session*>(opaque);
     return s&&s->route>=20&&s->route<=27&&!s->failures;
@@ -1658,9 +1714,9 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
     try{
         std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return;
+        s->prepareOpen();
         auto t=vkcf_me_clock();
         auto& g=s->field->engine;
-        if(!s->open)s->open=std::make_unique<av2::OpenMe>(g);
         auto table=std::make_unique<av2::MotionTable>(w,h,n);
         uint64_t checks=s->open->verified,diff=s->open->differences;
         const unsigned cells=((w+15)/16)*((h+15)/16);
@@ -2066,6 +2122,8 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             // SVT configures loop filters before selecting ME references.
             // Zero is an invalid side, so skipped searches fall back to CPU PD0.
             std::fill_n(out+cells,cells,0u);
+            const unsigned tiles=((w+63)/64)*((h+63)/64);
+            if(s->keyAngle() && cells>14*tiles+1)out[14*tiles]=0;
             return s->route;
         }
         bool pair=false;
@@ -2131,8 +2189,9 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
                        unsigned win,unsigned miss,uint64_t ns){
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->angle()||!trials)return;
-    if(layer>=8||removed>trials||rejected>removed||miss>win||((s->angle()&1u)&&miss)){++s->errors;return;}
-    auto& l=s->angleReport[layer];
+    const unsigned policy=layer==8?s->keyAngle():s->angle();
+    if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
+    auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
 }
 unsigned vkcf_contest_policy(void* opaque){

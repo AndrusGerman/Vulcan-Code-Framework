@@ -166,6 +166,8 @@ VKCF_ME unsigned vkcf_mosaic_pd0(void*,const uint32_t*,unsigned,unsigned,unsigne
 VKCF_ME void vkcf_av2_tree(void*,unsigned);
 VKCF_ME void vkcf_local_record(void*,unsigned,unsigned);
 VKCF_ME unsigned vkcf_gate_rank(void*,const uint32_t*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
+#define VKCF_KEY_ANGLE_TAG 0x4b413200u
+VKCF_ME void vkcf_key_angles(void*,const VkcfMePlane*,unsigned,unsigned,uint32_t*,unsigned);
 VKCF_ME unsigned vkcf_angle_policy(void*);
 VKCF_ME void vkcf_angle_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_contest_policy(void*);

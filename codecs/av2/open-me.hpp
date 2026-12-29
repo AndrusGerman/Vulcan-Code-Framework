@@ -506,9 +506,31 @@ struct OpenMe {
         if(total>5120||peak>640)return 0;
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
+    // Key pictures have no PA references. Only the current luma slot
+    // is overwritten, leaving all resident reference slots untouched.
+    void keyAngles(compute::Search& g,unsigned offset,const VkcfMePlane& src,
+                   unsigned w,unsigned h,uint32_t* result){
+        const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+        auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
+        for(unsigned j=0;j<h;++j)std::memcpy(dst+j*w,src.data+j*src.stride,w);
+        const uint32_t pc[]={offset/4,w,h,w*h/4,0,0,24,0,0,2048};
+        g.device->resetCommandPool(*g.commands);
+        g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::OpenME);
+        auto stage=vk::PipelineBindPoint::eCompute;
+        g.cb.bindPipeline(stage,*pipe);
+        g.cb.bindDescriptorSets(stage,*g.layout,0,1,&g.ds,0,nullptr);
+        g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),pc);
+        g.cb.dispatch(nx,ny,1);
+        g.finish();
+        std::memcpy(result,static_cast<const uint32_t*>(g.output.ptr)+13*tiles+1,tiles*4);
+    }
     static unsigned angleVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
+        return table.block(bx,by)?spatialVote(src,bx,by,q):0;
+    }
+    static unsigned spatialVote(const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
         const unsigned x=bx*64+32*(q&1),y=by*64+32*(q>>1);
-        if(q>=4||!x||!y||!table.block(bx,by))return 0;
+        if(q>=4||!x||!y)return 0;
         auto pixel=[&](int dx,int dy){
             return int(src.data[(int(y)+dy)*src.stride+int(x)+dx]);
         };

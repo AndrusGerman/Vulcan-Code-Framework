@@ -50,6 +50,12 @@ $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
+$keyAngleMode=0
+if($runMode -match '^(.+-contest[13579]-angle1)-key([13])$'){
+    $runMode=$Matches[1]
+    $keyAngleMode=[int]$Matches[2]
+}
+Assert-Av2KeyAngle $gpu $keyAngleMode
 $angleMode=0
 if($runMode -match '^(.+-contest[13579])-angle([13])$'){
     $runMode=$Matches[1]
@@ -149,6 +155,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_COMPACT=[int]$gpu.cdef_gpu.compact
     VKCF_AV2_CDEF_STAGE=[int]$gpu.cdef_gpu.staged
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
+    VKCF_AV2_KEY_ANGLE=$keyAngleMode
     VKCF_AV2_ANGLE=$angleMode
     VKCF_AV2_CONTEST=$contestMode
     VKCF_AV2_TIP8=$tip8Mode
@@ -199,6 +206,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     Assert-Av2Frames $p $frameApi $cpu.frames
+    Assert-Av2KeyAngle $p $keyAngleMode
     Assert-Av2Angle $p $angleMode
     Assert-Av2Contest $p $contestMode
     Assert-Av2CdefBatch $p $settings.VKCF_AV2_CDEF_FUSED $settings.VKCF_AV2_CDEF_STAGE $settings.VKCF_AV2_CDEF_COMPACT

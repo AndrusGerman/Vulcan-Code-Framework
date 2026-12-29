@@ -732,6 +732,15 @@ uint sadFour(uint a,uint b){
     return d;
 }
 void main(){
+    if(p.tree==24u){
+        // No temporal references on intra pictures. The branch is uniform
+        // across a workgroup, including tiles truncated at the picture edge.
+        uvec2 tile=gl_WorkGroupID.xy;
+        uint idx=tile.y*gl_NumWorkGroups.x+tile.x;
+        if(tile.x<p.w/64u && tile.y<p.h/64u)contest(ivec2(tile),0u,idx);
+        else if(gl_LocalInvocationIndex==0u)outData[idx+13u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
+        return;
+    }
     if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
     if((p.tree>=4 && p.tree<=10)||p.tree==18u||p.tree==19u||p.tree==23u){makePairs();return;}
     if(p.tree!=0){makeTree();return;}

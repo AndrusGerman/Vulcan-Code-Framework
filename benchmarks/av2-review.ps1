@@ -196,6 +196,33 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
+function Assert-Av2KeyAngle($Profile,[ValidateRange(0,4)][int]$Mode){
+    $r=$Profile.key_angle_gpu
+    if(!$Mode){
+        if($null -ne $r){throw 'Unexpected key angle work'}
+        return
+    }
+    $audit=($Mode%2 -eq 0)
+    foreach($n in 'mode','frames','quadrants','errors','checked','upload_bytes','readback_bytes',
+                 'blocks','trials','excluded','rejected','wins','misses'){
+        $v=$r.$n
+        if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid key angle counter $n"}
+    }
+    if($Profile.angle_gpu.mode -ne 1 -or $r.mode -ne $Mode -or !$r.frames -or
+       $r.errors -or !$r.quadrants -or $r.quadrants%(4*$r.frames) -or
+       $r.readback_bytes -ne $r.quadrants -or $r.upload_bytes -gt 1024L*$r.quadrants -or
+       $r.upload_bytes -le 512L*$r.quadrants -or $r.checked -ne [int]$audit*$r.quadrants){
+        throw 'Invalid key angle coverage'
+    }
+    if(!$r.excluded -or $r.trials -lt $r.blocks -or $r.trials -gt 512L*$r.blocks -or
+       $r.wins -gt $r.blocks -or $r.excluded -gt $r.trials -or $r.misses -gt $r.wins -or
+       $r.misses+$r.rejected -gt $r.excluded -or $null -eq $r.host_ms -or
+       ![double]::IsFinite($r.host_ms) -or $r.host_ms -le 0 -or $null -eq $r.excluded_worker_ms -or
+       ![double]::IsFinite($r.excluded_worker_ms) -or $r.excluded_worker_ms -lt 0 -or
+       (!$audit -and ($r.rejected -or $r.misses -or $r.excluded_worker_ms))){
+        throw 'Invalid key angle outcome'
+    }
+}
 function Assert-Av2Dip($Profile,[int]$Mode){
     $d=$Profile.dip_gpu
     if([int]$d.mode -ne $Mode -or $Mode -notin 0..8){throw 'DIP mode mismatch'}
