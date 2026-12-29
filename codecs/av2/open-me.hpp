@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+11*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+13*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -404,8 +404,43 @@ struct OpenMe {
             compoundErrors+=masks[y*pitch+x]!=expected;
         }
     }
+    // Independent integer matrix reference. The shader uses butterflies.
+    static unsigned residualVote(const MotionTable& table,const VkcfMePlane* planes,
+                                 unsigned w,unsigned h,unsigned bx,unsigned by,unsigned cell){
+        const auto* base=table.block(bx,by);
+        if(!base)return 0;
+        const unsigned i=5+(cell&1)+((cell&2)<<1)+((cell&4)>>1)+(cell&8);
+        unsigned best=0;
+        for(unsigned r=1;r<table.refs;r++)
+            if(MotionTable::cost(base[r*85+i])<MotionTable::cost(base[best*85+i]))best=r;
+        const unsigned rec=base[best*85+i],sad=MotionTable::cost(rec);
+        if(sad>1536)return 0;
+        const unsigned mv=MotionTable::vectorBits(rec);
+        const int dx=int16_t(mv),dy=int16_t(mv>>16);
+        const auto& ref=planes[best+1];
+        constexpr int sign[4][4]={{1,1,1,1},{1,-1,1,-1},{1,1,-1,-1},{1,-1,-1,1}};
+        unsigned total=0,peak=0;
+        for(int j=0;j<16;j+=4)for(int k=0;k<16;k+=4){
+            int tmp[4][4]={};
+            for(int y=0;y<4;y++)for(int x=0;x<4;x++){
+                int u=int(bx*64+(cell%4)*16)+k+x,v=int(by*64+(cell/4)*16)+j+y;
+                int a=std::clamp(u+dx,0,int(w)-1),b=std::clamp(v+dy,0,int(h)-1);
+                int d=int(planes[0].data[v*planes[0].stride+u])-int(ref.data[b*ref.stride+a]);
+                for(int f=0;f<4;f++)tmp[y][f]+=d*sign[f][x];
+            }
+            unsigned ac=0;
+            for(int y=0;y<4;y++)for(int x=0;x<4;x++)if(x||y){
+                int sum=0;
+                for(int f=0;f<4;f++)sum+=sign[y][f]*tmp[f][x];
+                ac+=unsigned(std::abs(sum));
+            }
+            total+=ac;peak=std::max(peak,ac);
+        }
+        if(total>5120||peak>640)return 0;
+        return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
+    }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -414,6 +449,7 @@ struct OpenMe {
         const bool rate=budget&&local&&tree==3&&proposals&&vectors&&warp==10&&count>9*tiles;
         mosaic=mosaic&&local&&tree==3&&proposals&&vectors&&warp==10&&count>10*tiles;
         if(!proposals||!vectors||tree!=3||warp!=10||count<=11*tiles)rankMode=0;
+        if(!proposals||!vectors||tree!=3||warp!=10||count<=13*tiles)txMode=0;
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -447,7 +483,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode};
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::OpenME);
@@ -486,6 +522,7 @@ struct OpenMe {
             if(proposals){
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
+                if(txMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*8);
                 if(rankMode)std::memcpy(proposals+10*tiles,map+cells+10*tiles+1,tiles*4);
                 if(mosaic)std::memcpy(proposals+9*tiles,map+cells+9*tiles+1,tiles*4);
                 // A recycled picture must not expose another profile's masks.

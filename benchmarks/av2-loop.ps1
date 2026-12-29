@@ -21,6 +21,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
 $initialPowerLine=$null
+$initialScheme=$null
 $invalid=@()
 $Source=(Resolve-Path -LiteralPath $Source).Path
 $Decoder=(Resolve-Path -LiteralPath $Decoder).Path
@@ -46,6 +47,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorTx=$env:VKCF_AV2_TX
+        $txMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tx([1-8])$'){
+            $mode=$Matches[1]
+            $txMode=[int]$Matches[2]
+        }
         $priorRank=$env:VKCF_AV2_RANK
         $rankMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rank([1-8])$'){
@@ -178,6 +185,7 @@ for($round=0;$round -lt $Rounds;$round++){
             }while($true)
             $admissionMs=$admission.ElapsedMilliseconds
         }
+        $driverSince=$null
         $sensor=$null
         $clockGuard=$null
         $validSamples=$null
@@ -191,6 +199,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_TX="$txMode"
             $env:VKCF_AV2_RANK="$rankMode"
             $env:VKCF_AV2_REVIEW="$reviewMode"
             $env:VKCF_AV2_COHERENCE="$coherenceMode"
@@ -210,6 +219,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_RECON="$reconMode"
             $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
+            if($Nvidia){$driverSince=Get-Date}
             $clockGuard=[VkcfBench.ClockGuard]::new()
             if($clockGuard.InitialCommitFree -lt 1MB*[long]$MinFreeCommitMiB -or
                $clockGuard.InitialFree -lt 1MB*[long]$MinFreeRamMiB){
@@ -225,6 +235,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_TX=$priorTx
             $env:VKCF_AV2_RANK=$priorRank
             $env:VKCF_AV2_REVIEW=$priorReview
             $env:VKCF_AV2_COHERENCE=$priorCoherence
@@ -250,11 +261,13 @@ for($round=0;$round -lt $Rounds;$round++){
                 $sensor.WaitForExit()
                 $sensor.Dispose()
             }
+            if($null -ne $driverSince){Assert-Av2Driver $driverSince $dir $label}
         }
         if($null -eq $initialPowerLine){$initialPowerLine=$clockGuard.PowerLine}
-        $timingValid=$clockGuard.Valid -and $initialPowerLine -eq $clockGuard.PowerLine
+        if($null -eq $initialScheme){$initialScheme=$clockGuard.Scheme}
+        $timingValid=$clockGuard.Valid -and $initialPowerLine -eq $clockGuard.PowerLine -and $initialScheme -eq $clockGuard.Scheme
         if(!$timingValid){
-            $invalid+=[pscustomobject]@{mode=$label;round=$round;initialLine=$initialPowerLine;clock=$clockGuard}
+            $invalid+=[pscustomobject]@{mode=$label;round=$round;initialLine=$initialPowerLine;initialScheme=$initialScheme;clock=$clockGuard}
             $invalid|ConvertTo-Json -Depth 4|Set-Content "$dir/timing-invalid.json"
         }
         if($Nvidia){
@@ -278,6 +291,10 @@ for($round=0;$round -lt $Rounds;$round++){
             throw "Compact mini-GOP not confirmed for $prefix"
         }
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
+        $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
+        if($p.cdef_gpu -and ($p.cdef_gpu.incomplete_rows -or
+            [int]$p.cdef_gpu.band_rows -ne [int]$env:VKCF_AV2_CDEF_ROWS -or
+            $cdefSubmits -lt [int]$p.cdef_gpu.compute.calls)){throw "Incomplete CDEF bands $prefix"}
         $physical=$p.pools.recon
         if($env:VKCF_AV2_POOLS -eq '3' -and ($p.pools.children.count -ne 2 -or $p.pools.encdec.count -ne 2)){
             throw "Two-picture diagnostic not applied for $prefix"
@@ -293,7 +310,7 @@ for($round=0;$round -lt $Rounds;$round++){
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne ([int]$p.gdf.compute.calls+[int]$p.gdf_reuse.compute.calls) -or
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
-               $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
+               $t.cdef.samples -ne ([int]$cdefSubmits+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
                $t.tip.samples -ne [int]$p.tip_gpu.compute.calls -or
                [int]$t.tpl.samples -ne [int]$p.tpl_gpu.submits -or
                [int]$t.restoration.samples -ne [int]$p.lr_gpu.compute.calls){
@@ -313,6 +330,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        Assert-Av2Tx $p $txMode
         Assert-Av2Rank $p $rankMode
         Assert-Av2Review $p $reviewMode
         Assert-Av2Coherence $p $coherenceMode
@@ -617,7 +635,7 @@ for($round=0;$round -lt $Rounds;$round++){
             initialCommitFree=$clockGuard.InitialCommitFree;minCommitFree=$clockGuard.MinCommitFree;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls+$p.tpl_gpu.submits);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$cdefSubmits+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls+$p.tpl_gpu.submits);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -660,6 +678,8 @@ for($round=0;$round -lt $Rounds;$round++){
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
+            cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
+            txMode=$txMode;txFrames=[long]$p.tx_gpu.frames;scheme=$clockGuard.Scheme;
             rankMode=$rankMode;rankTiles=[long]$p.rank_gpu.tiles;
             reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
             restoreMode=$restoreMode;restorePictures=[int]$restore.pictures;restoreHighest=[int]$restore.highest;
@@ -699,6 +719,15 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-tx[2468]$'){
+        $target=$Matches[1]
+        $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
+        if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
+           $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits){
+            throw "Missing or mismatched transform control $target"
+        }
+        continue
+    }
     if($row.mode -match '^(.+)-rank[2468]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

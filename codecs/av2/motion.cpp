@@ -301,6 +301,15 @@ struct Session {
     bool mosaic()const{return (mode==69||mode==71)&&(localMode&1u)&&mosaicMode;}
     Counter mosaicTiles{0},mosaicWrong{0},mosaicTried{0},mosaicAccepted{0},mosaicLow{0},mosaicWeak{0};
     Counter localDropped[4]{};
+    const unsigned txMode=[](){
+        char v[2]={};
+        return GetEnvironmentVariableA("VKCF_AV2_TX",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned tx()const{return mode==71||mode==69?txMode:0u;}
+    struct TxReport {
+        Counter calls{0},pixels{0},ns{0},empty{0},txt{0},txs{0};
+    } txReports[4]{};
+    uint64_t txFrames=0,txChecked=0,txBad=0,txVotes=0,txStrict=0;
     const unsigned rankMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_RANK",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
@@ -317,6 +326,18 @@ struct Session {
     Counter gateBlocks{0},gateWarp{0},gatePair{0},gateRejected{0},gateBetter{0},gatePixels{0};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
+    const unsigned cdefBand=[](){
+        char text[5]={};
+        auto n=GetEnvironmentVariableA("VKCF_AV2_CDEF_ROWS",text,sizeof(text));
+        if(!n||n>=sizeof(text))return 0u;
+        unsigned rows=0;
+        for(unsigned i=0;i<n;i++){
+            if(text[i]<'0'||text[i]>'9')return 0u;
+            rows=rows*10+unsigned(text[i]-'0');
+        }
+        return rows<=1024?rows:0u;
+    }();
+    unsigned cdefFirst=0,cdefCount=0,cdefSubmits=0;
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
@@ -450,6 +471,20 @@ struct Session {
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
+        if(tx()){
+            auto& r=j["tx_gpu"];
+            r={{"mode",tx()},{"frames",txFrames},{"audit",!(tx()&1u)},
+               {"checked",txChecked},{"errors",txBad}};
+            if(!(tx()&1u)){
+                r["eligible_cells"]=txVotes;r["strict_cells"]=txStrict;
+            }
+            unsigned k=0;
+            for(auto label:{"intra","other_inter","matched","strict"}){
+                auto& v=txReports[k++];
+                r[label]={{"calls",v.calls.load()},{"pixels",v.pixels.load()},{"worker_ms",v.ns.load()/1e6},
+                         {"empty_luma",v.empty.load()},{"txt_enabled",v.txt.load()},{"txs_enabled",v.txs.load()}};
+            }
+        }
         if(rank()){
             auto& r=j["rank_gpu"];
             r={{"mode",rank()},{"frames",rankFrames},{"tiles",rankTiles},{"checked",rankVerified},{"errors",rankErrors}};
@@ -515,6 +550,7 @@ struct Session {
         if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"band_rows",cdefBand},{"submits",cdefSubmits},{"incomplete_rows",cdefCount},{"last_row_start",cdefFirst},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
             {"luma_trials",lumaTrials.load()},{"luma_scores",lumaUsed.load()},{"luma_errors",lumaErrors.load()}};
@@ -1395,31 +1431,42 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         }
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
+        // Keep halos in full-frame coordinates. Only publish the map
+        // once all disjoint bands have completed on this queue.
+        const unsigned cols=w/8,rows=h/8;
+        const unsigned limit=s->cdefBand?s->cdefBand:rows;
         auto cmd=g.cb;
-        g.device->resetCommandPool(*g.commands);
-        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-        g.startTiming(compute::Search::Cdef);
-        auto cp=vk::PipelineBindPoint::eCompute;
-        cmd.bindPipeline(cp,*s->cdefPipe);
-        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
-        const uint32_t args[]={offset/4,w,blocks,2,h,mask,uint32_t(damping)};
-        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
-        cmd.dispatch((blocks+15)/16,1,1);
-        if(trial){
-            auto cs=vk::PipelineStageFlagBits::eComputeShader;
-            vk::MemoryBarrier ready(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
-            cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
-            cmd.bindPipeline(cp,*s->lumaPipe);
-            cmd.dispatch(w/8,h/8,1);
-            if(chroma){
-                // Same direction barrier, disjoint Y / UV cost regions.
-                const uint32_t uvArgs[]={offset/4+w*h,w/2,blocks,2,h/2,uvMask,uint32_t(damping-1)};
-                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(uvArgs),uvArgs);
-                cmd.bindPipeline(cp,*s->chromaPipe);
-                cmd.dispatch(w/8,h/8,1);
+        for(unsigned first=0;first<rows;first+=limit){
+            const unsigned count=std::min(rows-first,limit);
+            s->cdefFirst=first;s->cdefCount=count;
+            g.device->resetCommandPool(*g.commands);
+            cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+            g.startTiming(compute::Search::Cdef);
+            auto cp=vk::PipelineBindPoint::eCompute;
+            cmd.bindPipeline(cp,*s->cdefPipe);
+            cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+            const uint32_t args[]={offset/4,w,(first+count)*cols,2,first*cols};
+            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+            cmd.dispatch((cols*count+15)/16,1,1);
+            if(trial){
+                auto cs=vk::PipelineStageFlagBits::eComputeShader;
+                vk::MemoryBarrier ready(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+                cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
+                const uint32_t yArgs[]={offset/4,w,blocks,2,h,mask,uint32_t(damping),first};
+                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(yArgs),yArgs);
+                cmd.bindPipeline(cp,*s->lumaPipe);
+                cmd.dispatch(cols,count,1);
+                if(chroma){
+                    const uint32_t uvArgs[]={offset/4+w*h,w/2,blocks,2,h/2,uvMask,uint32_t(damping-1),first};
+                    cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(uvArgs),uvArgs);
+                    cmd.bindPipeline(cp,*s->chromaPipe);
+                    cmd.dispatch(cols,count,1);
+                }
             }
+            g.finish();
+            ++s->cdefSubmits;
+            s->cdefCount=0;
         }
-        g.finish();
         std::memcpy(map,g.output.ptr,(chroma?124:trial?44:4)*blocks);
         if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
@@ -1471,7 +1518,22 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx());
+        if(s->tx()){
+            const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+            if(cells>13*tiles){
+                ++s->txFrames;
+                if(!(s->tx()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned k=0;k<16;k++){
+                        const auto v=(map[11*tiles+2*(y*nx+x)+k/8]>>(4*(k%8)))&15u;
+                        bad+=v!=av2::OpenMe::residualVote(*table,planes,w,h,x,y,k);
+                        s->txVotes+=v!=0;s->txStrict+=v>>3;
+                    }
+                    s->txChecked+=16*tiles;s->checks+=16*tiles;s->txBad+=bad;s->errors+=bad;
+                }
+            }
+        }
         if(s->rank()){
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>11*tiles){
@@ -1852,6 +1914,20 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+unsigned vkcf_tx_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->tx():0u;
+}
+void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,uint64_t start){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||bucket>=4)return;
+    auto& v=s->txReports[bucket];
+    if(start)v.ns+=vkcf_me_clock()-start;
+    ++v.calls;v.pixels+=area;
+    if(flags&1)++v.empty;
+    if(flags&2)++v.txt;
+    if(flags&4)++v.txs;
 }
 unsigned vkcf_rank_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

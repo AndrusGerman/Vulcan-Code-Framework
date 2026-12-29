@@ -6,6 +6,29 @@ function Assert-Av2Storage($Profile,[int]$Expected){
        $s.allocations -lt $s.chunks -or $s.assigned -lt 131072 -or $s.reserved -gt 12GB -or
        $s.reserved -lt $s.assigned -or !$s.peak_working_set){throw 'Incomplete mapped picture storage'}
 }
+function Assert-Av2Tx($Profile,[int]$Mode){
+    $t=$Profile.tx_gpu
+    if([int]$t.mode -ne $Mode -or $Mode -notin 0..8){throw 'GPU transform policy mismatch'}
+    if(!$Mode){return}
+    $audit=($Mode%2 -eq 0)
+    if(!$t.frames -or $t.frames -ne $Profile.open_me.frames -or $t.errors -ne 0 -or
+       $t.audit -ne $audit -or $t.checked -lt $t.eligible_cells -or $t.eligible_cells -lt $t.strict_cells -or
+       ($audit -and (!$t.checked -or !$t.eligible_cells)) -or (!$audit -and $t.checked)){
+        throw 'Invalid GPU transform map'
+    }
+    foreach($name in 'intra','other_inter','matched','strict'){
+        $b=$t.$name
+        if($null -eq $b.calls -or $b.calls -lt 0 -or $b.pixels -lt $b.calls -or
+           $b.empty_luma -gt $b.calls -or $b.txt_enabled -gt $b.calls -or $b.txs_enabled -gt $b.calls -or
+           ($audit -and $b.calls -and $b.worker_ms -le 0) -or (!$audit -and $b.worker_ms)){
+            throw "Invalid transform counters $name"
+        }
+    }
+    if(!$audit -and ($t.intra.calls -or $t.other_inter.calls -or ($Mode -eq 1 -and $t.matched.calls))){
+        throw 'Unexpected shortcut outside the transform policy'
+    }
+    if(!$t.strict.calls -and !$t.matched.calls){throw 'No GPU transform recommendations consumed'}
+}
 function Assert-Av2Rank($Profile,[int]$Mode){
     $r=$Profile.rank_gpu
     if([int]$r.mode -ne $Mode -or $Mode -notin 0..8){throw 'Rank mode mismatch'}

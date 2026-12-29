@@ -740,3 +740,51 @@ Se utilizó el perfil dual-flujo-local3-tip3-recon1-budget1-rows6-lr1-moments1-f
 | Híbrida TPL7 | 56,658 | 1,694 | 1 073 228 | 96,644 | 2709 | 6881 | 3372 |
 
 El híbrido consiguió 1,5895× (+58,95 %), +2,47 % de bytes y −0,562 VMAF tras el mapeo de tonos a 1080p. La GPU registró 3,91 % medio, 44 % de pico y 438 MiB máximos del dispositivo. Se devolvieron las 783 asignaciones de CPU y las 781 del híbrido. Cada sesión reservó 7309 MiB de archivos temporales en 28 secciones. La decodificación independiente confirmó 96 imágenes en cada vídeo, 10 bits, rango limitado, 9/16/9 y el MDCV esperado. Los dos vídeos coincidieron por SHA-256 con sus equivalentes CPU y TPL1 de loop263. La prueba no satisface el criterio sostenido de dos rondas, dos escenas y 2× en cada par.
+
+## 2.80. Diagnóstico de CDEF y análisis de residuos en Vulkan
+
+### Referencia previa en 4K
+
+loop279-action240 usa los mismos binarios y perfil TPL7 de la sección anterior, con 240 fotogramas por pasada. Se intercambió el orden de ejecución entre rondas. Los dos vídeos de cada ruta coinciden por SHA-256 y AVM mostró los 240 fotogramas de cada archivo distinto. El análisis de calidad se retomó desde los IVF guardados tras una interrupción. Los tiempos de codificación quedaron intactos.
+
+| Ruta | Ronda 1 (s) | Ronda 2 (s) | fps conjuntos | Bytes de vídeo | PSNR 4K | VMAF SDR 1080p |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 116,409 | 123,371 | 2,002 | 996 057 | 51,819 | 98,166 |
+| Híbrida TPL7 | 68,866 | 68,082 | 3,505 | 1 027 476 | 51,501 | 97,426 |
+
+La razón entre tiempos acumulados fue 1,7509×, con mínimo de 1,6904×, +3,15 % de bytes y −0,740 VMAF. El tiempo de pared bajó un 42,9 %. La telemetría del dispositivo dio medias de 7,48 % y 6,77 % y picos de 42 % y 37 % en las pasadas híbridas, con un máximo de 438 MiB. Las marcas de tiempo Vulkan acumularon 4,367 y 4,487 s. Estas medidas cubren trabajos instrumentados del codificador y la telemetría mide toda la GPU. La primera pasada híbrida registró 31,66 s con decisiones de modo en curso, de los que 11,91 s fueron exclusivos de esta etapa según las tareas observadas.
+
+En loop279-scene240, la CPU completó 240 imágenes en 232,229 s. Durante la pasada híbrida del 29 de diciembre de 2026 a las 02:11:59–02:12:03, Windows registró eventos 14 y 153 de nvlddmkm, incluidos Reset TDR y Restarting TDR. El primer error observado por VKCF fue ErrorDeviceLost en waitForFences dentro de vkcf_cdef_dispatch. El proceso devolvió error y no hay un par válido de esa escena. La espera identifica dónde se observó la pérdida del dispositivo. No determina el desencadenante. El equipo estaba en Silent al consultar el plan de energía. Las rondas previas carecen de registro continuo del plan.
+
+### Protección de pruebas y franjas
+
+av2-clock.ps1 consulta el GUID del plan activo al inicio, cada 250 ms y al terminar. Una transición invalida la serie. av2-compare.ps1 separa planes y rechaza mezclas de series antiguas y nuevas. Con -Nvidia, después de cada proceso, av2-loop.ps1 comprueba los eventos de pantalla 4101 y de NVIDIA 14 y 153 del intervalo. Ante un evento o un error al consultar el registro crea driver-invalid.json y detiene la serie. Se comprobó el detector con el intervalo real del incidente y un intervalo sin eventos. El código no modifica energía, ventiladores ni tiempos de recuperación de Windows.
+
+VKCF_AV2_CDEF_ROWS admite entre 1 y 1024 filas de bloques de 8×8 por envío. Cero mantiene el envío por imagen. Las direcciones, los costes de luma y los de croma se calculan en la misma franja. Las lecturas del borde siguen usando el plano completo. La última franja admite una cantidad parcial de grupos. El procesador espera la señal de cada envío y publica los resultados al completar todas las franjas. Se registran las llamadas por imagen y los envíos reales por separado. Esta medida permite ensayar cargas más cortas, sin asumir que solucionará un TDR.
+
+### Análisis de transformadas
+
+VKCF_AV2_TX activa en dual y dual-flujo un análisis del residuo de la mejor referencia de movimiento entero en cada celda de 16×16. El shader de movimiento ejecuta 16 transformadas de Walsh 4×4 sobre muestras de preanálisis de 8 bits y utiliza tanto la suma de coeficientes AC absolutos como el pico por subbloque y el SAD. Dos palabras por región de 64×64 codifican la referencia y la confianza de 16 celdas. Los bordes sin cobertura, las imágenes sin espacio y las referencias inconsistentes conservan la decisión nativa. El mapa cabe antes de la palabra de presupuesto y se transfiere con la tabla de movimiento existente.
+
+Los perfiles impares de -tx1 a -tx7 solicitan DCT en candidatos inter elegibles de capas altas en PD1. El nivel 1 exige confianza estricta, el 3 permite el segundo umbral, el 5 permite que cada celda coincida con una de las dos referencias de una predicción compuesta y el 7 extiende la restricción del particionado de transformadas a la confianza moderada. Los ajustes originales se restauran tras el candidato. Se mantienen los cálculos de predicción y reconstrucción, RDOQ y entropía de SVT. Los niveles pares auditan el mapa con un producto matricial independiente en C++, miden trabajo de los hilos y conservan la evaluación nativa. El valor predeterminado es cero.
+
+### Ensayo de diagnóstico con Silent
+
+En loop280, tipHD96 de 1920×1088, 96 imágenes, CRF 132, preset 5, LP automático y 31 filas por envío de CDEF, se completó una ronda.
+
+| Ruta | s | fps | Bytes | VMAF tras mapeo a SDR |
+| --- | ---: | ---: | ---: | ---: |
+| CPU SIMD | 51,702 | 1,857 | 481 948 | 90,145 |
+| Híbrida TPL7 | 20,962 | 4,580 | 493 349 | 88,194 |
+| Auditoría TX8 | 43,662 | 2,199 | 493 349 | 88,194 |
+| Híbrida TX7 | 24,370 | 3,939 | 494 079 | 88,238 |
+
+CPU y TPL7 coinciden por SHA-256 con map279-cpu y map279-dual-flujo. CDEF realizó 240 envíos para 48 imágenes. TX8 conservó exactamente el vídeo de TPL7. Se verificaron 775 200 celdas en 95 imágenes con cero diferencias. De las 68 314 llamadas observadas en la última etapa RD de las capas seleccionadas, 7086 coincidieron con el mapa de referencias. Consumieron 808,24 de 13 947,96 ms acumulados por los trabajadores (5,79 %). Ninguna tenía activa la búsqueda de particiones de transformadas. TX7 restringió 6911 búsquedas de tipo de transformada. Fue más lento que TPL7 en la ronda y ambas variantes perdieron más de un punto VMAF respecto a CPU. La prueba sirve para diagnóstico y no acredita la meta UHD.
+
+Pasaron las 15 pruebas de CTest y av2_coherence_test con validación de sincronización de Khronos. La prueba cubre siete referencias, permutación de ranuras, memoria insuficiente para el mapa opcional, filas y columnas incompletas, las tres categorías de confianza, la máscara de referencias y la palabra de presupuesto. Se rechazaron 14 alteraciones de tiempos, eventos o contadores. benchmarks/av2-tx-check.ps1 compara la auditoría con su control dentro de una misma serie.
+
+### Comprobación corta UHD en Silent
+
+En loop280-uhd se codificaron los 96 fotogramas 4K de tip96, con el mismo CRF, preset y configuración de memoria de loop279. Se desactivó TX y se eligieron 15 filas por envío de CDEF. El control AVX-512 tardó 123,621 s (0,777 fps) y el híbrido 79,469 s (1,208 fps). La mejora fue del 55,56 % en fotogramas por segundo, equivalente a un 35,72 % menos de tiempo. Cada salida coincide por SHA-256 con su equivalente de loop279. La diferencia de tamaño se mantiene en +2,47 % y la de VMAF con mapeo de tonos en −0,562.
+
+Se enviaron 864 franjas para 48 imágenes. Con las 48 selecciones conjuntas hubo 912 mediciones en la categoría CDEF. El máximo instrumentado fue de 5,89 ms frente a 16,15 ms en loop279 y la suma de tiempos entre envío y señal fue de 635,60 ms frente a 487,26 ms. El perfil de energía anterior no se muestreaba, por lo que la diferencia entre series no aísla el efecto de las franjas. La GPU registró 2,95 % medio, 21 % de pico y 447 MiB máximos de dispositivo. Las 154 muestras de la ruta híbrida fueron legibles. En CPU solo se obtuvieron 61 de 134 lecturas válidas, todas al 0 %. La serie pasó sin eventos de recuperación detectados. Una ronda corta no demuestra estabilidad sostenida ni la meta de 2×.

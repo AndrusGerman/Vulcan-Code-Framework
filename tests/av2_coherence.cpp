@@ -92,5 +92,49 @@ int main(){
             else if((word&0x01010101u)||!(word&64u)||bool(word&2u)!=(policy>=3))return 8;
         }
     }
+    // The TX map needs two more words per tile and must not collide
+    // with the frame budget. Check a fallback and a padded, odd tile grid.
+    if(count>13*tiles)return 9;
+    std::fill(tmp.begin(),tmp.end(),~0u);
+    rankMe.run(rankGpu,0,costs,refs,rw,rh,false,3,tmp.data(),tmp.data()+count,
+               false,true,true,10,3,5,true,3,true,3,2,2);
+    if(tmp[count+11*tiles]!=~0u || (tmp.back()>>24)!=0xb1u)return 10;
+    constexpr unsigned tw=580,th=516,tx=(tw+63)/64,ty=(th+63)/64,nt=tx*ty;
+    constexpr unsigned tc=((tw+15)/16)*((th+15)/16),ts=tw+24;
+    static_assert(tc>13*nt);
+    compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th));
+    OpenMe txMe(txGpu);
+    av2::MotionTable tm(tw,th,7);
+    std::vector<uint8_t> images(8*ts*th);
+    std::vector<uint32_t> out(tc*2,~0u);
+    for(unsigned i=0;i<8;i++){
+        auto p=images.data()+i*ts*th;
+        refs[i]={p,ts,300+i};
+        for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++){
+            const unsigned off=y*ts+x;
+            if(!i){p[off]=uint8_t(48+rng()%144);continue;}
+            const unsigned noise=(x/16+y/16)%4;
+            const int delta=noise==0?0:noise==1?1:noise==2?3:10;
+            p[off]=uint8_t(images[off]+(i==1+(x/64)%7?((rng()&1)?delta:-delta):24));
+        }
+    }
+    unsigned votes[3]={},mask=0;
+    for(unsigned iter=0;iter<2;iter++){
+        if(iter)std::swap(refs[1],refs[7]);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,2,8);
+        if((out.back()>>24)!=0xb1u)return 11;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
+            const unsigned tile=y*tx+x;
+            if(out[tc+10*nt+tile]!=OpenMe::weakMask(tm.block(x,y),7,false))return 12;
+            for(unsigned k=0;k<16;k++){
+                const unsigned v=(out[tc+11*nt+2*tile+k/8]>>(4*(k%8)))&15u;
+                if(v!=OpenMe::residualVote(tm,refs,tw,th,x,y,k))return 13;
+                if(tm.block(x,y)){votes[v?1+(v>>3):0]++;mask|=1u<<(v&7);}
+                else if(v)return 14;
+            }
+        }
+    }
+    if(!votes[0]||!votes[1]||!votes[2]||mask!=255)return 15;
     return 0;
 }

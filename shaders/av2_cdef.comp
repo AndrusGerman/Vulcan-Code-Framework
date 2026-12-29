@@ -4,12 +4,12 @@
 layout(local_size_x=8,local_size_y=16) in;
 layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
 layout(set=0,binding=1,std430) writeonly buffer Dst { uint result[]; };
-layout(push_constant) uniform PC { uint base, width, total, shift; } p;
+layout(push_constant) uniform PC { uint base, width, total, shift, first; } p;
 shared int samples[16][64];
 shared uint score[16][8];
 void main(){
     uint d=gl_LocalInvocationID.x, b=gl_LocalInvocationID.y;
-    uint block=gl_WorkGroupID.x*16+b;
+    uint block=p.first+gl_WorkGroupID.x*16+b;
     uint stride=p.width/8;
     uint origin=(block/stride)*8*p.width+(block%stride)*8;
     for(uint i=d;i<64;i+=8){

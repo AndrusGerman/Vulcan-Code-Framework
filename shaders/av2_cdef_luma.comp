@@ -14,7 +14,7 @@ const int planeArea=side*side, tileArea=pitch*pitch;
 const int rowStride=planes*planeArea+1;
 layout(set=0,binding=0,std430) readonly buffer Src { uint pairs[]; };
 layout(set=0,binding=1,std430) buffer Dst { uint result[]; };
-layout(push_constant) uniform PC { uint base,width,total,shift,height,mask,damping; } p;
+layout(push_constant) uniform PC { uint base,width,total,shift,height,mask,damping,firstRow; } p;
 shared int tile[planes*tileArea];
 
 // An odd pitch avoids collisions across shared-memory banks in the reduction.
@@ -54,13 +54,14 @@ void record(uint k,uint lane,int delta){
 void main(){
     uint lane=gl_LocalInvocationIndex;
     uint channel=gl_LocalInvocationID.z, local=lane%planeArea;
-    ivec2 xy=ivec2(gl_WorkGroupID.xy)*side;
+    uvec2 block=gl_WorkGroupID.xy+uvec2(0,p.firstRow);
+    ivec2 xy=ivec2(block)*side;
     for(uint i=local;i<tileArea;i+=planeArea){
         ivec2 q=xy+ivec2(i%pitch,i/pitch)-2;
         tile[channel*tileArea+i]=q.x>=0 && q.y>=0 && q.x<int(p.width) && q.y<int(p.height)?
             readPixel(uint(q.y)*p.width+uint(q.x)):-1;
     }
-    uint id=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint id=block.y*gl_NumWorkGroups.x+block.x;
     uint vote=result[id];
     int direction=int(vote&7),variance=int(vote>>3);
     int factor=4+clamp(findMSB(variance>>6),0,12);

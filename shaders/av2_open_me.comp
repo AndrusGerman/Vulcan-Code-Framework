@@ -4,7 +4,7 @@
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
 layout(set=0,binding=1,std430) buffer Out { uint outData[]; };
-layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence,rankMode;} p;
+layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} p;
 shared uint winner;
 shared uint sad8[10*64],sad16[10*16],sad32[10*4],sad64[10];
 
@@ -100,6 +100,42 @@ uint splitVote(uint addr,uint quadrant){
     if(coarse<total || coarse>9216u || peak>4096u || 4u*(coarse-total)>coarse+2048u)return 0u;
     return 1u<<(19u+quadrant);
 }
+// Evaluate sixteen 4x4 Walsh transforms of the full-pel residual in
+// each complete 16x16 cell. Discard DC, guard both total AC activity
+// and the most textured 4x4 patch. Slot zero means no recommendation.
+shared uint txVotes[8];
+ivec4 walsh4(ivec4 v){
+    ivec4 a=ivec4(v.x+v.y,v.x-v.y,v.z+v.w,v.z-v.w);
+    return ivec4(a.x+a.z,a.y+a.w,a.x-a.z,a.y-a.w);
+}
+uint residualVote(ivec2 origin,uint rec,uint r){
+    uint sad=rec&0xfffffu;
+    if(sad>1536u)return 0u;
+    ivec2 mv=ivec2(bitfieldExtract(int(rec),20,6),bitfieldExtract(int(rec),26,6));
+    uint ref=p.base+((p.slots>>(4*r))&15)*p.plane;
+    uint total=0,peak=0;
+    for(int j=0;j<16;j+=4)for(int i=0;i<16;i+=4){
+        ivec4 rows[4];
+        for(int y=0;y<4;y++){
+            ivec4 v;
+            for(int x=0;x<4;x++){
+                ivec2 pt=origin+ivec2(i+x,j+y);
+                v[x]=sampleSource(pt)-load8(ref,pt+mv);
+            }
+            rows[y]=walsh4(v);
+        }
+        ivec4 a=rows[0]+rows[1],b=rows[0]-rows[1];
+        ivec4 c=rows[2]+rows[3],d=rows[2]-rows[3];
+        ivec4 dc=a+c;
+        dc.x=0;
+        uvec4 v=uvec4(abs(dc)+abs(a-c)+abs(b+d)+abs(b-d));
+        uint ac=v.x+v.y+v.z+v.w;
+        peak=max(peak,ac);
+        total+=ac;
+    }
+    if(peak>640u||total>5120u)return 0u;
+    return (r+1u)|((sad<=512u&&peak<=256u&&total<=2048u)?8u:0u);
+}
 void makeTree(){
     uint i=gl_LocalInvocationIndex;
     uint nx=p.w/64,ny=p.h/64,pitch=(p.w+15)/16;
@@ -111,6 +147,7 @@ void makeTree(){
     uint addr=(coord.y*nx+coord.x)*p.refs*85;
     if(i<4){
         children[i]=0;worst[i]=0;coverage[i]=0;
+        if(p.txMode!=0u){txVotes[i*2]=0;txVotes[i*2+1]=0;}
         spatial[i]=0;guidance[i]=0;
         preferredRef[i]=0;prefer32[i]=0;
         tileCost[i]=0xffffffffu;tileMv[i]=0;
@@ -122,10 +159,11 @@ void makeTree(){
     if(valid){
         uint id=(c&1)|((c>>1)&2)|((c&2)<<1)|((c&8));
         // c is raster x+4*y. Morton bits are x0,y0,x1,y1.
-        uint cost=0xffffffffu,mv=0;
+        uint cost=0xffffffffu,mv=0,selected=0;
         for(uint r=0;r<p.refs;r++){
             uint rec=addr+r*85;
-            err=min(err,outData[rec+5+id]&0xfffffu);
+            uint residual=outData[rec+5+id]&0xfffffu;
+            if(residual<err){err=residual;selected=r;}
             if(c==0 && (outData[rec]&0xfffffu)<cost){
                 cost=outData[rec]&0xfffffu;
                 mv=outData[rec]>>20;
@@ -160,6 +198,11 @@ void makeTree(){
             if(p.tree>=20u&&c<4u)atomicOr(coverage[q],splitVote(addr,c));
             // Three independent 5-bit counts per complete 64x64 region.
             atomicAdd(coverage[q],uint((votes&15u)==15u)+32u*uint((votes&16u)!=0u)+1024u*uint((votes&32u)!=0u));
+        }
+        if(p.txMode!=0u){
+            ivec2 xy=ivec2(coord*64u+16u*uvec2(c%4,c/4));
+            uint v=residualVote(xy,outData[addr+85*selected+5+id],selected);
+            atomicOr(txVotes[q*2+c/8],v<<(4*(c%8)));
         }
         atomicAdd(children[q],err);
         atomicMax(worst[q],err);
@@ -204,6 +247,12 @@ void makeTree(){
     if(i>=64)return;
     uvec2 cell=coord*4+uvec2(c%4,c/4);
     if(cell.x>=pitch || cell.y>=(p.h+15)/16)return;
+    if(p.txMode!=0u && c==0u){
+        uint stride=(p.w+63)/64,tiles=stride*((p.h+63)/64);
+        uint dst=nx*ny*p.refs*85+pitch*((p.h+15)/16)+11u*tiles+1u+2u*(coord.y*stride+coord.x);
+        outData[dst]=txVotes[2*q];
+        outData[dst+1]=txVotes[2*q+1];
+    }
     if(p.tree>=15u && c==0u){
         uint stride=(p.w+63)/64,tiles=stride*((p.h+63)/64);
         uint base=nx*ny*p.refs*85+pitch*((p.h+15)/16)+9u*tiles+1u;

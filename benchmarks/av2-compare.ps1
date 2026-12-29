@@ -17,6 +17,8 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
 $line=$null
+$plan=$null
+$bandSetting=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
 if($ReferenceCrf -ge 0){$profiles+='cpu-reference'}
@@ -36,6 +38,9 @@ $cases=foreach($directory in $Directories){
     if($null -ne $line -and $line -ne $sourceLine){throw 'Different power sources across scenes'}
     if($sourceLine -eq '255'){throw "Unknown power source in $dir"}
     $line=$sourceLine
+    $scheme=[string](Import-Csv -LiteralPath "$dir/times.csv"|Select-Object -First 1).scheme
+    if($null -ne $plan -and $scheme -ne $plan){throw 'Different power schemes across scenes'}
+    $plan=$scheme
     $files=@(Get-Content -LiteralPath "$dir/inputs.json" -Raw|ConvertFrom-Json)
     if($files.Count -ne 4){throw "Missing input fingerprints in $dir"}
     $fingerprint=$files[0..2].Hash -join '/'
@@ -75,6 +80,11 @@ $cases=foreach($directory in $Directories){
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $tx=[int]$row.txMode
+        Assert-Av2Tx $p $tx
+        if([long]$row.txFrames -ne [long]$p.tx_gpu.frames -or ($row.mode -in 'cpu','cpu-reference' -and $tx)){
+            throw "Invalid TX coverage $base"
+        }
         if([long]$row.storageBytes -ne [long]$p.storage.assigned -or
            [long]$row.storagePeakWS -ne [long]$p.storage.peak_working_set){throw "Invalid mapped storage counters $base"}
         $physical=$p.pools.recon
@@ -98,6 +108,15 @@ $cases=foreach($directory in $Directories){
         if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
            $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}
         if($row.mode -eq $Mode){
+            $bands=[int]$p.cdef_gpu.band_rows
+            if([int]$row.cdefRows -ne $bands -or $p.cdef_gpu.incomplete_rows -or
+               ($null -ne $bandSetting -and $bands -ne $bandSetting)){throw "Inconsistent CDEF profile $base"}
+            $bandSetting=$bands
+            if($null -ne $p.cdef_gpu.submits){
+                $perFrame=if($bands){[Math]::Ceiling([int]($geometry.Split('x')[1])/(8*$bands))}else{1}
+                if([long]$row.cdefSubmits -ne $p.cdef_gpu.submits -or
+                   $p.cdef_gpu.submits -ne $p.cdef_gpu.compute.calls*$perFrame){throw "Invalid CDEF submits $base"}
+            }
             if([int]$row.localMode -ne [int]$p.local_gpu.mode -or $p.local_gpu.differences -or
                $p.local_gpu.mode -in 2,4 -or ($null -ne $localSetting -and $localSetting -ne [int]$row.localMode)){
                 throw "Invalid local profile $base"
@@ -110,11 +129,13 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutRank=$Mode -replace '-rank[1-8]$',''
+            $withoutTx=$Mode -replace '-tx[1-8]$',''
+            if(($tx -and $Mode -ne "$withoutTx-tx$tx") -or (!$tx -and $withoutTx -ne $Mode)){throw "Invalid TX label $base"}
+            $withoutRank=$withoutTx -replace '-rank[1-8]$',''
             $rank=[int]$row.rankMode
             Assert-Av2Rank $p $rank
-            if(($rank -and ($Mode -ne "$withoutRank-rank$rank" -or [long]$row.rankTiles -ne $p.rank_gpu.tiles)) -or
-               (!$rank -and $withoutRank -ne $Mode)){throw "Invalid rank label $base"}
+            if(($rank -and ($withoutTx -ne "$withoutRank-rank$rank" -or [long]$row.rankTiles -ne $p.rank_gpu.tiles)) -or
+               (!$rank -and $withoutRank -ne $withoutTx)){throw "Invalid rank label $base"}
             $withoutReview=$withoutRank -replace '-review[1-6]$',''
             $review=[int]$row.reviewMode
             Assert-Av2Review $p $review
@@ -304,6 +325,13 @@ $cases=foreach($directory in $Directories){
     $shortest=($rows|Where-Object mode -ne cpu-reference|Measure-Object seconds -Minimum).Minimum
     $loads=@($cpu|Where-Object {[int]$_.deviceSamples -gt 0 -and $_.deviceGpuAvg -ne ''}|
         ForEach-Object {[double]$_.deviceGpuAvg})
+    $coverage=@(foreach($sample in $cpu){
+        $n=[long]$sample.deviceSamples
+        $lost=[long]$sample.deviceMissing
+        if($n -lt 0 -or $lost -lt 0){throw 'Invalid device sample count'}
+        if($n){$n/($n+$lost)}else{0}
+    })
+    $minCoverage=($coverage|Measure-Object -Minimum).Minimum
     $peakMean=($loads|Measure-Object -Maximum).Maximum
     $quiet=$loads.Count -eq $cpu.Count -and $peakMean -le $MaxCpuDeviceLoad
     $extra=$null
@@ -319,10 +347,11 @@ $cases=foreach($directory in $Directories){
         cpuFps=$frameCount/$simdTime.Sum;hybridFps=$frameCount/$hybridTime.Sum
         pooledSpeedup=$simdTime.Sum/$hybridTime.Sum;bestVsBest=$simdTime.Minimum/$hybridTime.Minimum
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
-        maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
+        maxCpuDeviceLoad=$peakMean;quietControl=$quiet;minCpuTelemetryCoverage=$minCoverage;
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
-        passed=[int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        scheme=$scheme
+        passed=[int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum
