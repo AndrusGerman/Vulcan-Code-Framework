@@ -87,6 +87,9 @@ void validateAv2(const nlohmann::json& j,unsigned mode){
     cout<<"HME | "<<j.at("gpu")<<" | gpu_regions="<<j.at("gpu_regions")
         <<" | consumed="<<j.at("gpu_consumed")<<" | audited="<<j.at("audited")
         <<" | errors="<<j.at("mismatches")<<" | failures="<<j.at("failures")<<endl;
+    if(j.contains("first_failure"))cerr<<"AV2 failure | "<<j.at("first_failure")<<endl;
+    if(j.contains("tip_rows")&&(j.at("failures")!=0||j.at("mismatches")!=0))
+        cerr<<"AV2 TIP verification | "<<j.at("tip_rows").dump()<<endl;
     require(j.at("mismatches")==0 && (mode<2||j.at("failures")==0),"AV2 GPU check failed");
     const bool isolatedCdef=mode==44||mode==45||mode==47||mode==48||mode==50||mode==51;
     if(mode>=65){

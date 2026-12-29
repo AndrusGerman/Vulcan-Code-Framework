@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "hooks.h"
 #include "activity.hpp"
+#include "tip-rows.hpp"
 #include "field.hpp"
 #include "recon-window.hpp"
 #include "gdf.hpp"
@@ -21,6 +22,8 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <cstdio>
+#include <exception>
 
 using namespace vkcf;
 using Counter=std::atomic<uint64_t>;
@@ -133,6 +136,18 @@ struct Session {
     Counter cells{0},pairs{0},leaves{0},leafPixels{0},trees{0},fastModes{0};
     Counter adaptive{0},highMotion{0},largeRegions{0},coherent{0},stationary{0};
     Counter eligible{0},runs{0},gpuCandidates{0},used{0},checks{0},errors{0},failures{0};
+    char firstFailure[320]{};
+    void failed(const char* function,unsigned line) noexcept {
+        if(failures.fetch_add(1))return;
+        auto note=[&](const char* msg){
+            std::snprintf(firstFailure,sizeof(firstFailure),"%s (line %u) %s",function,line,msg);
+        };
+        if(auto ex=std::current_exception()){
+            try{std::rethrow_exception(ex);}
+            catch(const std::exception& e){note(e.what());}
+            catch(...){note("unidentified exception");}
+        }else note("invalid result or duplicate registration");
+    }
     Bucket buckets[5];
     Counter diffCost{0},diffVector{0};
     std::array<Counter,65> widths{};
@@ -173,6 +188,10 @@ struct Session {
         return v[0]>='1'&&v[0]<='4'?v[0]-'0':0;
     }();
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
+    std::unique_ptr<av2::TipRows> rowPool;
+    bool rowAudit=false;
+    Profile rowTime;
+    Counter rowCount{0},rowSamples{0},rowFailures{0};
     const unsigned budgetMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -209,6 +228,12 @@ struct Session {
         }
     }
     Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){
+        char workers[2]{};
+        if((m==69||m==71)&&tipMode!=4&&GetEnvironmentVariableA("VKCF_AV2_ROWS",workers,2)==1&&
+           workers[0]>='2'&&workers[0]<='8'){
+            rowPool=std::make_unique<av2::TipRows>(workers[0]-'0');
+            rowAudit=GetEnvironmentVariableA("VKCF_AV2_ROWS_AUDIT",workers,2)==1&&workers[0]=='1';
+        }
         char measure[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_ACTIVITY",measure,2)==1&&measure[0]=='1'){
             activity=std::make_unique<av2::Activity>();
@@ -240,7 +265,7 @@ struct Session {
                 auto t=vkcf_me_clock();
                 gpu->run(list,n);
                 device.add(t);
-            } catch(...){++failures;}
+            } catch(...){failed(__func__,__LINE__);}
         });
         wait.add(start);
         if(failures||job.cost==UINT32_MAX)return false;
@@ -254,6 +279,7 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(failures)j["first_failure"]=firstFailure;
         if(activity)j["activity"]=activity->report();
         if(rate)j["rate_trace"]=rate->report();
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
@@ -286,6 +312,8 @@ struct Session {
                 j["planes_saved"][i?"lr":"dlf"]={{"pairs",planePairs[i].load()},
                     {"allocation_bytes",planeAllocated[i].load()},{"copy_bytes",planeCopied[i].load()}};
         }
+        if(rowPool)j["tip_rows"]={{"workers",rowPool->size()},{"audit",rowAudit},{"time",rowTime.dump()},
+            {"rows",rowCount.load()},{"samples",rowSamples.load()},{"differences",rowFailures.load()}};
         if(budgetMode)j["budget_gpu"]={{"mode",budgetMode},{"maps",budgetMaps.load()},
             {"checked",budgetChecks.load()},{"differences",budgetErrors.load()},{"eligible",budgetEligible.load()},
             {"changed",budgetChanged.load()},{"qindex_delta",budgetDelta.load()}};
@@ -510,7 +538,7 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
         s->centerTiles+=total;
         s->centerExec.add(start);
         return flags;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_center_used(void* opaque,unsigned errors,unsigned pixels){
     auto s=static_cast<Session*>(opaque);
@@ -539,6 +567,26 @@ int vkcf_tip_bypass(void* opaque){
     if(!s||s->tipMode!=4||(s->mode!=69&&s->mode!=71)||s->failures)return 0;
     ++s->tipBypassed;
     return 1;
+}
+unsigned vkcf_tip_workers(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->rowPool?s->rowPool->size():0;
+}
+int vkcf_tip_rows_audit(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->rowAudit;
+}
+void vkcf_tip_rows(void* opaque,unsigned rows,VkcfTipRow fn,void* job){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->rowPool||!rows||!fn)return;
+    const auto start=vkcf_me_clock();
+    s->rowPool->dispatch(rows,fn,job);
+    s->rowCount+=rows;
+    s->rowTime.add(start);
+}
+void vkcf_tip_rows_check(void* opaque,uint64_t samples,unsigned bad){
+    auto s=static_cast<Session*>(opaque);
+    if(s){s->rowSamples+=samples;s->rowFailures+=bad;s->checks+=samples;s->errors+=bad;}
 }
 int vkcf_tip_enabled(void* opaque){
     auto s=static_cast<Session*>(opaque);
@@ -601,7 +649,7 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
             const auto raw=scores+4*i;
             const unsigned flags=raw[3]>>16;
             const unsigned cost[]={raw[0]&65535u,raw[1]&65535u,raw[2]&65535u,raw[3]&65535u};
-            if(flags>(transform?63u:7u)){++s->failures;return 0;}
+            if(flags>(transform?63u:7u)){s->failed(__func__,__LINE__);return 0;}
             if(reuse){
                 const unsigned x=i%(w/8),y=i/(w/8);
                 const bool predicted=flags&(((s->reconMode-1)&2u)?2u:1u);
@@ -616,7 +664,7 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
                     cell|=packed<<bit;
                 }
             }
-            if(*std::max_element(cost,cost+4)>64*1023){++s->failures;return 0;}
+            if(*std::max_element(cost,cost+4)>64*1023){s->failed(__func__,__LINE__);return 0;}
             if(audit){
                 unsigned cpu[4]={},edges=0;
                 int samples[3][64];
@@ -699,7 +747,7 @@ int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned
         if(s->tipMode==2||!skip)return 0;
         ++s->tipSkipped;
         return 1;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,const uint64_t* uv,
                const int* yi,const int* ui,const int* sizes,VkcfJoint* out){
@@ -766,9 +814,9 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         auto result=static_cast<const uint32_t*>(g.output.ptr);
         for(unsigned k=0;k<8;k++,result+=10){
             out->costs[k]=(uint64_t(result[9])<<32)|result[8];
-            if(out->costs[k]>(maxY+maxUv)*blocks){++s->failures;return 0;}
+            if(out->costs[k]>(maxY+maxUv)*blocks){s->failed(__func__,__LINE__);return 0;}
             for(unsigned i=0;i<=k;i++){
-                if(result[i]>=ny*nu){++s->failures;return 0;}
+                if(result[i]>=ny*nu){s->failed(__func__,__LINE__);return 0;}
                 out->y[k][i]=yi[result[i]/nu];
                 out->uv[k][i]=ui[result[i]%nu];
             }
@@ -778,7 +826,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         s->jointBlocks+=blocks;
         s->jointPairs+=ny*nu;
         return s->jointMode;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_joint_compare(void* opaque,unsigned error){
     auto s=static_cast<Session*>(opaque);
@@ -885,7 +933,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         s->cdefExec.add(t);
         s->cdefBlocks+=blocks;
         return (s->auditCdef()?2:1)|(trial?4:0)|(chroma?8:0);
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_cdef_cost(void* opaque,unsigned plane,unsigned errors){
     auto s=static_cast<Session*>(opaque);
@@ -1025,9 +1073,9 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         s->checks+=s->open->verified-checks;s->errors+=s->open->differences-diff;
         if(s->route!=20&&s->route!=27){
             std::unique_lock<std::shared_mutex> guard(s->tableLock);
-            if(!s->tables.emplace(key,std::move(table)).second)++s->failures;
+            if(!s->tables.emplace(key,std::move(table)).second)s->failed(__func__,__LINE__);
         }
-    }catch(...){++s->failures;}
+    }catch(...){s->failed(__func__,__LINE__);}
 }
 // Called once per nonempty segment. SVT counts completed regions only
 // after the final read. Rehashing the map cannot move a heap-allocated table.
@@ -1040,7 +1088,7 @@ const void* vkcf_av2_open_segment(void* opaque,const void* key){
         if(it==s->tables.end())return nullptr;
         ++s->meSegments;
         return it->second.get();
-    }catch(...){++s->failures;return nullptr;}
+    }catch(...){s->failed(__func__,__LINE__);return nullptr;}
 }
 // Preserve the entry point used by earlier companions.
 int vkcf_av2_open_consume(void* opaque,const void* key,unsigned x,unsigned y,unsigned n,unsigned stride,
@@ -1066,7 +1114,7 @@ int vkcf_av2_open_read(void* opaque,const void* view,unsigned x,unsigned y,unsig
             std::memcpy(mv+i*4,&vector,4);
         }
         ++s->accepted;return 1;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_av2_open_release(void* opaque,const void* key){
     auto s=static_cast<Session*>(opaque);
@@ -1074,7 +1122,7 @@ void vkcf_av2_open_release(void* opaque,const void* key){
     try{
         std::unique_lock<std::shared_mutex> guard(s->tableLock);
         s->tables.erase(key);
-    }catch(...){++s->failures;}
+    }catch(...){s->failed(__func__,__LINE__);}
 }
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
 void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned group,const uint64_t* totals){
@@ -1140,7 +1188,7 @@ int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w
         s->checks+=s->temporal->verified-before;s->errors+=s->temporal->differences-diff;
         s->tfExec.add(t);s->tfRefs+=refs;s->tfPixels+=uint64_t(w)*h;s->tfChroma+=chroma!=0;
         return s->auditFilter()?0:1;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,uint32_t h,
                    uint64_t frame,uint32_t* out,uint32_t capacity){
@@ -1215,7 +1263,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!pair)return 0;
         if(s->route==11)return 6;
         return s->route==14?13:s->route==22?16:s->route;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_av2_leaf(void* opaque,unsigned side){
     auto s=static_cast<Session*>(opaque);
@@ -1285,7 +1333,7 @@ void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* 
         ++s->gdfFrames;
         guard.release(); // same optimizing thread releases at vkcf_gdf_end
         return s;
-    }catch(...){++s->failures;return nullptr;}
+    }catch(...){s->failed(__func__,__LINE__);return nullptr;}
 }
 void vkcf_gdf_flush(void* opaque){
     auto s=static_cast<Session*>(opaque);
@@ -1297,7 +1345,7 @@ void vkcf_gdf_flush(void* opaque){
         s->gdfExec.add(t);
         s->gdfUnits+=n;
         if(s->mode==10){s->checks+=n;s->gdfChecks+=n;s->gdfErrors+=diff;s->errors+=diff;}
-    }catch(...){++s->failures;}
+    }catch(...){s->failed(__func__,__LINE__);}
 }
 int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
                   const uint16_t* src,unsigned ss,uint16_t*const* lap,unsigned ls,const uint32_t* cls,unsigned cs,
@@ -1312,7 +1360,7 @@ int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsig
         s->gdfNs+=vkcf_me_clock()-t;
         s->gdfPixels+=uint64_t(w)*h;
         return s->mode==10?0:1;
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_gdf_check(void* opaque,int64_t orig,const int64_t* flg){
     auto s=static_cast<Session*>(opaque);
@@ -1333,7 +1381,7 @@ int vkcf_gdf_apply(void* opaque,unsigned mode,unsigned scale,unsigned n,const in
         s->appliedUnits+=s->gdf->selected;
         s->appliedPixels+=s->gdf->selectedPixels;
         return int(s->gdfReuse);
-    }catch(...){++s->failures;return 0;}
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_gdf_publish(void* opaque){
     auto s=static_cast<Session*>(opaque);
@@ -1378,7 +1426,7 @@ void vkcf_me_search(void* opaque,vkcf_sad_cpu fn,uint8_t* src,uint32_t ss,uint8_
         ~Release(){if(b)b->probing.clear();}
     } release{sample?&b:nullptr};
     auto t=vkcf_me_clock();
-    try{if(!s->submit(r)){timed();return;}}catch(...){++s->failures;timed();return;}
+    try{if(!s->submit(r)){timed();return;}}catch(...){s->failed(__func__,__LINE__);timed();return;}
     auto elapsed=vkcf_me_clock()-t;
     auto dx=int16_t(r.index%r.nx),dy=int16_t(r.index/r.nx);
     if(s->mode==3||sample){

@@ -77,14 +77,21 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
+            $stem=$Mode -replace '-rows[2-8]$',''
+            $workers=[int]$p.tip_rows.workers
+            if($workers -ne [int]$row.tipWorkers -or $p.tip_rows.audit -or $p.tip_rows.differences -or
+               ($workers -and ($Mode -ne "$stem-rows$workers" -or $p.tip_rows.time.calls -ne [int]$row.tipBuilds -or
+                $p.tip_rows.rows -ne [int]$row.tipRows)) -or (!$workers -and $stem -ne $Mode)){
+                throw "Invalid TIP workers $base"
+            }
             $budget=[int]$row.budgetMode
-            $label=$Mode -replace '-budget[1-4]$',''
+            $label=$stem -replace '-budget[1-4]$',''
             if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3 -or
                ($null -ne $budgetSetting -and $budgetSetting -ne $budget) -or
-               ($budget -and ($Mode -ne "$label-budget$budget" -or !$p.budget_gpu.changed -or
+               ($budget -and ($stem -ne "$label-budget$budget" -or !$p.budget_gpu.changed -or
                 $p.budget_gpu.checked -ne $p.budget_gpu.maps -or $p.budget_gpu.differences -or
                 $p.budget_gpu.changed -ne [int]$row.budgetChanged -or $p.budget_gpu.qindex_delta -ne [int]$row.budgetDelta)) -or
-               (!$budget -and $label -ne $Mode)){throw "Invalid rate budget $base"}
+               (!$budget -and $label -ne $stem)){throw "Invalid rate budget $base"}
             $budgetSetting=$budget
             $recon=[int]$row.reconMode
             if($recon -ne [int]$p.recon_gpu.mode -or $recon -notin 0,1,3,5,7 -or

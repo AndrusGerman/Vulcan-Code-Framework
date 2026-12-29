@@ -26,6 +26,11 @@ VKCF_ME int vkcf_planes_enabled(void*);
 VKCF_ME void vkcf_planes_saved(void*,unsigned,uint64_t,uint64_t);
 VKCF_ME int vkcf_tip_bypass(void*);
 VKCF_ME int vkcf_tip_enabled(void*);
+typedef void (*VkcfTipRow)(void*,unsigned,unsigned,unsigned);
+VKCF_ME unsigned vkcf_tip_workers(void*);
+VKCF_ME int vkcf_tip_rows_audit(void*);
+VKCF_ME void vkcf_tip_rows(void*,unsigned,VkcfTipRow,void*);
+VKCF_ME void vkcf_tip_rows_check(void*,uint64_t,unsigned);
 // Third plane aliases center search only in profiles where that search is disabled.
 // Low two header bits must stay zero for vkcf_get_center().
 #define VKCF_RECON_TAG 0x52454300u

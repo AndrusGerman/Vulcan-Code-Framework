@@ -41,6 +41,13 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorRows=$env:VKCF_AV2_ROWS
+        $priorRowsAudit=$env:VKCF_AV2_ROWS_AUDIT
+        $workers=0
+        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget[13])?)-rows([2-8])$'){
+            $mode=$Matches[1]
+            $workers=[int]$Matches[2]
+        }
         $priorBudget=$env:VKCF_AV2_BUDGET
         $budgetMode=0
         if($mode -match '^(dual(?:-flujo)?-local[13](?:-tip[13](?:-recon[1357])?)?)-budget([1-4])$'){
@@ -84,6 +91,8 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_ROWS="$workers"
+            $env:VKCF_AV2_ROWS_AUDIT='0'
             $env:VKCF_AV2_BUDGET="$budgetMode"
             $env:VKCF_AV2_RECON="$reconMode"
             $env:VKCF_AV2_TIP="$tipMode"
@@ -94,6 +103,8 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_ROWS=$priorRows
+            $env:VKCF_AV2_ROWS_AUDIT=$priorRowsAudit
             $env:VKCF_AV2_BUDGET=$priorBudget
             $env:VKCF_AV2_RECON=$priorRecon
             $env:VKCF_AV2_TIP=$priorTip
@@ -146,6 +157,12 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $stripes=$p.tip_rows
+        if($workers -ne [int]$stripes.workers -or $stripes.audit -or $stripes.samples -or $stripes.differences -or
+           ($workers -and ($stripes.time.calls -gt $p.mode_config.tip_bidir.calls+$p.mode_config.tip_single_side.calls -or
+            ($stripes.time.calls -and !$stripes.rows)))){
+            throw "Invalid TIP workers $prefix"
         }
         $budget=$p.budget_gpu
         if([int]$budget.mode -ne $budgetMode -or ($budgetMode -and (!$budget.maps -or
@@ -390,6 +407,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            tipWorkers=$workers;tipBuilds=$stripes.time.calls;tipRows=$stripes.rows;tipBuildMs=$stripes.time.ms;
             budgetMode=$budgetMode;budgetMaps=$budget.maps;budgetChanged=$budget.changed;budgetDelta=$budget.qindex_delta;
             satdBlocks=$recon.satd_blocks;satdVotes=$recon.satd_votes;satdQueries=$recon.satd_queries;satdShortcuts=$recon.satd_shortcuts;
             reconMode=$reconMode;reconFrames=$recon.frames;reconVotes=$recon.votes;reconBlocks=$recon.blocks;reconMotion=$recon.motion;reconRefine=$recon.refine;
@@ -413,6 +431,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-rows[2-8]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "TIP row output changed for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-budget[24]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

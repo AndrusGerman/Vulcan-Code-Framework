@@ -1,5 +1,7 @@
 #include "../codecs/av2/hooks.h"
 #include <array>
+#include <atomic>
+#include <thread>
 #include <cstdio>
 #include <windows.h>
 
@@ -65,6 +67,36 @@ static bool mapTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
     return !vkcf_me_close(s)&&ok;
 }
+struct RowTest {
+    std::array<std::atomic<unsigned>,271> seen{};
+    std::atomic<unsigned> invalid{0};
+    unsigned workers,rows;
+    static void visit(void* opaque,unsigned id,unsigned begin,unsigned end){
+        auto& t=*static_cast<RowTest*>(opaque);
+        if(id>=t.workers||begin>=end||end>t.rows){++t.invalid;return;}
+        for(unsigned i=begin;i<end;i++)++t.seen[i];
+    }
+};
+static bool rowTest(){
+    SetEnvironmentVariableA("VKCF_AV2_ROWS","4");
+    void* session=vkcf_me_open(71,nullptr);
+    void* cpu=vkcf_me_open(0,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_ROWS",nullptr);
+    if(!session||!cpu||vkcf_tip_workers(session)!=4||vkcf_tip_workers(cpu))return false;
+    std::atomic<bool> ok{true};
+    auto run=[&]{
+        for(unsigned j=1;j<=64;j++){
+            RowTest t{};t.workers=4;t.rows=j*53%271+1;
+            vkcf_tip_rows(session,t.rows,&RowTest::visit,&t);
+            if(t.invalid)ok=false;
+            for(unsigned i=0;i<t.rows;i++)if(t.seen[i]!=1)ok=false;
+        }
+    };
+    std::thread other(run);
+    run();other.join();
+    const int closed=vkcf_me_close(session)|vkcf_me_close(cpu);
+    return ok&&!closed;
+}
 static bool budgetTest(){
     SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
     SetEnvironmentVariableA("VKCF_AV2_BUDGET","1");
@@ -103,6 +135,6 @@ static bool isolation(){
 }
 int main(){
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
-    if(!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
+    if(!rowTest()||!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;
 }

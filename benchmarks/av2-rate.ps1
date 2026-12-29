@@ -38,6 +38,10 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
+if($runMode -match '^(.+)-rows([2-8])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.tip_rows.workers -ne [int]$Matches[2] -or $gpu.tip_rows.audit){throw 'Mismatched TIP workers'}
+}
 if($runMode -match '^(.+)-budget([13])$'){
     $runMode=$Matches[1]
     if([int]$gpu.budget_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched rate budget'}
@@ -56,6 +60,8 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_ROWS=[int]$gpu.tip_rows.workers
+    VKCF_AV2_ROWS_AUDIT=0
     VKCF_AV2_BUDGET=[int]$gpu.budget_gpu.mode
     VKCF_AV2_RECON=[int]$gpu.recon_gpu.mode
     VKCF_AV2_TIP=[int]$gpu.tip_gpu.mode
@@ -86,6 +92,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
+       [int]$p.tip_rows.workers -ne $settings.VKCF_AV2_ROWS -or $p.tip_rows.audit -or $p.tip_rows.differences -or
        [int]$p.budget_gpu.mode -ne $settings.VKCF_AV2_BUDGET -or $p.budget_gpu.differences -or
        ($settings.VKCF_AV2_BUDGET -and !$p.budget_gpu.changed) -or
        [int]$p.recon_gpu.mode -ne $settings.VKCF_AV2_RECON -or ($settings.VKCF_AV2_RECON -and !$p.recon_gpu.blocks) -or
