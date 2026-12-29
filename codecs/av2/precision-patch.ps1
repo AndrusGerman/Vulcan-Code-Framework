@@ -19,6 +19,7 @@ static unsigned vkcf_precision_mask(PictureControlSet* pcs, ModeDecisionContext*
     for(unsigned j=y/64;j<=(y+h-1)/64;j++)
         for(unsigned i=x/64;i<=(x+w-1)/64;i++)
             mask&=owner->vkcf_map[j*stride+i]>>(mode==40?8:0);
+    if(mask && vkcf_review(pcs->scs->static_config.vkcf_session,3,owner->temporal_layer_index))return 0;
     return mask;
 }
 static void read_refine_me_mvs(PictureControlSet* pcs, ModeDecisionContext* ctx) {

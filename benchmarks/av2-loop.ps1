@@ -18,6 +18,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
+. "$PSScriptRoot/av2-review.ps1"
 $initialPowerLine=$null
 $invalid=@()
 $Source=(Resolve-Path -LiteralPath $Source).Path
@@ -44,6 +45,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorReview=$env:VKCF_AV2_REVIEW
+        $reviewMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-review([1-6])$'){
+            $mode=$Matches[1]
+            $reviewMode=[int]$Matches[2]
+        }
         $priorRestore=$env:VKCF_AV2_RESTORE
         $restoreMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-restore([1-4])$'){
@@ -154,6 +161,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_REVIEW="$reviewMode"
             $env:VKCF_AV2_RESTORE="$restoreMode"
             $env:VKCF_AV2_GATE="$gateMode"
             $env:VKCF_AV2_TPL="$tplMode"
@@ -185,6 +193,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_REVIEW=$priorReview
             $env:VKCF_AV2_RESTORE=$priorRestore
             $env:VKCF_AV2_GATE=$priorGate
             $env:VKCF_AV2_TPL=$priorTpl
@@ -269,6 +278,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        Assert-Av2Review $p $reviewMode
         $restore=$p.restore_filters
         if([int]$restore.mode -ne $restoreMode -or ($restoreMode -and
            (!$restore.highest -or $restore.highest -gt $restore.pictures -or
@@ -610,6 +620,7 @@ for($round=0;$round -lt $Rounds;$round++){
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
+            reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
             restoreMode=$restoreMode;restorePictures=[int]$restore.pictures;restoreHighest=[int]$restore.highest;
             gateMode=$gateMode;gateWarp=$gate.warp;gatePairs=$gate.pairs;gatePixels=$gate.pixels;
             gateRejected=$gate.rejected;gateBetter=$gate.better;

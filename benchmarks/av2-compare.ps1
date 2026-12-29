@@ -15,6 +15,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
+. "$PSScriptRoot/av2-review.ps1"
 $line=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
@@ -106,14 +107,20 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutRestore=$Mode -replace '-restore[1-4]$',''
+            $withoutReview=$Mode -replace '-review[1-6]$',''
+            $review=[int]$row.reviewMode
+            Assert-Av2Review $p $review
+            if(($review -and ($Mode -ne "$withoutReview-review$review" -or
+               $row.reviewCalls -ne ($p.review.calls -join ','))) -or
+               (!$review -and $withoutReview -ne $Mode)){throw "Invalid review label $base"}
+            $withoutRestore=$withoutReview -replace '-restore[1-4]$',''
             $policy=[int]$row.restoreMode
             $filter=$p.restore_filters
             if($policy -notin 0,1,2,3,4 -or $policy -ne [int]$filter.mode -or
-               ($policy -and ($Mode -ne "$withoutRestore-restore$policy" -or !$filter.highest -or
+               ($policy -and ($withoutReview -ne "$withoutRestore-restore$policy" -or !$filter.highest -or
                 $filter.pictures -lt $filter.highest -or ($policy -ne 4 -and $filter.pictures -ne $filter.highest) -or
                 [int]$row.restorePictures -ne $filter.pictures -or [int]$row.restoreHighest -ne $filter.highest)) -or
-               (!$policy -and $withoutRestore -ne $Mode)){throw "Invalid filter policy $base"}
+               (!$policy -and $withoutRestore -ne $withoutReview)){throw "Invalid filter policy $base"}
             $withoutGate=$withoutRestore -replace '-gate[1-4]$',''
             $gate=[int]$row.gateMode
             $g=$p.gate_gpu
@@ -299,7 +306,7 @@ $cases=foreach($directory in $Directories){
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
-        passed=[int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

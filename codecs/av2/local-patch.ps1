@@ -144,7 +144,8 @@ Update-Source $path '(pcs->ppcs->vkcf_level >= 13 && pcs->ppcs->is_highest_layer
 Update-Source $path '        if (side >= 32 && pc_tree->tree_type != CHROMA_PART) {' @'
         const bool recon_refine=(recon_vote&6u) &&
             (ctx->mds0_best_class_it==CAND_CLASS_1||ctx->mds0_best_class_it==CAND_CLASS_2);
-        if ((side >= 32 || recon_refine) && pc_tree->tree_type != CHROMA_PART) {
+        if ((side >= 32 || recon_refine) && pc_tree->tree_type != CHROMA_PART &&
+            !vkcf_review(pcs->scs->static_config.vkcf_session,2,pcs->ppcs->temporal_layer_index)) {
             if(recon_refine && side<32)vkcf_recon_used(detail_owner,2);
 '@
 Update-Source $path '            ctx->md_stage_1_total_count = 1;

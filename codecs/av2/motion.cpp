@@ -66,6 +66,11 @@ struct Session {
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
     }();
+    const unsigned reviewMode=[](){
+        char b[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_REVIEW",b,2)==1&&b[0]>='1'&&b[0]<='6'?unsigned(b[0]-'0'):0u;
+    }();
+    std::atomic<uint64_t> reviews[5][8]{};
     const unsigned restoreMode=[](){
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_RESTORE",b,2)==1&&b[0]>='1'&&b[0]<='4'?unsigned(b[0]-'0'):0u;
@@ -357,6 +362,19 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(reviewMode&&(mode==69||mode==71)){
+            auto& stats=j["review"];
+            stats["mode"]=reviewMode;
+            for(unsigned op=0;op<5;op++){
+                uint64_t count=0;
+                for(auto& slot:reviews[op]){
+                    const auto n=slot.load();
+                    stats["layers"][op].push_back(n);
+                    count+=n;
+                }
+                stats["calls"].push_back(count);
+            }
+        }
         if(restoreMode&&(mode==69||mode==71))j["restore_filters"]={{"mode",restoreMode},
             {"pictures",restorePictures.load()},{"highest",restoreHighest.load()}};
         if(pool[1].count){
@@ -540,6 +558,13 @@ struct Session {
 };
 }
 void* vkcf_me_open(int mode,const char* report)try{return new Session(mode,report);}catch(...){return nullptr;}
+unsigned vkcf_review(void* opaque,unsigned op,unsigned layer){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->reviewMode||(s->mode!=69&&s->mode!=71)||!op||op>5||layer>7||
+       (s->reviewMode!=op&&s->reviewMode!=6))return 0;
+    s->reviews[op-1][layer].fetch_add(1,std::memory_order_relaxed);
+    return 1;
+}
 unsigned vkcf_restore_filters(void* opaque,unsigned highest){
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->restoreMode||(s->mode!=69&&s->mode!=71)||s->failures)return 0;

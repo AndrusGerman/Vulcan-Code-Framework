@@ -56,7 +56,9 @@ static void md_encode_block(PictureControlSet* pcs, ModeDecisionContext* ctx, PC
 '@
 Update-Source "$f/product_coding_loop.c" '        ctx->updated_enable_pme = ctx->md_pme_ctrls.enabled;' @'
         ctx->updated_enable_pme = ctx->md_pme_ctrls.enabled;
-        if(vkcf_vector_class)ctx->updated_enable_pme = false;
+        const bool vkcf_restore_me=vkcf_vector_class &&
+            vkcf_review(pcs->scs->static_config.vkcf_session,3,pcs->ppcs->temporal_layer_index);
+        if(vkcf_vector_class && !vkcf_restore_me)ctx->updated_enable_pme = false;
 '@
 Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     unsigned vkcf_vector_class=0, vkcf_keep_refs=0;
@@ -90,7 +92,8 @@ Update-Source "$f/product_coding_loop.c" '    if (pcs->slice_type != I_SLICE && 
 '@
 Update-Source "$f/product_coding_loop.c" '            perform_md_reference_pruning(pcs, ctx);' @'
             perform_md_reference_pruning(pcs, ctx);
-            if(vkcf_keep_refs && ctx->num_total_refs_md<=7){
+            if(vkcf_keep_refs && ctx->num_total_refs_md<=7 &&
+               !vkcf_review(pcs->scs->static_config.vkcf_session,5,pcs->ppcs->temporal_layer_index)){
                 unsigned dropped=0;
                 for(unsigned group=0;group<TOT_INTER_GROUP;group++){
                     unsigned active=0;
@@ -111,12 +114,12 @@ Update-Source "$f/product_coding_loop.c" '            perform_md_reference_pruni
 '@
 Update-Source "$f/product_coding_loop.c" '        read_refine_me_mvs(pcs, ctx);' @'
         const MdSubPelSearchCtrls original_search=ctx->md_subpel_me_ctrls;
-        if(vkcf_vector_class&2)ctx->md_subpel_me_ctrls.max_precision=FULL_PEL;
+        if((vkcf_vector_class&2) && !vkcf_restore_me)ctx->md_subpel_me_ctrls.max_precision=FULL_PEL;
         read_refine_me_mvs(pcs, ctx);
         ctx->md_subpel_me_ctrls=original_search;
 '@
 Update-Source "$f/product_coding_loop.c" '            if (ctx->md_subpel_me_ctrls.enabled && ctx->md_subpel_me_ctrls.skip_pruned_refs) {' @'
-            if (!(vkcf_vector_class&2) && ctx->md_subpel_me_ctrls.enabled && ctx->md_subpel_me_ctrls.skip_pruned_refs) {
+            if ((vkcf_restore_me || !(vkcf_vector_class&2)) && ctx->md_subpel_me_ctrls.enabled && ctx->md_subpel_me_ctrls.skip_pruned_refs) {
 '@
 Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
     set_md_stage_counts(pcs, ctx);
@@ -131,6 +134,7 @@ Update-Source "$f/product_coding_loop.c" '    set_md_stage_counts(pcs, ctx);' @'
         const unsigned pitch=owner_vkcf->vkcf_pitch,rows=owner_vkcf->vkcf_h;
         if(w>=16 && h>=16 && x/16<pitch && y/16<rows && x+w<=16*pitch && y+h<=16*rows &&
            x/128==(x+w-1)/128 && y/128==(y+h-1)/128 &&
+           !vkcf_review(pcs->scs->static_config.vkcf_session,4,pcs->ppcs->temporal_layer_index) &&
            (vkcf_vector_class || owner_vkcf->vkcf_map[pitch*rows+(y/16)*pitch+x/16]==128)){
             vkcf_inter_only=true;
             if(vkcf_guided && ctx->md_stage_1_count[CAND_CLASS_0] && ctx->md_stage_0_count[CAND_CLASS_0])
@@ -237,6 +241,8 @@ static bool vkcf_pd0(PictureParentControlSet *p, ModeDecisionContext *ctx, unsig
                                x,y,sb_size,p->temporal_layer_index);
     if(!mosaic && p->vkcf_level>=12 && !p->is_highest_layer &&
         (p->vkcf_level==12 || p->temporal_layer_index<2)) return false;
+    // Call SVT before writing any provisional partition data.
+    if(vkcf_review(p->scs->static_config.vkcf_session,1,p->temporal_layer_index))return false;
     // Check every overlapping 64x64 region before mutating the SVT tree.
     // The GPU leaves the reference mask empty when prediction is unreliable.
     // Preserve full partition search on difficult reference pictures.

@@ -14,6 +14,8 @@ VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
 VKCF_ME int vkcf_compact_pools(void*);
 VKCF_ME unsigned vkcf_restore_filters(void*,unsigned);
+// Request the standard SVT search instead of a particular shortcut.
+VKCF_ME unsigned vkcf_review(void*,unsigned,unsigned);
 VKCF_ME void vkcf_pool_ref(void*,unsigned);
 VKCF_ME void vkcf_pool_sample(void*,unsigned,unsigned);
 VKCF_ME int vkcf_cdef_enabled(void*);

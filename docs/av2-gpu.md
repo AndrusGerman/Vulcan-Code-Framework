@@ -614,3 +614,21 @@ Comparación del shader de 1309fed con ed0359a en dos fragmentos UHD de Shang-Ch
 | action96 | 88 | 9,150 | 8,045 | 17,754 | 16,811 |
 
 La media de las medianas de GPU bajó de 9,633 a 8,471 ms (−12,1 %). La llamada completa bajó de 18,217 a 17,059 ms (−6,4 %). Quedan unos 8,6 ms por llamada fuera del intervalo medido por las marcas de GPU. Este experimento aísla el filtro y no es una comparación del codificador completo frente a SIMD.
+
+## 2.74 — Aislar decisiones de partición y búsqueda
+
+VKCF_AV2_REVIEW o el último sufijo -reviewN activa una intervención por sesión en los perfiles dual y dual-flujo. El valor 1 deja el primer árbol de particiones a SVT, 2 evita reducir la lista de la segunda etapa a un solo candidato, 3 conserva la búsqueda predictiva y el refinamiento fraccionario estándar, 4 conserva las clases intra y 5 evita la poda adicional de referencias. El 6 combina estas cinco intervenciones. Siguen activas las demás decisiones del perfil. Los contadores por capa indican llamadas intervenidas, que no equivalen a búsquedas ahorradas. El verificador exige actividad y cero descartes en cada camino restaurado. Rechazó cinco trazas con recuentos alterados. Los controles quedan fuera del resultado de aceptación y de la calibración de tasa.
+
+Una ronda de tipHD96 (1920×1088, 96 imágenes, preset 5, LP 0, CRF 132, política 3, TPL7 y budget1). CPU SIMD 22,752 s. Pérdida VMAF en SDR 1080p respecto de la salida CPU. La variación de carga y el orden de las pruebas impiden atribuir diferencias de velocidad a cada intervención.
+
+| Control | Segundos | Tamaño vs CPU | Pérdida media | Pérdida en capa 5 |
+| --- | ---: | ---: | ---: | ---: |
+| Híbrido | 15,289 | +2,37 % | 1,952 | 2,826 |
+| Árbol inicial | 14,605 | +0,34 % | 1,228 | 1,767 |
+| Lista de candidatos | 13,588 | +1,75 % | 1,933 | 2,678 |
+| Refinamiento y movimiento predictivo | 13,584 | +1,86 % | 1,810 | 2,652 |
+| Clases intra | 13,688 | +1,62 % | 2,016 | 2,900 |
+| Referencias | 13,663 | +2,34 % | 1,949 | 2,772 |
+| Las cinco | 16,829 | −1,36 % | 1,132 | 1,547 |
+
+La sustitución del árbol inicial fue la intervención individual con mayor diferencia de calidad. Cambiar las cinco decisiones recuperó 0,820 puntos frente a los 0,724 de esa intervención. Sus efectos no son aditivos. Pasaron las 13 pruebas de CTest y la comprobación de sincronización del filtro temporal.

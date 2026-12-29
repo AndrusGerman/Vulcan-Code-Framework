@@ -43,6 +43,7 @@ foreach($row in @($base)+@($prior)){
     if([int]$row.miniGop -ne $gop -or $row.lp -ne $base[0].lp){throw 'Different GOP or LP in paired controls'}
 }
 $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
+if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
 if($runMode -match '^(.+)-restore([1-4])$'){
     $runMode=$Matches[1]
@@ -106,6 +107,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_REVIEW=0
     VKCF_AV2_RESTORE=[int]$gpu.restore_filters.mode
     VKCF_AV2_GATE=[int]$gpu.gate_gpu.mode
     VKCF_AV2_POOLS=[int]$gpu.pools.policy
