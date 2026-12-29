@@ -223,6 +223,28 @@ int main(){
             if(x>=320 && i==1+(x/64+1)%7 && noise==1)p[off]=images[off];
         }
     }
+    // Test incomplete edge tiles, Morton conversion and disjoint output
+    // ranges with both orders of the temporal references.
+    for(unsigned turn=0;turn<2;turn++){
+        std::swap(refs[1],refs[7]);
+        auto runQuota=[&](bool enabled){
+            txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,enabled);
+        };
+        runQuota(false);
+        auto old=out;
+        std::fill(out.begin()+tc+11*nt,out.begin()+tc+12*nt,0u);
+        runQuota(true);
+        unsigned levels=0;
+        for(unsigned k=0;k<out.size();k++)if((k<tc+11*nt||k>=tc+12*nt)&&out[k]!=old[k])return 83;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
+            const unsigned word=out[tc+11*nt+y*tx+x];
+            if(word!=OpenMe::splitWeights(tm,x,y))return 84;
+            for(unsigned k=0;k<16;k++)levels|=1u<<((word>>(2*k))&3u);
+        }
+        if(levels!=15u)return 85;
+        std::printf("Quota map tiles=%u codes=%u\n",nt,levels);
+    }
     // Check all eight directions, including the clipped corner and partial
     // tiles. Fan scores must not change the original spatial or stop votes.
     {

@@ -512,6 +512,19 @@ struct Session {
         return fanMode && mode==71 && cacheSelected() && cacheOverride==0 && stopPolicy()==13 &&
             keyAngle()==3 && !intraGateMode && !dip() && !tx() ? fanMode:0u;
     }
+    const unsigned quotaMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_QUOTA",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+            unsigned(v[0]-'0'):0u;
+    }();
+    unsigned quota()const{
+        return quotaMode && !fanMode && mode==71 && cacheSelected() && cacheOverride==0 &&
+            stopPolicy()==13 && keyAngle()==3 && !intraGateMode && !dip() && !tx()?quotaMode:0u;
+    }
+    uint64_t quotaFrames=0,quotaTiles=0,quotaChecked=0,quotaErrors=0;
+    struct SplitStats {
+        Counter considered{0},votes{0},pixels{0},better{0},winners{0},ns{0},after[3]{};
+    } splitStats[3]{};
     DipReport fanStats{};
     uint64_t fanFrames=0,fanGroups=0,fanChecked=0,fanErrors=0;
     struct MotionGrade {Counter blocks{0},pme{0},subpel{0},highest{0};} motionGrades[3]{};
@@ -797,6 +810,15 @@ struct Session {
             for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(quota()){
+            auto& r=j["split_quota"];
+            r={{"mode",quota()},{"frames",quotaFrames},{"tiles",quotaTiles},
+               {"checked",quotaChecked},{"errors",quotaErrors}};
+            for(auto& b:splitStats)r["shapes"].push_back({{"considered",b.considered.load()},
+                {"votes",b.votes.load()},{"remaining_pixels",b.pixels.load()},{"better",b.better.load()},
+                {"winners",b.winners.load()},{"inclusive_worker_ms",b.ns.load()/1e6},
+                {"after",{b.after[0].load(),b.after[1].load(),b.after[2].load()}}});
         }
         if(fan()){
             j["fan_gpu"]={{"mode",fan()},{"frames",fanFrames},{"quadrants",fanGroups},
@@ -2064,7 +2086,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan());
+                     temporalLayer==0 && s->fan(),s->quota()!=0);
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -2119,6 +2141,15 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                         bad+=mask!=map[11*tiles+y*nx+x];
                     }
                     s->earlyChecked+=tiles;s->checks+=tiles;s->earlyErrors+=bad;s->errors+=bad;
+                }
+                if(s->quota()){
+                    ++s->quotaFrames;s->quotaTiles+=tiles;
+                    if(!(s->quota()&1u)){
+                        unsigned bad=0;
+                        for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)
+                            bad+=map[11*tiles+y*nx+x]!=av2::OpenMe::splitWeights(*table,x,y);
+                        s->quotaChecked+=tiles;s->checks+=tiles;s->quotaErrors+=bad;s->errors+=bad;
+                    }
                 }
                 if(temporalLayer==0 && s->fan()){
                     ++s->fanFrames;s->fanGroups+=4*tiles;
@@ -2576,6 +2607,22 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_quota_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->quota():0u;
+}
+void vkcf_quota_record(void* opaque,unsigned shape,unsigned after,unsigned area,unsigned better,unsigned win,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    if(!s->quota()||shape>=3||after>(shape==2?3u:1u)||win>better||better>1||
+       ((!after)&&(area||better||ns))||(after&&!area)||((s->quota()&1u)&&(better||ns))){
+        ++s->errors;return;
+    }
+    auto& b=s->splitStats[shape];++b.considered;
+    if(after){
+        ++b.votes;++b.after[after-1];b.pixels+=area;b.better+=better;b.winners+=win;b.ns+=ns;
+    }
 }
 unsigned vkcf_fan_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

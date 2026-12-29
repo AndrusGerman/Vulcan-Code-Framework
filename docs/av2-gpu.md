@@ -2175,3 +2175,33 @@ La evaluación rápida ocupa 18 537,77 ms dentro de la selección inicial. De 6 
 | Compuesta con refinamiento de vectores | 193 984 | 140 407 | 2 072,44 |
 | Deformación con delta | 243 010 | 194 078 | 1 149,35 |
 | Compuesta con skip | 423 571 | 239 728 | 713,66 |
+
+## 3.18 — Estimación de coste de las particiones incompletas
+
+En las imágenes inter, el shader de movimiento agrega los mínimos entre referencias de cuatro SAD de 8×8 por celda de 16×16. Reserva dos bits por celda. El 0 protege las regiones parciales y los códigos 1, 2 y 3 corresponden a sumas inferiores a 256, entre 256 y 639 y de 640 en adelante. El mapa organiza 16 códigos por región de 64×64 en la sección 11, compartida con otros modos excluyentes. No hay un segundo envío. SVT asigna pesos 1, 2 y 4, ponderados por el área de solapamiento de cada hijo.
+
+El control se aplica a PD1 después de los cortes nativos y de evaluar al menos un hijo. Requiere un bloque inter sin dividir con coste válido que siga ganando la comparación. No se usa en particiones obligatorias, segmentos sin pérdida, regiones intra, árboles de croma, raíces de región ni bordes incompletos. Solo se consideran divisiones horizontales, verticales o en cuatro. El coste previsto para los hijos pendientes es la fracción de peso restante multiplicada por el coste del bloque entero y un factor. Si la previsión cubre el margen que aún queda hasta el mejor coste, se propone cerrar esa rama. Es una estimación y puede descartar un ganador. La multiplicación se separa en cociente y resto para proteger la aritmética de 64 bits.
+
+Los sufijos `-quota1` a `-quota6` requieren el híbrido de 3.17 terminado en `-rank17-contest5-angle1-key3-stop13-warp0` sin otro selector. La opción equivalente es `VKCF_AV2_QUOTA`, desactivada por defecto. Los pares 1/2, 3/4 y 5/6 aplican factores de 55 %, 78 % y 96 %. Solo 5/6 incluyen la capa temporal 0 salvo que sea también la capa más alta. Los modos pares miden las propuestas manteniendo la búsqueda original. Los impares realizan los cortes.
+
+### Verificación en tip96
+
+SwiftShader con validación de sincronización comprobó en dos órdenes de referencias 180 regiones de 64×64, los cuatro códigos, el orden Morton, el borde y los mapas vecinos. Las auditorías en la RTX cotejaron con C++ las 193 800 regiones de 95 imágenes inter en cada prueba sin errores, con salida idéntica por SHA-256 a la referencia. Los tiempos de trabajadores incluyen descendientes y se solapan entre sí. Los ganadores se miden antes de la evaluación posterior de SDP.
+
+| Auditoría | Ramas detenibles | Ganadoras | Tiempo inclusivo acumulado |
+| --- | ---: | ---: | ---: |
+| 2 | 569 | 105 | 56,37 ms |
+| 6 | 6 166 | 1 844 | 791,03 ms |
+
+En `loop318-tip96` se convirtió la escena de 96 imágenes 4K PQ, CRF 132, preset 5, LP 0, GOP normal y API de fotogramas. Los cuatro modos se midieron en serie. VMAF se calculó en una copia SDR de 1080p con mapeo tonal. La referencia de tamaño es CPU SIMD.
+
+| Ruta | Tiempo | Mejora en fps | Bytes | VMAF | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 79,719 s | — | 1 047 909 | 97,226 | 53,035 dB |
+| Híbrido de control | 44,450 s | +79,34 % | 1 092 824 | 96,675 | 52,428 dB |
+| quota1 | 40,763 s | +95,57 % | 1 091 024 | 96,657 | 52,428 dB |
+| quota5 | 41,971 s | +89,94 % | 1 093 090 | 96,702 | 52,424 dB |
+
+En la trayectoria activa de quota1 se cerraron 599 ramas frente a 5386 en quota5. El cambio de decisiones altera el árbol posterior. El tiempo que separa el control de quota1 supera con mucho el tiempo de trabajo identificado por la auditoría. El orden de prueba y la variación de carga impiden atribuir la diferencia al nuevo código. Una ronda de menos de 60 segundos por híbrido no acredita 2×. El banco rechazó 120 perfiles alterados de particionado y las combinaciones de selectores incompatibles.
+
+AVM verificó las cuatro salidas de 96 imágenes sin errores, con CICP 9/16/9, rango limitado, profundidad de 10 bits y el MDCV esperado.

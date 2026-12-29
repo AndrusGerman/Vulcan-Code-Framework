@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan)[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -467,6 +467,50 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
         throw 'Invalid warp reuse coverage'
     }
 }
+function Get-Av2BranchMode([string]$Mode){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota)([1-6])$'){
+        $r.base=$Matches[1]
+        $r[$Matches[2]]=[int]$Matches[3]
+    }
+    if($r.base -match '-(?:intra|fan|quota)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    $r
+}
+function Assert-Av2Quota($Profile,[ValidateRange(0,6)][int]$Mode){
+    $q=$Profile.split_quota
+    if(!$Mode){
+        if($null -ne $q){throw 'Unexpected split quota'}
+        return
+    }
+    $audit=$Mode%2 -eq 0
+    foreach($field in 'mode','frames','tiles','checked','errors'){
+        $n=$q.$field
+        if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid split field $field"}
+    }
+    if($Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or $Profile.stop_gpu.cache_override -ne 0 -or
+       $Profile.key_angle_gpu.mode -ne 3 -or $Profile.angle_gpu.mode -ne 1 -or $Profile.intra_gate -or $Profile.fan_gpu -or
+       $q.mode -ne $Mode -or !$q.frames -or $q.frames -ne $Profile.open_me.frames -or !$q.tiles -or
+       $q.tiles -ne $Profile.contest_gpu.tiles -or $q.errors -or $q.checked -ne [int]$audit*$q.tiles -or
+       $q.shapes.Count -ne 3){throw 'Invalid quota coverage'}
+    $used=0L
+    for($i=0;$i -lt 3;$i++){
+        $s=$q.shapes[$i]
+        if($s.after.Count -ne 3){throw 'Incomplete split timing'}
+        foreach($n in @($s.considered,$s.votes,$s.remaining_pixels,$s.better,$s.winners)+@($s.after)){
+            if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw 'Invalid split counter'}
+        }
+        if($s.votes -gt $s.considered -or $s.better -gt $s.votes -or $s.winners -gt $s.better -or
+           $s.remaining_pixels -lt 64L*$s.votes -or $s.remaining_pixels -gt 12288L*$s.votes -or
+           ($s.after|Measure-Object -Sum).Sum -ne $s.votes -or ($i -lt 2 -and ($s.after[1] -or $s.after[2])) -or
+           $null -eq $s.inclusive_worker_ms -or $s.inclusive_worker_ms -lt 0 -or ![double]::IsFinite($s.inclusive_worker_ms) -or
+           (!$audit -and ($s.better -or $s.inclusive_worker_ms)) -or (!$s.votes -and $s.inclusive_worker_ms)){
+            throw "Inconsistent split outcomes $i"
+        }
+        $used+=$s.votes
+    }
+    if(!$used){throw 'No splits reached the proposed cutoff'}
+}
+
 function Assert-Av2Fan($Profile,[ValidateRange(0,6)][int]$Mode){
     $f=$Profile.fan_gpu
     if(!$Mode){

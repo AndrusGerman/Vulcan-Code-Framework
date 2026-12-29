@@ -177,6 +177,8 @@ VKCF_ME unsigned vkcf_gate_rank(void*,const uint32_t*,unsigned,unsigned,unsigned
 #define VKCF_KEY_ANGLE_TAG 0x4b413200u
 VKCF_ME void vkcf_key_angles(void*,const VkcfMePlane*,unsigned,unsigned,uint32_t*,unsigned);
 VKCF_ME unsigned vkcf_angle_policy(void*);
+VKCF_ME unsigned vkcf_quota_policy(void*);
+VKCF_ME void vkcf_quota_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_fan_policy(void*);
 VKCF_ME void vkcf_fan_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_av2_open_prepare_layer(void*,const void*,const VkcfMePlane*,unsigned,unsigned,unsigned,

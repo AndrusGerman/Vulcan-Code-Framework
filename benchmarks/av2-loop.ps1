@@ -69,17 +69,13 @@ for($round=0;$round -lt $Rounds;$round++){
             $direct=1
         }
         $priorIntraGate=$env:VKCF_AV2_INTRA_GATE
-        $intraGate=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-intra([1-6])$'){
-            $mode=$Matches[1]
-            $intraGate=[int]$Matches[2]
-        }
         $priorFan=$env:VKCF_AV2_FAN
-        $fan=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-fan([1-6])$'){
-            $mode=$Matches[1]
-            $fan=[int]$Matches[2]
-        }
+        $priorQuota=$env:VKCF_AV2_QUOTA
+        $branch=Get-Av2BranchMode $mode
+        $mode=$branch.base
+        $intraGate=$branch.intra
+        $fan=$branch.fan
+        $quota=$branch.quota
         $priorCache=$env:VKCF_AV2_WARP_CACHE
         $warpCache=-1
         if($mode -match '^(.+-rank17-contest5-angle1-key[13]-stop(?:9|1[13]))-warp([0-4])$'){
@@ -279,6 +275,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mem=$null
         try {
             $env:VKCF_AV2_FINAL="$finalMode"
+            $env:VKCF_AV2_QUOTA="$quota"
             $env:VKCF_AV2_FAN="$fan"
             $env:VKCF_AV2_INTRA_GATE="$intraGate"
             $env:VKCF_AV2_WARP_CACHE=if($warpCache -ge 0){"$warpCache"}else{$null}
@@ -374,6 +371,7 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }finally{
             $env:VKCF_AV2_FINAL=$priorFinal
+            $env:VKCF_AV2_QUOTA=$priorQuota
             $env:VKCF_AV2_FAN=$priorFan
             $env:VKCF_AV2_INTRA_GATE=$priorIntraGate
             $env:VKCF_AV2_WARP_CACHE=$priorCache
@@ -500,6 +498,7 @@ for($round=0;$round -lt $Rounds;$round++){
         Assert-Av2KeyAngle $p $keyAngleMode
         Assert-Av2Final $p $finalMode
         Assert-Av2Stop $p $stopMode $warpCache
+        Assert-Av2Quota $p $quota
         Assert-Av2Fan $p $fan
         Assert-Av2IntraGate $p $intraGate
         Assert-Av2Direct $p $direct
@@ -868,7 +867,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
             finalMode=$finalMode;finalQuadrants=[long]$p.final_gpu.quadrants
-            stopMode=$stopMode;warpCache=$warpCache;intraGate=$intraGate;fan=$fan;stopQuadrants=[long]$p.stop_gpu.quadrants
+            stopMode=$stopMode;warpCache=$warpCache;intraGate=$intraGate;fan=$fan;quota=$quota;stopQuadrants=[long]$p.stop_gpu.quadrants
             directMode=$direct;directBytes=[long]$p.cdef_view.host_copy_bytes_saved
             seedMode=$seedMode;seedRoots=[long]$p.seed_gpu.roots
             earlyMode=$earlyMode;earlyTiles=[long]$p.early_gpu.tiles

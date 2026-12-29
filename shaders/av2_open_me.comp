@@ -651,6 +651,19 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     }
     if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u) && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if((p.txMode&256u)!=0u)contest(tile,start,dest);
+    // Sixteen 16x16 weights per 64x64 tile. Reuse the four child
+    // searches in Morton order and publish two bits per raster cell.
+    if((p.txMode&8388608u)!=0u && lane<16u){
+        uint x=lane%4u,y=lane/4u;
+        uint index=4u*(x/2u+(y&2u))+(x&1u)+2u*(y&1u);
+        uvec4 best=uvec4(0xfffffu);
+        for(uint a=0u;a<p.refs;a++){
+            uint base=start+85u*a+21u+4u*index;
+            for(uint k=0u;k<4u;k++)best[k]=min(best[k],outData[base+k]&0xfffffu);
+        }
+        uint error=best.x+best.y+best.z+best.w;
+        sad16[lane]=1u+uint(error>=256u)+uint(error>=640u);
+    }
     if(lane<63)phaseSad[lane]=0;
     if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
     barrier();
@@ -694,6 +707,11 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
                 uint mask=0u;
                 for(uint i=0u;i<28u;i++)mask|=planar[i]<<(i+i/7u);
                 outData[dest+12u*tiles+1u]=mask;
+            }
+            if((p.txMode&8388608u)!=0u){
+                uint weights=0u;
+                for(uint k=0u;k<16u;k++)weights|=sad16[k]<<(2u*k);
+                outData[dest+11u*tiles+1u]=weights;
             }
             if((p.txMode&(4096u|262144u))!=0u)outData[dest+11u*tiles+1u]=early;
         }
@@ -797,7 +815,7 @@ void makePairs(){
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
-            if((p.txMode&(4096u|262144u|4194304u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
+            if((p.txMode&(4096u|262144u|4194304u|8388608u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
