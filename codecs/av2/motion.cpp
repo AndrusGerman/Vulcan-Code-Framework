@@ -336,7 +336,13 @@ struct Session {
     uint64_t dipFrames=0,dipBlocks=0,dipVerified=0,dipErrors=0;
     struct DipReport {
         Counter blocks{0},trials{0},removed{0},rejected{0},wins{0},misses{0},ns{0};
-    } dipReport[8]{};
+    } dipReport[8]{},angleReport[8]{};
+    const unsigned angleMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned angle()const{return contest()?angleMode:0u;}
+    uint64_t angleChecked=0,angleErrors=0;
     const unsigned contestMode=[](){
         char v[3]={};
         auto n=GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,3);
@@ -547,6 +553,14 @@ struct Session {
             r={{"mode",dip()},{"frames",dipFrames},{"blocks",dipBlocks},{"checked",dipVerified},
                {"errors",dipErrors},{"matrix_bytes",av2::Dip::matrixBytes},{"map_bytes",4*dipBlocks}};
             for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
+                {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
+                {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(angle()){
+            auto& r=j["angle_gpu"];
+            r={{"mode",angle()},{"frames",contestFrames},{"quadrants",4*contestTiles},
+               {"checked",angleChecked},{"errors",angleErrors}};
+            for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
@@ -1644,7 +1658,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1658,10 +1672,18 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>14*tiles){
                 ++s->contestFrames;s->contestTiles+=tiles;
+                if(s->angle()&&!(s->angle()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
+                        auto vote=(map[13*tiles+y*nx+x]>>(8*q+4))&15u;
+                        bad+=vote!=av2::OpenMe::angleVote(*table,planes[0],x,y,q);
+                    }
+                    s->angleChecked+=4*tiles;s->checks+=4*tiles;s->angleErrors+=bad;s->errors+=bad;
+                }
                 if(!(s->contest()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
-                        auto vote=(map[13*tiles+y*nx+x]>>(8*q))&255u;
+                        auto vote=(map[13*tiles+y*nx+x]>>(8*q))&15u;
                         bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q,s->contest()>=7,s->contest()>=9);
                     }
                     s->contestChecked+=4*tiles;s->checks+=4*tiles;s->contestErrors+=bad;s->errors+=bad;
@@ -2079,6 +2101,18 @@ void vkcf_dip_record(void* opaque,unsigned layer,unsigned trials,unsigned remove
     if(!s||!s->dip()||!trials)return;
     if(layer>=8||removed>trials||rejected>removed||miss>win||((s->dip()&1u)&&miss)){++s->errors;return;}
     auto& l=s->dipReport[layer];
+    ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_angle_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->angle():0u;
+}
+void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned removed,unsigned rejected,
+                       unsigned win,unsigned miss,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->angle()||!trials)return;
+    if(layer>=8||removed>trials||rejected>removed||miss>win||((s->angle()&1u)&&miss)){++s->errors;return;}
+    auto& l=s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
 }
 unsigned vkcf_contest_policy(void* opaque){

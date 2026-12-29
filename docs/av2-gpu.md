@@ -1251,3 +1251,31 @@ $env:VK_LAYER_VALIDATE_SYNC = '1'
 & ./bin/av2_joint_rounds_test.exe
 & ./tests/av2_joint_profile.ps1
 ```
+
+## 2.98 · Preanálisis direccional en Vulkan
+
+La primera selección de modos de las imágenes inter en tip96 hizo 727 099 predicciones direccionales en la prueba de 24 cuadros con la regla de movimiento 17. SVT rechazó 673 015 tras generar la predicción. La opción experimental VKCF_AV2_ANGLE aprovecha las cuatro posiciones superiores de cada byte de la comparación contest en el shader de movimiento. No añade una transferencia ni un envío. Sigue desactivada por defecto.
+
+Los 128 hilos miden cuatro bloques de 32×32. Se reutilizan las diferencias de la media y las proyecciones horizontal y vertical, y se calculan dos proyecciones diagonales sobre los bordes de la imagen de preanálisis de 8 bits. Se marca una dirección cuando su suma de diferencias absolutas supera a la mejor de las cinco en más de un octavo de la mejor más 128. En los ángulos intermedios se requieren las dos marcas vecinas. Estos costes son aproximados porque la decisión de SVT usa reconstrucciones y señalización reales.
+
+La propuesta solo alcanza a la clase intra regular de bloques PD1 elegibles de al menos 16×16 en imágenes inter. Se excluyen raíces, regiones forzadas intra, modos ya reutilizados, segmentos sin pérdida, árboles solo de croma y regiones incompletas o sin los dos bordes de referencia. Se requiere una alternativa aceptada de la misma clase y coincidencia en todos los cuadrantes. Una dirección que ya sobrevivió queda protegida. Los modos 1 y 2 requieren rechazos previos de la familia. Los modos 3 y 4 admiten también dos rechazos de otras direcciones. En los pares se calcula la misma máscara en C++ y se registran los ganadores locales por índice de candidato. Los candidatos marcados no alimentan el historial de descartes. Los impares aplican la propuesta.
+
+El banco acepta los sufijos -angle1 a -angle4 después de un perfil contest impar. Los modos pares exigen un control con el mismo SHA-256 y se excluyen de las mediciones de velocidad. Se comprobaron cuatro orientaciones sintéticas, un empate plano, bordes, la convivencia con la estimación de movimiento y el rechazo de 48 perfiles inválidos.
+
+| Auditoría UHD | Cuadrantes | Descartes propuestos | Rechazados por SVT | Ganadores locales |
+|---|---:|---:|---:|---:|
+| 2 · Familia ya rechazada | 187 680 | 200 577 | 199 497 | 162 |
+| 4 · Dos rechazos también válidos | 187 680 | 211 671 | 210 067 | 229 |
+
+Ambas auditorías en SwiftShader con CDEF en SVT reprodujeron el vídeo de control y no encontraron diferencias frente al cálculo independiente. Las propuestas se concentraron en la capa temporal base. La regla 1 pasa a la prueba directa porque conserva el 94,8 % de las propuestas de la variante amplia y expone un 29,3 % menos de ganadores locales.
+
+Con la regla 1 activa, incluidos el mapa CDEF compacto y la búsqueda conjunta en Vulkan por software, se evitaron directamente 199 469 predicciones. Tras las decisiones que cambian el árbol se procesaron 531 401 predicciones direccionales frente a 727 099 (−26,91 %). Los píxeles procesados en el grupo pasaron de 1 502 081 280 a 1 207 210 240 (−19,63 %). El intervalo de trabajo acumulado en los descartes propuestos por el modo 2 fue de 499 ms entre hilos. No equivale al ahorro de tiempo de pared.
+
+AVM decodificó los 24 cuadros sin errores, CICP 9/16/9, rango limitado, 10 bits y masterización intacta. El flujo IVF pesó 444 200 bytes frente a 423 707 con CPU SIMD (+4,84 %). Se midieron 50,860 dB PSNR y 98,330 VMAF (−0,232 frente a SIMD tras mapear a SDR 1080p). El cambio frente a la regla 17 sola fue de 120 bytes y +0,028 VMAF. Se verificaron también las cuatro políticas en el clip de 642×362 y 16 fotogramas.
+
+El diagnóstico físico se limitó al centro de los primeros 16 cuadros de tip96, recortado a 1280×720 sin reescalar. Se utilizó la API de fotogramas, LP 3, CRF 132, preset 5, contest5, rank17, angle1, subida independiente, costes compactos y lotes de cuatro bandas. La RTX 5070 Laptop completó 90 envíos sin errores de validación ni incidentes de controlador en el intervalo observado. Los intervalos de GPU sumaron 25,92 ms y el máximo de un lote fue 1,73 ms. El flujo de 24 282 bytes fue idéntico por SHA-256 al de SwiftShader y AVM verificó los 16 cuadros de 10 bits y la masterización. Este diagnóstico no acredita estabilidad ni rendimiento sostenido en 4K.
+
+```powershell
+& ./tests/av2_angle.ps1
+& ./tests/av2_cdef_isolation.ps1 -AngleAudit -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
+```

@@ -171,12 +171,14 @@ int main(){
     for(unsigned iter=0;iter<3;iter++){
         if(iter)std::swap(refs[1],refs[7]);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
-                 false,true,true,10,3,5,true,3,true,3,2,8,nullptr,nullptr,iter==2?10:iter?8:2);
+                 false,true,true,10,3,5,true,3,true,3,2,8,nullptr,nullptr,iter==2?10:iter?8:2,iter?2:0);
         if((out.back()>>24)!=0xb1u)return 11;
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
             const unsigned tile=y*tx+x;
             for(unsigned q=0;q<4;q++){
-                const unsigned v=(out[tc+13*nt+tile]>>(8*q))&255u;
+                const unsigned value=(out[tc+13*nt+tile]>>(8*q))&255u;
+                if((value>>4)!=(iter?OpenMe::angleVote(tm,refs[0],x,y,q):0u))return 40;
+                const unsigned v=value&15u;
                 if(v!=OpenMe::contestVote(tm,refs[0],x,y,q,iter!=0,iter==2))return 32;
                 if(iter==2){
                     if(v>=4)++agree;
@@ -211,6 +213,26 @@ int main(){
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
     }
+    // Known directions on quadrant 3 of the first tile. The source row
+    // preceding the diagonal ramp repeats its rightmost edge at x=63.
+    for(unsigned direction=0;direction<5;direction++){
+        for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++){
+            const int dx=int(x)-32,dy=int(y)-32;
+            const int t=direction==0?dy:direction==1?dx:
+                direction==2?std::min(31,dx+dy+1):direction==3?dx-dy:0;
+            images[y*ts+x]=uint8_t(t*17+113);
+        }
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,18,0,nullptr,nullptr,5,4);
+        const unsigned value=out[tc+13*nt]>>28;
+        const unsigned expected=direction<4?15u^(1u<<direction):0u;
+        if(value!=expected)return 41;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
+            const unsigned vote=out[tc+13*nt+y*tx+x]>>(8*q+4);
+            if((vote&15u)!=OpenMe::angleVote(tm,refs[0],x,y,q))return 42;
+        }
+    }
+    std::printf("Directional ramps=4 ties=1\n");
     // Independent matrices exercise the fixed-point math, the transpose
     // and deterministic ties without linking SVT into this test.
     std::array<uint16_t,6*11*64> coeff{};

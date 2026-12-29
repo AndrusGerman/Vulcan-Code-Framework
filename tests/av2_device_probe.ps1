@@ -8,6 +8,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateRange(1,8)][int]$Batch=1,
       [ValidateSet(5,7,9)][int]$Policy=5,
       [ValidateRange(0,18)][int]$Rank=0,
+      [ValidateRange(0,4)][int]$Angle=0,
       [ValidateRange(0,6)][int]$Lp=0,
       [switch]$FrameApi,
       [switch]$Compact,
@@ -35,6 +36,7 @@ $settings=@{
     VKCF_AV2_CDEF_ISOLATE="$Isolation"
     VKCF_AV2_DIAGNOSTIC='1'
     VKCF_AV2_TIMELINE='1'
+    VKCF_AV2_ANGLE="$Angle"
     VKCF_AV2_RANK="$Rank"
     VKCF_AV2_CONTEST="$Policy"
     VKCF_AV2_LOCAL='3'
@@ -84,6 +86,7 @@ try{
     Assert-Av2Storage $p 1
     Assert-Av2Contest $p $Policy
     Assert-Av2Rank $p $Rank
+    Assert-Av2Angle $p $Angle
     Assert-Av2CdefBatch $p $Batch ([int][bool]$Stage) ([int][bool]$Compact)
     $map=[int]$p.cdef_gpu.submits
     $joint=[int]$p.joint_gpu.compute.calls
@@ -93,7 +96,7 @@ try{
     if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
     $result=[pscustomobject]@{
         since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$Stage;batch=$Batch;policy=$Policy
-        compact=[bool]$Compact;rank=$Rank;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
+        compact=[bool]$Compact;rank=$Rank;angle=$Angle;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
         denseBytes=$p.cdef_gpu.dense_bytes;copiedBytes=$p.cdef_gpu.copied_bytes
         map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms
         peakMs=($p.queue_timing.psobject.Properties.Value.peak_ms|Measure-Object -Maximum).Maximum

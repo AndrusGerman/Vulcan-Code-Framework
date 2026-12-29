@@ -413,12 +413,21 @@ void contest(ivec2 tile,uint start,uint dest){
     barrier();
     int dc=int(sad16[q]);
     uvec3 sad=uvec3(0);
+    uvec2 diagonal=uvec2(0);
+    bool angular=(p.txMode&2048u)!=0u;
     for(int y=0;y<32;y++){
         int h=load8(p.base,o+ivec2(-1,y));
         int v=load8(p.base,o+ivec2(x,y));
         sad+=uvec3(abs(ivec3(v)-ivec3(h,top,dc)));
+        if(angular){
+            int d=int(x)-y;
+            int a=load8(p.base,o+ivec2(min(int(x)+y+1,31),-1));
+            int b=load8(p.base,o+ivec2(max(d,0)-1,max(-d,0)-1));
+            diagonal+=uvec2(abs(ivec2(v)-ivec2(a,b)));
+        }
     }
     sad8[i]=sad.x;sad8[128+i]=sad.y;sad8[256+i]=sad.z;
+    if(angular){sad8[384+i]=diagonal.x;sad8[512+i]=diagonal.y;}
     barrier();
     if(x==0u){
         uvec3 sum=uvec3(0);
@@ -461,6 +470,15 @@ void contest(ivec2 tile,uint start,uint dest){
                 }
                 vote|=grade<<2;
             }
+        }
+        if(angular && o.x>0 && o.y>0){
+            uvec2 diag=uvec2(0);
+            for(uint j=0;j<32u;j++)diag+=uvec2(sad8[384+i+j],sad8[512+i+j]);
+            uint best=min(intra,min(diag.x,diag.y));
+            uint bound=best+best/8u+128u;
+            // Preserve close spatial alternatives regardless of the inter cost.
+            vote|=(uint(sum.x>bound)<<4)|(uint(sum.y>bound)<<5)|
+                  (uint(diag.x>bound)<<6)|(uint(diag.y>bound)<<7);
         }
         sad32[q]=vote;
     }

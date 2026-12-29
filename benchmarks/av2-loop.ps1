@@ -56,6 +56,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorAngle=$env:VKCF_AV2_ANGLE
+        $angleMode=0
+        if($mode -match '^(.+-contest[13579])-angle([1-4])$'){
+            $mode=$Matches[1]
+            $angleMode=[int]$Matches[2]
+        }
         $priorContest=$env:VKCF_AV2_CONTEST
         $contestMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-contest([1-9]|10)$'){
@@ -232,6 +238,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_ANGLE="$angleMode"
             $env:VKCF_AV2_CONTEST="$contestMode"
             $env:VKCF_AV2_TIP8="$tip8Mode"
             $env:VKCF_AV2_RMV="$rmvMode"
@@ -272,6 +279,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_ANGLE=$priorAngle
             $env:VKCF_AV2_CONTEST=$priorContest
             $env:VKCF_AV2_TIP8=$priorTip8
             $env:VKCF_AV2_RMV=$priorRmv
@@ -375,6 +383,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        Assert-Av2Angle $p $angleMode
         Assert-Av2Contest $p $contestMode
         Assert-Av2Tip8 $p $tip8Mode
         Assert-Av2Rmv $p $rmvMode
@@ -734,6 +743,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefFused=[int]$p.cdef_gpu.fused_batch;cdefBands=[long]$p.cdef_gpu.bands;cdefDispatches=[long]$p.cdef_gpu.dispatches
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
+            angleMode=$angleMode;angleQuadrants=[long]$p.angle_gpu.quadrants
             contestMode=$contestMode;contestFrames=[long]$p.contest_gpu.frames;
             tip8Mode=$tip8Mode;tip8Eligible=[long]$p.tip8_gpu.eligible;tip8Frames=[long]$p.tip8_gpu.frames;
             rmvMode=$rmvMode;rmvMatches=[long]$p.refinemv_gpu.matches;
@@ -779,7 +789,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|contest(?:[2468]|10))$'){
+    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|contest(?:[2468]|10))$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or

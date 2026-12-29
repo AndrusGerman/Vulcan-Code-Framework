@@ -99,13 +99,27 @@ $cases=foreach($directory in $Directories){
             throw "Frame API profile mismatch $base"
         }
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $angle=[int]$row.angleMode
+        Assert-Av2Angle $p $angle
+        $withoutAngle=$row.mode -replace '-angle[1-4]$',''
+        if(($angle -and ($row.mode -ne "$withoutAngle-angle$angle" -or [int]$row.contestMode -notin 1,3,5,7,9)) -or
+           (!$angle -and $withoutAngle -ne $row.mode) -or [long]$row.angleQuadrants -ne [long]$p.angle_gpu.quadrants){
+            throw "Invalid angular label $base"
+        }
+        if($angle -in 2,4){
+            $peer=@($allRows|Where-Object {$_.mode -eq $withoutAngle -and $_.round -eq $row.round})
+            if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutAngle.ivf").Hash -ne $row.sha256){
+                throw "Incorrect angular control $base"
+            }
+        }
         $contest=[int]$row.contestMode
         Assert-Av2Contest $p $contest
-        $withoutContest=$row.mode -replace '-contest(?:[1-9]|10)$',''
+        $withoutContest=$withoutAngle -replace '-contest(?:[1-9]|10)$',''
         if($contest){
             $cx=[Math]::Ceiling([BitConverter]::ToUInt16($head,12)/64)
             $cy=[Math]::Ceiling([BitConverter]::ToUInt16($head,14)/64)
-            if($row.mode -ne "$withoutContest-contest$contest" -or [long]$row.contestFrames -ne $p.contest_gpu.frames -or
+            if($withoutAngle -ne "$withoutContest-contest$contest" -or [long]$row.contestFrames -ne $p.contest_gpu.frames -or
                $p.contest_gpu.tiles -ne $cx*$cy*$p.contest_gpu.frames){throw "Inconsistent contest geometry $base"}
             if(!($contest%2)){
                 $peer=@($allRows|Where-Object {$_.mode -eq $withoutContest -and $_.round -eq $row.round})
@@ -114,7 +128,7 @@ $cases=foreach($directory in $Directories){
                     throw "Inconsistent contest audit control $base"
                 }
             }
-        }elseif($withoutContest -ne $row.mode -or [long]$row.contestFrames){throw "Invalid contest label $base"}
+        }elseif($withoutContest -ne $withoutAngle -or [long]$row.contestFrames){throw "Invalid contest label $base"}
         $tip8=[int]$row.tip8Mode
         Assert-Av2Tip8 $p $tip8
         $withoutTip8=$withoutContest -replace '-tip8x[12]$',''
@@ -486,7 +500,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

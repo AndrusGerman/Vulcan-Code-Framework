@@ -506,6 +506,28 @@ struct OpenMe {
         if(total>5120||peak>640)return 0;
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
+    static unsigned angleVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
+        const unsigned x=bx*64+32*(q&1),y=by*64+32*(q>>1);
+        if(q>=4||!x||!y||!table.block(bx,by))return 0;
+        auto pixel=[&](int dx,int dy){
+            return int(src.data[(int(y)+dy)*src.stride+int(x)+dx]);
+        };
+        unsigned mean=32;
+        for(int k=0;k<32;++k)mean+=pixel(-1,k)+pixel(k,-1);
+        unsigned costs[5]{};
+        for(int j=0;j<32;++j)for(int i=0;i<32;++i){
+            const int v=pixel(i,j);
+            costs[0]+=std::abs(v-pixel(-1,j));
+            costs[1]+=std::abs(v-pixel(i,-1));
+            costs[2]+=std::abs(v-pixel(std::min(31,i+j+1),-1));
+            costs[3]+=std::abs(v-(i>j?pixel(i-j-1,-1):pixel(-1,j-i-1)));
+            costs[4]+=std::abs(v-int(mean/64));
+        }
+        const unsigned best=*std::min_element(costs,costs+5);
+        unsigned veto=0;
+        for(unsigned k=0;k<4;++k)if(costs[k]>best+best/8+128)veto|=1u<<k;
+        return veto;
+    }
     static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false,bool consistent=false){
         auto block=table.block(bx,by);
         const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
@@ -551,7 +573,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -595,7 +617,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);

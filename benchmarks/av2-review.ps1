@@ -101,6 +101,27 @@ function Assert-Av2Storage($Profile,[int]$Expected){
        $s.allocations -lt $s.chunks -or $s.assigned -lt 131072 -or $s.reserved -gt 12GB -or
        $s.reserved -lt $s.assigned -or !$s.peak_working_set){throw 'Incomplete mapped picture storage'}
 }
+function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
+    $a=$Profile.angle_gpu
+    if([int]$a.mode -ne $Mode){throw 'Angular mode mismatch'}
+    if(!$Mode){return}
+    $audit=$Mode%2 -eq 0
+    if(!$Profile.contest_gpu.mode -or !$a.frames -or $a.frames -ne $Profile.open_me.frames -or
+       !$a.quadrants -or $a.quadrants -ne 4*$Profile.contest_gpu.tiles -or $a.errors -ne 0 -or
+       $a.checked -ne [int]$audit*$a.quadrants -or $a.layers.Count -ne 8){throw 'Missing angular evidence'}
+    $total=0
+    foreach($l in $a.layers){
+        foreach($v in $l.blocks,$l.trials,$l.excluded,$l.rejected,$l.wins,$l.misses){
+            if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw 'Invalid angular count'}
+        }
+        if($l.trials -lt $l.blocks -or $l.trials -gt 512L*$l.blocks -or $l.wins -gt $l.blocks -or
+           $l.excluded -gt $l.trials -or $l.misses -gt $l.wins -or $l.misses+$l.rejected -gt $l.excluded -or
+           $null -eq $l.excluded_worker_ms -or ![double]::IsFinite($l.excluded_worker_ms) -or $l.excluded_worker_ms -lt 0 -or
+           (!$audit -and ($l.rejected -or $l.misses -or $l.excluded_worker_ms))){throw 'Inconsistent angular outcome'}
+        $total+=$l.excluded
+    }
+    if(!$total){throw 'Unused angular shortcut'}
+}
 function Assert-Av2Dip($Profile,[int]$Mode){
     $d=$Profile.dip_gpu
     if([int]$d.mode -ne $Mode -or $Mode -notin 0..8){throw 'DIP mode mismatch'}
