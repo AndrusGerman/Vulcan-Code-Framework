@@ -89,6 +89,33 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    static unsigned localVote(const MotionTable& table,const VkcfMePlane& pic,unsigned x,unsigned y,bool rapid){
+        const auto block=table.block(x/4,y/4);
+        if(!block)return 0;
+        const unsigned k=x%2+2*(y%2)+4*((x/2)%2)+8*((y/2)%2);
+        auto best=block;
+        for(unsigned r=1;r<table.refs;r++)
+            if(MotionTable::cost(block[85*r+5+k])<MotionTable::cost(best[5+k]))best=block+85*r;
+        unsigned err=MotionTable::cost(best[5+k]),sum=0,mask=0;
+        for(unsigned i=0;i<4;i++){
+            unsigned v=MotionTable::cost(best[21+4*k+i]);
+            sum+=v;
+            if(v<=(rapid?896u:512u))mask|=1u<<i;
+        }
+        if(sum>err||err-sum>(err*(rapid?18u:9u))/100+(rapid?72u:32u))return 0;
+        if(mask!=15||err>(rapid?1664u:896u))return mask;
+        const int left=int(16*x),top=int(16*y);
+        auto pixel=[&](int u,int v){return int(pic.data[std::max(v,0)*pic.stride+std::max(u,0)]);};
+        int dc=4,hor=0,ver=0,flat=0;
+        for(int i=0;i<16;i+=4)dc+=pixel(left-1,top+i)+pixel(left+i,top-1);
+        for(int j=0;j<16;j+=4)for(int i=0;i<16;i+=4){
+            const int v=pixel(left+i,top+j);
+            flat+=std::abs(v-dc/8);hor+=std::abs(v-pixel(left-1,top+j));ver+=std::abs(v-pixel(left+i,top-1));
+        }
+        const unsigned intra=16*std::min({flat,hor,ver});
+        if(err>(rapid?384u:192u)&&err>intra*(rapid?4u:3u)/4)return mask;
+        return err<=(rapid?960u:512u)&&(err<=128u||err<=intra/2)?63u:31u;
+    }
     static unsigned spatialCost(const VkcfMePlane& pic,unsigned x,unsigned y){
         auto get=[&](int u,int v){return int(pic.data[std::max(0,v)*pic.stride+std::max(0,u)]);};
         unsigned cost=0;
@@ -279,7 +306,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -329,7 +356,7 @@ struct OpenMe {
             auto cs=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
-            pc.tree=tree;
+            pc.tree=local&&tree==3?(local>=3?12u:11u):tree;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
             g.cb.dispatch((w+127)/128,(h+127)/128,1);
             if(proposals){

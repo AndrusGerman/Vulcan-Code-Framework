@@ -39,11 +39,18 @@ Get-FileHash -LiteralPath $Encoder,(Join-Path (Split-Path $Encoder) 'vkcf.dll'),
     Select-Object Hash,Path|ConvertTo-Json|Set-Content "$dir/inputs.json"
 for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
-    foreach($mode in $test){
+    foreach($label in $test){
+        $mode=$label
+        $priorLocal=$env:VKCF_AV2_LOCAL
+        $localMode=[int]$priorLocal
+        if($label -match '^(dual(?:-flujo)?)-local([1-4])$'){
+            $mode=$Matches[1]
+            $localMode=[int]$Matches[2]
+        }
         if($mode -notmatch '^[a-z0-9-]+$'){throw 'Invalid mode'}
         $runMode=if($mode -eq 'cpu-reference'){'cpu'}else{$mode}
         $runCrf=if($mode -eq 'cpu-reference'){$ReferenceCrf}else{$Crf}
-        $prefix=Join-Path $dir "$round-$mode"
+        $prefix=Join-Path $dir "$round-$label"
         $sensor=$null
         $clockGuard=$null
         $validSamples=$null
@@ -57,12 +64,14 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_LOCAL="$localMode"
             $clockGuard=[VkcfBench.ClockGuard]::new()
             $watch=[Diagnostics.Stopwatch]::StartNew()
             & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil *> "$prefix.log"
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_LOCAL=$priorLocal
             if($clockGuard){$clockGuard.Dispose()}
             if($sensor){
                 if(!$sensor.HasExited){$sensor.Kill()}
@@ -73,7 +82,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if($null -eq $initialPowerLine){$initialPowerLine=$clockGuard.PowerLine}
         $timingValid=$clockGuard.Valid -and $initialPowerLine -eq $clockGuard.PowerLine
         if(!$timingValid){
-            $invalid+=[pscustomobject]@{mode=$mode;round=$round;initialLine=$initialPowerLine;clock=$clockGuard}
+            $invalid+=[pscustomobject]@{mode=$label;round=$round;initialLine=$initialPowerLine;clock=$clockGuard}
             $invalid|ConvertTo-Json -Depth 4|Set-Content "$dir/timing-invalid.json"
         }
         if($Nvidia){
@@ -101,6 +110,18 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
+        $localGpu=$p.local_gpu
+        if($mode -in 'dual','dual-flujo' -and $localMode){
+            $auditLocal=$localMode -in 2,4
+            if($localGpu.mode -ne $localMode -or !$localGpu.cells -or $localGpu.differences -or
+               $localGpu.cells -ne $p.field.cells -or $localGpu.clear -gt $localGpu.inter -or
+               $localGpu.inter -gt $localGpu.stable -or $localGpu.stable -gt $localGpu.cells -or
+               ($auditLocal -and ($localGpu.checked -ne $localGpu.cells -or $localGpu.warp_skipped -or
+                  $localGpu.intra_skipped -or $localGpu.refine_skipped -or $localGpu.compound_skipped)) -or
+               (!$auditLocal -and $localGpu.checked)){
+                throw "Invalid local GPU decisions $prefix"
+            }
+        }
         $joint=$p.joint_gpu
         if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_JOINT -in '1','2'){
             if(!$joint.compute.calls -or $joint.differences -or $joint.mode -ne [int]$env:VKCF_AV2_JOINT -or
@@ -258,7 +279,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $referenceDigest=$hash
         }
         if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
-        $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
+        $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
@@ -292,6 +313,9 @@ for($round=0;$round -lt $Rounds;$round++){
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
+            localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
+            localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
+            localIntraSkip=$localGpu.intra_skipped;localRdSkip=$localGpu.refine_skipped;localPairSkip=$localGpu.compound_skipped;
             jointMode=[int]$joint.mode;jointCalls=[int]$joint.compute.calls;jointMs=$joint.compute.ms;jointPairs=$joint.pairs;jointBlocks=$joint.blocks;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;

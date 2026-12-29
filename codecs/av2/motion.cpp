@@ -113,6 +113,13 @@ struct Session {
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
     Profile jointExec;
+    const unsigned localMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_LOCAL",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    Counter localCells{0},localChecked{0},localErrors{0},localStable{0},localInter{0},localClear{0};
+    Counter localDropped[4]{};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
@@ -193,6 +200,10 @@ struct Session {
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
+        if(localMode)j["local_gpu"]={{"mode",localMode},{"cells",localCells.load()},{"checked",localChecked.load()},
+            {"differences",localErrors.load()},{"stable",localStable.load()},{"inter",localInter.load()},
+            {"clear",localClear.load()},{"warp_skipped",localDropped[0].load()},{"intra_skipped",localDropped[1].load()},
+            {"refine_skipped",localDropped[2].load()},{"compound_skipped",localDropped[3].load()}};
         if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
@@ -636,7 +647,24 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto probes=s->open->probeChecks,probeErrors=s->open->probeErrors;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
-                     s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u);
+                     s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
+                     s->mode==69||s->mode==71?s->localMode:0u);
+        if(s->localMode&&(s->mode==69||s->mode==71)){
+            const unsigned pitch=(w+15)/16;
+            const bool audit=(s->localMode&1u)==0;
+            unsigned wrong=0,stable=0,inter=0,clear=0;
+            for(unsigned i=0;i<cells;i++){
+                auto& entry=map[cells+i];
+                unsigned bits=(entry>>10)&63u;
+                stable+=(bits&15u)==15u;inter+=bool(bits&16u);clear+=bool(bits&32u);
+                if(audit){
+                    wrong+=bits!=av2::OpenMe::localVote(*table,planes[0],i%pitch,i/pitch,s->localMode>=3);
+                    entry&=~(63u<<10);
+                }
+            }
+            if(audit){s->localChecked+=cells;s->checks+=cells;s->localErrors+=wrong;s->errors+=wrong;}
+            s->localCells+=cells;s->localStable+=stable;s->localInter+=inter;s->localClear+=clear;
+        }
         if(s->mode>=65){
             const unsigned pitch=(w+63)/64,rows=(h+63)/64;
             if(8*pitch*rows<=cells){
@@ -888,6 +916,10 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+void vkcf_local_record(void* opaque,unsigned kind,unsigned count){
+    auto s=static_cast<Session*>(opaque);
+    if(s&&kind<4)s->localDropped[kind]+=count;
 }
 void vkcf_av2_far(void* opaque,unsigned count,uint64_t pixels){
     if(!opaque)return;

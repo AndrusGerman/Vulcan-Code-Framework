@@ -68,6 +68,7 @@ void makeTree(){
     if(i==0)wants128=1;
     barrier();
     uint err=0xffffffffu;
+    uint votes=0;
     if(valid){
         uint id=(c&1)|((c>>1)&2)|((c&2)<<1)|((c&8));
         // c is raster x+4*y. Morton bits are x0,y0,x1,y1.
@@ -80,9 +81,29 @@ void makeTree(){
                 mv=outData[rec]>>20;
             }
         }
-        if(p.tree==3){
+        if(p.tree==3||p.tree>=11){
             ivec2 xy=ivec2(coord*64+uvec2(c%4,c/4)*16);
-            atomicAdd(spatial[q],spatialCost(xy));
+            uint intra=spatialCost(xy);
+            atomicAdd(spatial[q],intra);
+            if(p.tree>=11){
+                // The 16x16 parent and its four 8x8 children share the
+                // same integer search domain. Keep the reference fixed
+                // when estimating the value of local deformation.
+                uint ref=addr;
+                for(uint a=0;a<p.refs;a++){
+                    if((outData[addr+85*a+5+id]&0xfffffu)==err){ref=addr+85*a;break;}
+                }
+                uvec4 parts=uvec4(0);
+                for(uint j=0;j<4;j++)parts[j]=outData[ref+21+4*id+j]&0xfffffu;
+                uint child=parts.x+parts.y+parts.z+parts.w;
+                bool rapid=p.tree==12;
+                if(child<=err && 100*(err-child)<=(rapid?18u:9u)*err+(rapid?7200u:3200u)){
+                    for(uint j=0;j<4;j++)if(parts[j]<=(rapid?896u:512u))votes|=1u<<j;
+                    if(votes==15u && err<=(rapid?1664u:896u) &&
+                       (err<=(rapid?384u:192u)||4*err<=(rapid?4u:3u)*intra))votes|=16u;
+                    if(votes==31u && err<=(rapid?960u:512u) && (err<=128u||2*err<=intra))votes|=32u;
+                }
+            }
         }
         atomicAdd(children[q],err);
         atomicMax(worst[q],err);
@@ -92,7 +113,7 @@ void makeTree(){
     if(i<4){
         uint limit=p.tree==1?11264:16384;
         uint slack=p.tree==1?1536:3072;
-        if(p.tree==3){
+        if(p.tree==3||p.tree>=11){
             uint best=tileCost[i];
             if(best>14336 || best>children[i]+3584 || worst[i]>1920)atomicAnd(wants128,0u);
             if(best<=16384 && best<=children[i]+4096 && worst[i]<=2048){
@@ -118,9 +139,9 @@ void makeTree(){
         bool split=tileCost[q]>children[q]+(p.tree==1?2800:4800);
         size=wants128!=0?128:(split||worst[q]>2048?32:64);
         if(err>2048 && p.tree==1)size=16;
-        if(p.tree==3){
+        if(p.tree==3||p.tree>=11){
             size=wants128!=0?128:(worst[q]>2560 || tileCost[q]>children[q]+6144?32:64);
-            size|=guidance[q];
+            size|=guidance[q]|(votes<<10);
         }
     }
     outData[nx*ny*p.refs*85+cell.y*pitch+cell.x]=size;
@@ -340,7 +361,7 @@ void makePairs(){
     }
 }
 void main(){
-    if(p.tree>=4){makePairs();return;}
+    if(p.tree>=4 && p.tree<=10){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

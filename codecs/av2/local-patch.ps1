@@ -1,0 +1,80 @@
+param([string]$AV2)
+$ErrorActionPreference='Stop'
+$path="$AV2/Source/Lib/Codec/product_coding_loop.c"
+Update-Source $path 'static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,' @'
+// Bits 10..15 are produced only for full 64x64 ME tiles in the local profile.
+// All covered 8x8 quadrants have to agree. Intra and refinement decisions
+// additionally require a whole 16x16 vote, including for rectangular blocks.
+static unsigned vkcf_local_vote(const PictureParentControlSet* p,const ModeDecisionContext* ctx){
+    if(p->vkcf_level!=56 || !p->vkcf_map || ctx->pd_pass!=PD_PASS_1 ||
+       (!p->is_highest_layer && p->temporal_layer_index<1) ||
+       ctx->av2x->e_mbd.tree_type==CHROMA_PART)return 0;
+    const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+    if(w<8||h<8||((x|y|w|h)&7u)||x+w>p->enhanced_pic->width||y+h>p->enhanced_pic->height||
+       x+w>16*p->vkcf_pitch||y+h>16*p->vkcf_h)return 0;
+    const uint32_t* grid=p->vkcf_map+p->vkcf_pitch*p->vkcf_h;
+    unsigned flags=49;
+    for(unsigned j=y/16;j<=(y+h-1)/16;j++)for(unsigned i=x/16;i<=(x+w-1)/16;i++){
+        unsigned bits=(grid[j*p->vkcf_pitch+i]>>10)&63u;
+        unsigned need=15u;
+        if(w==8)need&=(x&8)?10u:5u;
+        if(h==8)need&=(y&8)?12u:3u;
+        if((bits&need)!=need)return 0;
+        flags&=bits|1u;
+    }
+    return flags;
+}
+static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,
+'@
+Update-Source $path '                       uint32_t max_buffers) {
+    void* profile_owner=pcs->scs->static_config.vkcf_session;' @'
+                       uint32_t max_buffers,unsigned local_vote) {
+    unsigned local_warp=0,local_compound=0;
+    void* profile_owner=pcs->scs->static_config.vkcf_session;
+'@
+Update-Source $path '            if(recommendation){' @'
+            if(local_vote && tot_processed_cand){
+                const MB_MODE_INFO* local_m=&fast_candidate_array[cand_idx].mbmi;
+                if(is_inter_mode(local_m->mode) && !local_m->skip_mode && !is_tip_ref_frame(local_m->ref_frame[0])){
+                    if(local_m->mode==WARPMV || (local_m->motion_mode!=SIMPLE_TRANSLATION &&
+                       local_m->motion_mode!=INTERINTRA)){
+                        ++local_warp;
+                        continue;
+                    }
+                    if((local_vote&32u) && has_second_ref(local_m) && tot_processed_cand>=3){
+                        ++local_compound;
+                        continue;
+                    }
+                }
+            }
+            if(recommendation){
+'@
+Update-Source $path '    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])' @'
+    if(local_warp)vkcf_local_record(profile_owner,0,local_warp);
+    if(local_compound)vkcf_local_record(profile_owner,3,local_compound);
+    if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])
+'@
+Update-Source $path '    bool vkcf_inter_only=false;' @'
+    const unsigned local_vote=pcs->slice_type!=I_SLICE && !intra_region_blk ?
+        vkcf_local_vote(owner_vkcf,ctx):0;
+    const bool local_inter=(local_vote&16u) && vkcf_fast_layer;
+    bool vkcf_inter_only=false;
+'@
+Update-Source $path '(owner_vkcf->vkcf_level==17 || vkcf_vector_class)' '(owner_vkcf->vkcf_level==17 || vkcf_vector_class || local_inter)'
+Update-Source $path '(vkcf_vector_class || owner_vkcf->vkcf_map[' '(vkcf_vector_class || local_inter || owner_vkcf->vkcf_map['
+Update-Source $path '            vkcf_inter_only=true;' @'
+            if(local_inter && !vkcf_vector_class && ctx->md_stage_1_count[CAND_CLASS_0] && ctx->md_stage_0_count[CAND_CLASS_0])
+                vkcf_local_record(detail_owner,1,1);
+            vkcf_inter_only=true;
+'@
+Update-Source $path '                       buffer_count_for_curr_class);' '                       buffer_count_for_curr_class,local_vote);'
+Update-Source $path '(pcs->ppcs->vkcf_level >= 13 && pcs->ppcs->is_highest_layer)' @'
+(pcs->ppcs->vkcf_level >= 13 && (pcs->ppcs->is_highest_layer ||
+         ((local_vote&32u) && vkcf_fast_layer && (ctx->mds0_best_class_it==CAND_CLASS_1 || ctx->mds0_best_class_it==CAND_CLASS_2))))
+'@
+Update-Source $path '            ctx->md_stage_1_total_count = 1;
+            ctx->perform_mds1 = 0;' @'
+            if(!pcs->ppcs->is_highest_layer && (local_vote&32u))vkcf_local_record(detail_owner,2,1);
+            ctx->md_stage_1_total_count = 1;
+            ctx->perform_mds1 = 0;
+'@

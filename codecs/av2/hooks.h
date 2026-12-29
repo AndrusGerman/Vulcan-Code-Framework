@@ -70,6 +70,7 @@ VKCF_ME int vkcf_av2_temporal(void*,const VkcfTfPic*,unsigned,unsigned,unsigned,
 VKCF_ME int vkcf_av2_field(void*,const uint8_t*,uint32_t,uint32_t,uint32_t,uint64_t,uint32_t*,uint32_t);
 VKCF_ME void vkcf_av2_leaf(void*,unsigned);
 VKCF_ME void vkcf_av2_tree(void*,unsigned);
+VKCF_ME void vkcf_local_record(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_pair_stats(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_intra_stats(void*,unsigned);
 VKCF_ME void* vkcf_gdf_begin(void*,int,const int16_t*,const int16_t*,const int32_t*,const int8_t*,const int (*)[2]);

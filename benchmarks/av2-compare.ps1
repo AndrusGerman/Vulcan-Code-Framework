@@ -15,6 +15,7 @@ if($Mode -eq 'cpu'){throw 'Select a GPU profile'}
 $seen=@{}
 $binary=$null
 $params=$null
+$localSetting=$null
 $cases=foreach($directory in $Directories){
     $dir=(Resolve-Path -LiteralPath $directory).Path
     Assert-Av2Timing $dir
@@ -48,6 +49,13 @@ $cases=foreach($directory in $Directories){
         if($p.failures -or $p.mismatches -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
         if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
            $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}
+        if($row.mode -ne 'cpu'){
+            if([int]$row.localMode -ne [int]$p.local_gpu.mode -or $p.local_gpu.differences -or
+               $p.local_gpu.mode -in 2,4 -or ($null -ne $localSetting -and $localSetting -ne [int]$row.localMode)){
+                throw "Invalid local profile $base"
+            }
+            $localSetting=[int]$row.localMode
+        }
         if($row.mode -eq 'cpu'){
             if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
         }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}
