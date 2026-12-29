@@ -214,7 +214,7 @@ int main(){
         refs[i]={p,ts,300+i};
         for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++){
             const unsigned off=y*ts+x;
-            if(!i){p[off]=uint8_t(48+rng()%144);continue;}
+            if(!i){p[off]=uint8_t(48+rng()%(y<192?40:144));continue;}
             const unsigned noise=(x/16+y/16)%4;
             const int delta=noise==0?0:noise==1?1:noise==2?3:10;
             p[off]=uint8_t(images[off]+(i==1+(x/64)%7?((rng()&1)?delta:-delta):24));
@@ -261,6 +261,18 @@ int main(){
             histogram|=1u<<((response[i]>>(2*r))&3u);
         std::printf("Phase response tiles=%u levels=%u\n",nt,histogram);
         if(histogram!=15u)return 88;
+        std::fill(out.begin()+tc+11*nt,out.begin()+tc+12*nt,~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+            false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,false,false,true);
+        for(unsigned k=0;k<out.size();k++)if((k<tc+11*nt||k>=tc+12*nt)&&out[k]!=old[k])return 89;
+        unsigned nonzero=0,saturated=0;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++){
+            const unsigned v=(out[tc+11*nt+y*tx+x]>>(8*q))&255u;
+            if(v!=OpenMe::fanVote(tm,refs[0],x,y,q,true))return 90;
+            nonzero+=v!=0;saturated+=v==255;
+        }
+        std::printf("Spatial margin quadrants=%u nonzero=%u saturated=%u\n",4*nt,nonzero,saturated);
+        if(!saturated||nonzero==saturated||nonzero==4*nt)return 91;
         std::printf("Quota map tiles=%u codes=%u\n",nt,levels);
     }
     // Check all eight directions, including the clipped corner and partial

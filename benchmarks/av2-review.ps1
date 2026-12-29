@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|phase[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota|margin)[246]|phase[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -468,13 +468,13 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|phase)([1-8])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase)([1-8])$'){
         if($Matches[2] -ne 'phase' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
     }
-    if($r.base -match '-(?:intra|fan|quota|phase)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|margin|phase)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
 }
 function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
@@ -517,6 +517,51 @@ function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
     }
     if(!$used){throw 'No GPU phase consumed'}
 }
+function Assert-Av2Margin($Profile,[ValidateRange(0,6)][int]$Mode){
+    $m=$Profile.margin_gpu
+    if(!$Mode){
+        if($null -ne $m){throw 'Unexpected margin profile'}
+        return
+    }
+    $audit=$Mode%2 -eq 0
+    foreach($k in 'mode','frames','quadrants','errors','checked'){
+        $n=$m.$k
+        if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid margin $k"}
+    }
+    if($m.mode -ne $Mode -or $Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or
+       $Profile.stop_gpu.cache_override -ne 0 -or $Profile.key_angle_gpu.mode -ne 3 -or
+       $Profile.angle_gpu.mode -ne 1 -or $Profile.contest_gpu.mode -ne 5 -or
+       $Profile.phase_gpu -or $Profile.intra_gate -or $Profile.split_quota -or $Profile.fan_gpu -or
+       !$m.frames -or !$m.quadrants -or $m.frames -ne $Profile.open_me.frames -or
+       $m.quadrants -ne 4L*$Profile.contest_gpu.tiles -or $m.errors -or
+       $m.checked -ne [int]$audit*$m.quadrants -or $m.layers.Count -ne 8){throw 'Invalid spatial margin coverage'}
+    $used=0L
+    for($l=0;$l -lt 8;$l++){
+        $layer=$m.layers[$l]
+        if($layer.Count -ne 7){throw 'Incomplete spatial grades'}
+        for($k=0;$k -lt 7;$k++){
+            $b=$layer[$k]
+            $reverse=$k -ge 4
+            $target=$k -ge (3+3*[int]$reverse-[Math]::Floor(($Mode-1)/2))
+            $allowed=if($reverse){$b.blocks}else{0}
+            if($l -lt 5 -and $k -and !$reverse -and $b.blocks){throw 'Excluded intra in a protected layer'}
+            foreach($key in 'blocks','candidates','intra_winners'){
+                $v=$b.$key
+                if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid margin data $key"}
+            }
+            $time=$b.worker_ms
+            if($time -isnot [ValueType] -or $time -is [bool] -or ![double]::IsFinite($time) -or $time -lt 0 -or
+               $b.intra_winners -gt $b.blocks -or (!$b.candidates -and $time) -or
+               (!$target -and $b.candidates) -or ($target -and $b.candidates -lt $b.blocks) -or
+               (!$b.blocks -and $b.candidates) -or (!$audit -and $target -and ($time -or $b.intra_winners -ne $allowed))){
+                throw "Invalid spatial margin outcomes $k"
+            }
+            $used+=$b.candidates
+        }
+    }
+    if(!$used){throw 'No intra classes selected'}
+}
+
 function Assert-Av2Quota($Profile,[ValidateRange(0,6)][int]$Mode){
     $q=$Profile.split_quota
     if(!$Mode){

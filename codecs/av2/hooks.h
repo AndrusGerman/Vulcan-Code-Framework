@@ -163,6 +163,8 @@ VKCF_ME void vkcf_pd1_phase(void*,unsigned,unsigned,const uint64_t*);
 VKCF_ME void vkcf_pd1_search(void*,unsigned,unsigned,unsigned,uint64_t);
 typedef struct VkcfPhaseHint { unsigned mode,pme,valid,steps; int dx,dy; } VkcfPhaseHint;
 VKCF_ME unsigned vkcf_phase_policy(void*);
+VKCF_ME unsigned vkcf_margin_policy(void*);
+VKCF_ME void vkcf_margin_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_phase_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_av2_md_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,const uint64_t*);
 typedef struct VkcfTfPic {

@@ -1,4 +1,5 @@
 #include "../codecs/av2/phase-pick.h"
+#include "../codecs/av2/spatial-margin.h"
 #include <array>
 #include <cstdio>
 #define REQUIRE(x) do { if(!(x)) {std::fprintf(stderr,"phase-pick failure at line %d\n",__LINE__);return 1;} } while(0)
@@ -50,5 +51,29 @@ int main(){
     REQUIRE(!vkcf_response_steps(m.data(),128,8,8,0,0,64,64,7,1));
     m[44]=0x4003u;
     REQUIRE(!vkcf_response_steps(m.data(),128,8,8,0,0,64,64,0,1));
+    auto grade=[&](uint32_t cost,unsigned w=32,unsigned cap=128){
+        return vkcf_spatial_margin(m.data(),cap,8,8,32,32,w,32,cost);
+    };
+    m[44]=0x10000000u;
+    m[45]=0x00080000u;
+    REQUIRE(grade(768)==3&&grade(769)==2);
+    REQUIRE(grade(1792)==2&&grade(1793)==1);
+    REQUIRE(grade(3840)==1&&grade(3841)==0);
+    REQUIRE(grade(1536,64)==1&&grade(1537,64)==0);
+    REQUIRE(!grade(UINT32_MAX)&&!grade(0,32,127)&&!grade(0,128));
+    m[45]=0;
+    REQUIRE(!grade(0,64));
+    REQUIRE(!vkcf_spatial_margin(nullptr,128,8,8,32,32,32,32,0));
+    auto reverse=[&](uint32_t cost,uint64_t dist,unsigned w=32){
+        return vkcf_motion_margin(m.data(),128,8,8,32,32,w,32,cost,dist);
+    };
+    m[44]=0x0f000000u;
+    REQUIRE(reverse(4096,0)==6&&reverse(4095,0)==5);
+    REQUIRE(reverse(2048,0)==5&&reverse(2047,0)==4);
+    REQUIRE(reverse(1536,0)==4&&reverse(1535,0)==0);
+    REQUIRE(reverse(4096,4000)==0&&reverse(UINT32_MAX,0)==0);
+    REQUIRE(reverse(4000,UINT64_MAX)==0);
+    m[45]=0x00ff0000u;
+    REQUIRE(!reverse(4096,0,64));
     return 0;
 }

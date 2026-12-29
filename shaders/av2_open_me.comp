@@ -491,7 +491,8 @@ void contest(ivec2 tile,uint start,uint dest){
     uvec3 sad=uvec3(0);
     uvec2 diagonal=uvec2(0);
     bool angular=(p.txMode&2048u)!=0u;
-    bool fan=(p.txMode&4194304u)!=0u;
+    bool margin=(p.txMode&33554432u)!=0u;
+    bool fan=margin || (p.txMode&4194304u)!=0u;
     uvec4 slant=uvec4(0);
     for(int y=0;y<32;y++){
         int h=load8(p.base,o+ivec2(-1,y));
@@ -581,7 +582,9 @@ void contest(ivec2 tile,uint start,uint dest){
                 uvec4 principal=uvec4(sum.xy,diag);
                 for(uint k=0u;k<4u;k++)
                     mask|=(uint(principal[k]>limit)<<k)|(uint(extra[k]>limit)<<(k+4u));
-                sad32[q+4]=mask;
+                // Store the minimum of the nine spatial errors in units of
+                // 1/8 luma per sample, rounded down and saturated.
+                sad32[q+4]=margin?min(low>>7,255u):mask;
             }
             // Preserve close spatial alternatives regardless of the inter cost.
             vote|=(uint(sum.x>bound)<<4)|(uint(sum.y>bound)<<5)|
@@ -833,7 +836,7 @@ void makePairs(){
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
-            if((p.txMode&(4096u|262144u|4194304u|8388608u|16777216u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
+            if((p.txMode&(4096u|262144u|4194304u|8388608u|16777216u|33554432u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;

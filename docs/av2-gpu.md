@@ -2308,3 +2308,20 @@ La sonda activa `probe321-phase7` reprodujo los 70 315 cortes y la misma salida 
 | Aplicación del desbloqueo | 1719,63 ms | 1456,75 ms |
 
 En estas sondas también bajaron etapas que el cambio no acelera directamente. Los tiempos de los trabajadores por sí solos no aíslan el efecto del nuevo mapa. La diferencia de 441 candidatos en la etapa final muestra que el cambio de precisión también modifica trabajo posterior. Para la siguiente iteración conviene medir los candidatos que llegan a evaluación rápida y final, cuyo trabajo en phase7 sumó 23,19 y 22,43 segundos de trabajadores respectivamente.
+
+## 3.22 · Comparación espacial con candidatos reales de SVT-AV2
+
+El shader de movimiento reutiliza nueve SAD y guarda el mínimo por región de 32×32 en un byte. En 4K son 8.160 bytes por fotograma inter y ningún envío adicional. SVT compara esta estimación con el error de movimiento y, en el sentido inverso, con un candidato intra ya evaluado. Los modos impares aplican el descarte experimental y los pares registran qué habría ganado sin cambiar la salida. Por defecto sigue desactivado.
+
+La auditoría inicial encontró que incluso en el grupo de mayor confianza, intra ganaba 518 de 877 decisiones de la capa base y 10 de 3.079 en la capa 5. Por eso se limita la omisión de intra a la capa más alta. El descarte inverso conserva el competidor intra. En la segunda auditoría de la RTX 5070, 775.200 cuadrantes coincidieron con C++, el lote máximo duró 18,47 ms y la salida coincidió con el SHA-256 del control. Pasaron la prueba escalar, SwiftShader con validación de sincronización y las pruebas de perfiles, incluidos 240 casos inválidos de margen.
+
+Prueba exploratoria loop322-tip96, 96 fotogramas 4K, preset 5, CRF 132, LP 0. VMAF se mide en SDR 1080p tras mapeo de tonos.
+
+| Ruta | Segundos | Mejora sobre CPU SIMD | Bytes | VMAF |
+| --- | ---: | ---: | ---: | ---: |
+| CPU SIMD | 83,36 | — | 1.047.909 | 97,226 |
+| Híbrido de control | 51,20 | +62,82 % | 1.092.824 | 96,675 |
+| margin1 | 51,22 | +62,75 % | 1.093.788 | 96,710 |
+| margin3 | 48,98 | +70,21 % | 1.092.097 | 96,720 |
+
+margin3 omitió familias que reunían 834.981 candidatos generados antes de las podas internas. La media de uso global de GPU fue 3,43 % con pico del 36 % y 2.563 envíos. AVM verificó los 96 fotogramas de las cuatro salidas, 10 bits, CICP 9/16/9 y MDCV. Falta replicación para medir estabilidad y rendimiento sostenido.
