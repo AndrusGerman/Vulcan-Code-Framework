@@ -294,6 +294,41 @@ int main(){
         }
         if(!valid)return 20;
     }
+    // One result per 128x128 tree, including zeroes on incomplete edges.
+    // Check merge, fallback and mixed leaf choices against the CPU oracle.
+    for(unsigned pass=0;pass<3;pass++){
+        if(pass==0)std::fill(images.begin(),images.end(),128);
+        if(pass)for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++){
+            const unsigned scale=pass==1?(x/64%2?7:1):96;
+            images[y*ts+x]=uint8_t(128+((x+y)%2?int(scale):-int(scale)));
+        }
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,0,2);
+        const unsigned sx=(tw+127)/128,sy=(th+127)/128;
+        for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++){
+            unsigned v=out[tc+11*nt+y*sx+x];
+            unsigned expected=x>=tw/128||y>=th/128?0u:pass==0?0xd4000010u:pass==1?0xd400020au:0xd400040fu;
+            if(v!=expected||v!=OpenMe::seedTree(tm,refs,tw,th,x,y))return 59;
+        }
+        std::printf("Seed pass=%u roots=%u\n",pass,sx*sy);
+    }
+    // At variance 36 a common vector should retain 64x64 leaves
+    // under the coarser policy. The fine policy must split all four.
+    for(unsigned y=0;y<th;y++)for(unsigned x=0;x<tw;x++)
+        images[y*ts+x]=uint8_t(128+((x+y)%2?6:-6));
+    for(unsigned policy:{4u,6u}){
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,0,policy);
+        const unsigned sx=(tw+127)/128,sy=(th+127)/128;
+        for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++){
+            unsigned v=out[tc+11*nt+y*sx+x];
+            unsigned expected=x>=tw/128||y>=th/128?0u:policy==6?0xd4000000u:0xd400000fu;
+            if(v!=expected||v!=OpenMe::seedTree(tm,refs,tw,th,x,y,policy>=5))return 60;
+        }
+        std::printf("Seed threshold=%u roots=%u\n",policy,sx*sy);
+    }
     // Extreme offsets exceed 32 bits if squared before the mean correction.
     // Update in place, keeping the same plane addresses and identities.
     for(unsigned pass=0;pass<3;pass++){

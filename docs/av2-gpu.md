@@ -1489,3 +1489,84 @@ Con stop1 se omitieron 75 209 candidatos, pero la selección de modos estuvo act
 La telemetría de la RTX para key3 tuvo 102 muestras válidas, media del 4,60 %, pico del 38 % y máximo de 508 MiB. En stop1 tuvo 105 muestras válidas, media del 4,51 %, pico del 37 % y máximo de 506 MiB. Son lecturas de todo el dispositivo. En la GPU los intervalos medidos sumaron 2,35 y 2,22 s respectivamente.
 
 Para 2× con este control CPU se requiere bajar a 40,89 s. Al perfil más rápido de la serie le faltan 12,15 s. La prueba fue una sola ronda en una escena y ambas pasadas híbridas duraron menos de un minuto. El objetivo de velocidad y estabilidad sostenidas sigue pendiente.
+
+## AV2 3.04 · Árboles de partición adicionales para PD0
+
+El objetivo es sustituir búsquedas iniciales completas en los superbloques de referencia que el perfil habitual devuelve a SVT. La regla de parada de la lista de candidatos de 3.03 queda desactivada. Se reutiliza su cálculo de varianza del error de movimiento sobre la luminancia de preanálisis. La comparación con los píxeles reconstruidos y la decisión final de partición siguen en SVT.
+
+### Implementación
+
+En Vulkan cada grupo de 128 hilos prepara hasta 32 árboles. Un hilo combina los cuatro SAD mínimos de 32×32, el SAD de la mejor opción de 64×64 y el máximo de las cuatro varianzas de error. Las regiones de varianza alta, con un hijo difícil o con una ventaja suficiente de los hijos se dividen en cuatro hojas de 32×32. Cuatro hilos pueden unir las regiones de 64×64 en una sola de 128×128 cuando coinciden la referencia y el vector y todos tienen error bajo. La salida de cuatro bytes por árbol indica la división y la cantidad de regiones difíciles. Las raíces parciales devuelven cero. Una barrera entre cómputos hace visibles las varianzas antes de la reducción. La operación añade un despacho dentro del mismo envío. Solo regresan las palabras del árbol adicional, sin leer a la CPU el mapa de varianzas.
+
+En el codificador se intenta primero el camino habitual de PD0. Solo ante un rechazo se considera la nueva propuesta para un superbloque completo de 128×128 o 256×256. Se validan todos los nodos antes de modificar el mapa que usa PD1. Las imágenes intra, de capa cero, de capa máxima y los superbloques parciales mantienen su recorrido habitual. El contador `field.restored_trees` sigue describiendo los rechazos del filtro previo. Para calcular la cobertura final se usan `field.pd0_replaced` y `pd0.calls`.
+
+- `-seed1` exige capa temporal 2 o superior y ningún nodo difícil de 64×64.
+- `-seed3` también admite capa 1 sin nodos difíciles. En capas superiores admite hasta uno por superbloque de 128×128 o dos en 256×256.
+- `-seed5` conserva los requisitos de admisión de seed3. En nodos de 64×64 que no se consideran difíciles solo divide cuando el SAD más bajo supera la suma de los hijos más 2400 y un cuarto de dicha suma. Así se limita el crecimiento de la segunda búsqueda. En seed1 y seed3 basta con superar la suma más 768 y un doceavo de ella o una varianza mayor que 20.
+- `-seed2`, `-seed4` y `-seed6` mantienen PD0 en SVT cuando la propuesta es nueva. Comparan el cálculo Vulkan con una referencia de C++ y muestrean el tamaño de bloque elegido por SVT cada 16 píxeles en ambas direcciones. El tiempo de PD0 de estas regiones suma el trabajo de hilos que pueden solaparse.
+
+Se añade el sufijo a `-rank17-contest5-angle1-key3`. El banco rechaza una auditoría sin el control idéntico en la misma ronda. Las opciones quedan desactivadas por defecto. El modo de sesión se controla también con `VKCF_AV2_SEED`.
+
+### Validación de la propuesta
+
+La validación Vulkan y de sincronización con SwiftShader pasó 125 árboles sintéticos de regiones uniformes, mixtas, difíciles y bordes parciales, incluidos 50 casos de comparación de umbrales. El lector de resultados rechazó 162 perfiles alterados. En 16 cuadros de 642×362 cada auditoría cotejó 270 raíces y reprodujo los mismos 20 939 bytes del control. Los modos activos 1 y 3 aplicaron respectivamente 1 y 15 superbloques y produjeron 21 016 y 20 835 bytes.
+
+En los primeros 24 cuadros UHD de tip96, con LP 0 y CDEF en SVT, seed4 conservó la salida binaria del control key3. Se verificaron 11 730 raíces sin diferencias entre la GPU por software y C++. En 893 superbloques consultados hubo 256 propuestas, equivalentes al 12,14 % de las 2108 llamadas de PD0 restantes. Se propusieron 5588 hojas de 32×32, 2679 de 64×64 y 5 de 128×128. Coincidieron con el tamaño de SVT 20 616 de 65 536 posiciones muestreadas (31,46 %). Los tiempos de CPU de estas propuestas sumaron 607,62 ms de los 5550,98 ms de PD0 en esta auditoría.
+
+### Resultados en la prueba corta
+
+Sobre 24 cuadros de tip96 se evaluaron las políticas 1, 3 y 5. Las tres ejecuciones activas se realizaron con Vulkan por software y validación de sincronización, con CDEF en SVT, CRF 132 y preset 5. Los cambios de trabajo se calcularon con `benchmarks/av2-work.ps1` respecto a key3 sin el nuevo árbol. Todos los perfiles cubrieron 3615 búsquedas iniciales entre CPU y GPU. Para cada fila activa AVM verificó 24 cuadros de 10 bits, CICP 9/16/9, rango limitado y masterización HDR10. VMAF se calcula en SDR de 1080p, PSNR en 4K.
+
+| Perfil | PD0 CPU | PD0 GPU | Δ candidatos rápidos | Δ finalistas | Bytes | Δ tamaño frente a CPU | VMAF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CPU SIMD | — | — | — | — | 423 707 | 0 % | 98,563 |
+| key3 | 2108 | 1507 | 0 | 0 | 444 021 | +4,79 % | 98,381 |
+| seed1 | 1981 | 1634 | +24 227 | +1792 | 445 292 | +5,09 % | 98,317 |
+| seed3 | 1852 | 1763 | +74 672 | +4223 | 447 325 | +5,57 % | 98,301 |
+| seed5 | 1852 | 1763 | +62 686 | +2022 | 445 079 | +5,04 % | 98,292 |
+
+Al pasar de seed3 a seed5 las hojas nuevas de 32×32 bajaron de 5588 a 1584 y las de 64×64 subieron de 2679 a 3680. Las de 128×128 siguieron en cinco. El número de píxeles evaluados rápidamente creció en 45 610 624 respecto al control key3. Ninguna política nueva respetó el margen del 5 % en los 24 cuadros. En esta prueba SVT desactiva TIP y el uso de Vulkan por software excluye una conclusión de rendimiento en la RTX.
+
+En el clip de 642×362, seed6 comprobó 270 raíces y conservó el hash de control. Hubo 564 coincidencias con SVT en los 15 superbloques propuestos, frente a 532 con seed4. En modo activo seed5 produjo 21 008 bytes. La suma de búsquedas iniciales permaneció en 288 para los siete perfiles, incluidos el control y las auditorías.
+
+### Comprobación física en la RTX 5070 Laptop
+
+En 16 cuadros 4K con la API de fotogramas, LP 3 y seed5, la referencia por software y la RTX coincidieron en la salida y en los contadores de partición por capa. El SHA-256 del IVF de 298 442 bytes fue `92F3E76D2060EF822A6877C18141C672A1536F3A1AC3F6EAD28045A72940E014`. Hubo 133 superbloques nuevos de 419 consultados, con 412 hojas de 32×32, 2013 de 64×64 y tres de 128×128. El total delegado fue 1154 de 2535 búsquedas PD0. Terminaron los 420 envíos, incluidos 360 para los mapas de CDEF y ocho para búsquedas conjuntas. El intervalo de GPU más largo fue de 10,61 ms. El decodificador confirmó 16 cuadros, profundidad de 10 bits, rango limitado, CICP 9/16/9 y masterización HDR10.
+
+### Comparación en 96 cuadros 4K
+
+Una ronda consecutiva de CPU SIMD, key3 y key3-seed5 sobre tip96. Se usó preset 5, CRF 132, LP 0 y la ruta de FFmpeg con CDEF por bandas para Vulkan. El plan de energía se conservó. Los tiempos de extremo a extremo incluyen la preparación de cada proceso y excluyen el cálculo posterior de métricas. La columna de VMAF usa el mapeo tonal a SDR de 1080p. El PSNR se mide en resolución original.
+
+| Motor | Tiempo (s) | fps | Frente a CPU | Bytes de vídeo | PSNR 4K | VMAF |
+|---|---:|---:|---:|---:|---:|---:|
+| CPU SIMD | 84,123 | 1,141 | 1,000× | 1 047 909 | 53,035 | 97,226 |
+| key3 | 54,892 | 1,749 | 1,533× | 1 091 870 | 52,424 | 96,652 |
+| key3-seed5 | 52,739 | 1,820 | 1,595× | 1 100 769 | 52,415 | 96,675 |
+
+Los controles de CPU y key3 coincidieron byte por byte con los controles de 3.01. AVM verificó los dos vídeos híbridos de 96 cuadros con CICP 9/16/9, rango limitado, profundidad de 10 bits y masterización HDR10. Seed5 dio +59,51 % de velocidad frente a CPU, −0,551 VMAF y +5,044 % de tamaño. El límite de 1 100 304 bytes se superó en 465 bytes. La ronda no cumple el criterio de tamaño ni el de velocidad sostenida.
+
+Seed5 preparó 48 450 raíces. Aceptó 1564 de 3900 superbloques adicionales consultados, con 8404 hojas de 32×32, 22 827 de 64×64 y 24 de 128×128. La cobertura de PD0 pasó de 6780 a 8344 de 13 335 búsquedas (50,84 % a 62,57 %). La CPU pasó de 6555 a 4991 llamadas de PD0. Los tiempos acumulados de los trabajadores cambiaron de 18,78 a 15,02 s en PD0 y de 77,55 a 78,28 s en PD1.
+
+El tiempo total bajó 2,153 s respecto a key3. La preparación registrada bajó de 2,195 a 0,443 s. Si se descuenta esta preparación a ambas variantes, la diferencia de velocidad estimada es de solo +0,77 %. El orden de una única ronda impide atribuir ese ahorro únicamente a los cambios de particionado.
+
+La telemetría de todo el dispositivo alcanzó 105 muestras válidas en key3, con uso medio del 5,54 %, máximo del 39 % y 508 MiB de pico. Seed5 tuvo 102 muestras válidas, 5,35 % de media, 50 % de pico y 508 MiB. Los intervalos de GPU registrados sumaron 2,46 y 2,32 s respectivamente. En el control de CPU la cobertura válida de GPU fue del 36,96 %.
+
+### Escena de acción de 240 fotogramas 4K
+
+Ronda consecutiva sobre action240 con los mismos ajustes. Se verificó el flujo de entrada con ffprobe. La fuente FFV1 es de 3840×2160, luminancia de 10 bits, PQ y primarias BT.2020. Cada codificación duró más de 60 s. El fragmento contiene 240 fotogramas y dura 10,01 s de reproducción.
+
+| Motor | Tiempo (s) | fps | Frente a CPU | Bytes de vídeo | PSNR 4K | VMAF SDR 1080p |
+|---|---:|---:|---:|---:|---:|---:|
+| CPU SIMD | 152,445 | 1,574 | 1,000× | 984 448 | 54,089 | 95,507 |
+| key3 | 76,457 | 3,139 | 1,994× | 1 030 120 | 53,632 | 94,818 |
+| key3-seed5 | 93,877 | 2,557 | 1,624× | 1 049 341 | 53,594 | 94,670 |
+
+El perfil habitual dio +99,39 % de velocidad, +4,64 % de tamaño y −0,690 VMAF. Le faltaron 0,234 s para duplicar la velocidad del control. Seed5 dio +62,39 % frente a CPU, +6,59 % de tamaño y −0,838 VMAF. Tardó un 22,78 % más que key3.
+
+Seed5 sustituyó 1904 búsquedas adicionales de 2383 consultadas. La cobertura de PD0 pasó de 24 977 a 26 881 de 33 150. Los trabajadores de PD0 acumularon 15,35 s en key3 y 12,62 s en seed5. En PD1 aumentaron de 86,26 a 104,65 s. La selección de modos estuvo activa durante 38,21 y 44,90 s respectivamente. El mínimo de RAM libre fue 4096 MiB en key3 y 781 MiB en seed5. La presión de memoria y el orden de la ronda impiden aislar por completo el coste del cambio.
+
+La RTX registró 146 muestras válidas en key3, con media del 6,68 %, máximo del 49 % y 506 MiB de pico. En seed5 registró 177 muestras, 5,68 % de media, 48 % de máximo y 506 MiB de pico. Los intervalos de GPU sumaron 4,99 y 5,02 s. La cobertura válida de telemetría de GPU en el control CPU fue del 37,80 %. Las lecturas incluyen toda la actividad del dispositivo.
+
+AVM verificó los tres IVF de principio a fin. Cada uno devolvió 240 cuadros, cero errores y dos registros de masterización idénticos a los de la fuente, con CICP 9/16/9, rango limitado y profundidad de 10 bits. La comprobación inicial esperaba un único registro como en tip96. Se corrigió la expectativa a los dos que tiene el control de 240 cuadros y se mantuvo la verificación de cada valor mediante `benchmarks/av2-color.cpp`.
+
+Se conserva key3 sin árboles adicionales como referencia experimental. Ninguna variante cumple el conjunto de requisitos. Queda pendiente demostrar al menos 2× en todas las rondas en distintas escenas, con una pérdida de VMAF inferior a un punto y un tamaño hasta un 5 % mayor. Las cifras no justifican iniciar la conversión completa.

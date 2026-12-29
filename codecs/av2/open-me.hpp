@@ -569,6 +569,32 @@ struct OpenMe {
         const int64_t e=dd-d*d/1024,variance=(e+1023)/1024;
         return variance>126?0u:unsigned(variance+1)|(unsigned(2*e+2048<ss-s*s/1024)<<7);
     }
+    static unsigned seedTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned x,unsigned y,bool coarse=false){
+        if(2*x+1>=table.nx||2*y+1>=table.ny||!table.refs)return 0;
+        unsigned mask=0,weak=0,identity=0;
+        bool root=true;
+        for(unsigned k=0;k<4;k++){
+            const unsigned bx=2*x+k%2,by=2*y+k/2;
+            const auto* b=table.block(bx,by);
+            unsigned selected=0;
+            for(unsigned r=1;r<table.refs;r++)
+                if(MotionTable::cost(b[r*85])<MotionTable::cost(b[selected*85]))selected=r;
+            const unsigned best=MotionTable::cost(b[selected*85]),token=(b[selected*85]>>20)|(selected<<12);
+            if(!k)identity=token;
+            unsigned sum=0,spread=0,peak=0;
+            for(unsigned q=0;q<4;q++){
+                unsigned sub=MotionTable::cost(b[1+q]);
+                for(unsigned r=1;r<table.refs;r++)sub=std::min(sub,MotionTable::cost(b[r*85+1+q]));
+                sum+=sub;spread=std::max(spread,sub);
+                unsigned v=stopVote(table,planes,w,h,bx,by,q)&127u;
+                peak=std::max(peak,v?v-1:127u);
+            }
+            weak+=peak>48||spread>6144;
+            if(peak>48||spread>6144||(coarse?best>sum+2400+sum/4:peak>20||best>sum+768+sum/12))mask|=1u<<k;
+            if(token!=identity||best>10240||peak>6||best>sum+512)root=false;
+        }
+        return 0xd4000000u|(weak<<8)|(root&&!mask?16u:mask);
+    }
     static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool motion=false,bool consistent=false){
         auto block=table.block(bx,by);
         const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
@@ -614,7 +640,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -628,6 +654,8 @@ struct OpenMe {
         // The TX map owns this slice when enabled.
         if(txMode||rankMode!=17||!contestMode)earlyMode=0;
         if(txMode||rankMode!=17||!contestMode||earlyMode)stopMode=0;
+        if(txMode||rankMode!=17||!contestMode||earlyMode||stopMode)seedMode=0;
+        const unsigned roots=((w+127)/128)*((h+127)/128);
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -661,7 +689,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|(stopMode?16384u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?16384u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);
@@ -686,6 +714,13 @@ struct OpenMe {
                 if(pc.tree==10 && fit)pc.tree=fit>=3?19u:18u;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
+                if(seedMode){
+                    // stopEstimate wrote the residuals used by the tree reducer.
+                    g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
+                    pc.tree=seedMode>=5?26u:25u;
+                    g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+                    g.cb.dispatch((roots+31)/32,1,1);
+                }
                 if(rankMode>=9&&rankMode<=12){
                     g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
                     pc.tree=23;
@@ -712,6 +747,7 @@ struct OpenMe {
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
                 if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
+                if(seedMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,roots*4);
                 if(stopMode)std::memcpy(proposals+12*tiles,map+cells+12*tiles+1,tiles*4);
                 if(earlyMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*4);
                 if(txMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*8);

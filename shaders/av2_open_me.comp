@@ -795,7 +795,61 @@ uint sadFour(uint a,uint b){
     for(int k=0;k<4;k++)d+=uint(abs(int((a>>(8*k))&255u)-int((b>>(8*k))&255u)));
     return d;
 }
+// One lane per 64x64 node. A quartet builds a 128x128 subtree.
+// Read only completed PA tables and variance estimates, never SVT state.
+void seedTrees(){
+    uint i=gl_LocalInvocationIndex,n=gl_GlobalInvocationID.x/4u,k=i&3u;
+    uint nx=p.w/64u,ny=p.h/64u,stride=(p.w+63u)/64u,tiles=stride*((p.h+63u)/64u);
+    uint width=(p.w+127u)/128u,count=width*((p.h+127u)/128u);
+    uint base=nx*ny*p.refs*85u+((p.w+15u)/16u)*((p.h+15u)/16u)+1u;
+    uvec2 origin=2u*uvec2(n%width,n/width);
+    bool full=n<count && origin.x+1u<nx && origin.y+1u<ny;
+    if(full){
+        uint x=origin.x+(k&1u),y=origin.y+(k>>1);
+        uint addr=(y*nx+x)*p.refs*85u;
+        uint error=outData[base+12u*tiles+y*stride+x];
+        uint best=0xffffffffu,id=0u;
+        uvec4 sub=uvec4(0xfffffu);
+        for(uint r=0u;r<p.refs;r++){
+            uint at=addr+85u*r,rec=outData[at];
+            if((rec&0xfffffu)<best){
+                best=rec&0xfffffu;
+                id=(rec>>20)|(r<<12);
+            }
+            for(uint q=0u;q<4u;q++)sub[q]=min(sub[q],outData[at+1u+q]&0xfffffu);
+        }
+        uint peak=0u,spread=0u;
+        for(uint q=0u;q<4u;q++){
+            uint v=(error>>(q*8u))&127u;
+            peak=max(peak,v==0u?127u:v-1u);
+            spread=max(spread,sub[q]);
+        }
+        uint children=sub.x+sub.y+sub.z+sub.w;
+        bool hard=peak>48u || spread>6144u;
+        bool split=hard || (p.tree==26u ? best>children+2400u+children/4u :
+                               best>children+768u+children/12u || peak>20u);
+        bool merge=!split && peak<=6u && best<=10240u && best<=children+512u;
+        sad8[i]=uint(split)|(uint(merge)<<1)|(uint(hard)<<2);
+        sad8[128u+i]=id;
+    }
+    barrier();
+    if(k!=0u || n>=count)return;
+    uint word=0u;
+    if(full){
+        uint mask=0u,weak=0u;
+        bool root=true;
+        for(uint j=0u;j<4u;j++){
+            uint flags=sad8[i+j];
+            mask|=(flags&1u)<<j;
+            weak+=flags>>2;
+            if((flags&2u)==0u || sad8[128u+i+j]!=sad8[128u+i])root=false;
+        }
+        word=0xd4000000u|(weak<<8)|(root?16u:mask);
+    }
+    outData[base+11u*tiles+n]=word;
+}
 void main(){
+    if(p.tree==25u||p.tree==26u){seedTrees();return;}
     if(p.tree==24u){
         // No temporal references on intra pictures. The branch is uniform
         // across a workgroup, including tiles truncated at the picture edge.

@@ -114,12 +114,27 @@ $cases=foreach($directory in $Directories){
                 throw "Incorrect stop control $base"
             }
         }
+        $seedMode=[int]$row.seedMode
+        Assert-Av2Seed $p $seedMode
+        $withoutSeed=$withoutStop -replace '-seed[1-6]$',''
+        if(($seedMode -and ($withoutStop -ne "$withoutSeed-seed$seedMode" -or
+           $withoutSeed -notmatch '-rank17-contest5-angle1-key[13]$')) -or
+           (!$seedMode -and $withoutSeed -ne $withoutStop) -or [long]$row.seedRoots -ne [long]$p.seed_gpu.roots){
+            throw "Invalid seed label $base"
+        }
+        if($seedMode -in 2,4,6){
+            $control=@($allRows|Where-Object {$_.mode -eq $withoutSeed -and $_.round -eq $row.round})
+            if($control.Count -ne 1 -or $row.sha256 -ne $control[0].sha256 -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutSeed.ivf").Hash -ne $row.sha256){
+                throw "Incorrect seed control $base"
+            }
+        }
         $early=[int]$row.earlyMode
         Assert-Av2Early $p $early
-        $withoutEarly=$withoutStop -replace '-early[1-4]$',''
-        if(($early -and ($withoutStop -ne "$withoutEarly-early$early" -or
+        $withoutEarly=$withoutSeed -replace '-early[1-4]$',''
+        if(($early -and ($withoutSeed -ne "$withoutEarly-early$early" -or
            $withoutEarly -notmatch '-rank17-contest[13579]-angle1-key[13]$')) -or
-           (!$early -and $withoutEarly -ne $withoutStop) -or [long]$row.earlyTiles -ne [long]$p.early_gpu.tiles){
+           (!$early -and $withoutEarly -ne $withoutSeed) -or [long]$row.earlyTiles -ne [long]$p.early_gpu.tiles){
             throw "Invalid early reference label $base"
         }
         if($early -in 2,4){
@@ -545,7 +560,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].stopMode -notin 2,4 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

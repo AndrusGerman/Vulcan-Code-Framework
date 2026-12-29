@@ -360,6 +360,17 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_KEY_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
     unsigned keyAngle()const{return angle()==1?keyMode:0u;}
+    const unsigned seedMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_SEED",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned seedPolicy()const{
+        return rank()==17&&!tx()&&contest()==5&&!early()&&!stopPolicy()&&!mosaic()&&!reviewMode?seedMode:0u;
+    }
+    struct SeedLayer {
+        Counter tried{0},accepted{0},used{0},small{0},medium{0},large{0},cells{0},matches{0},ns{0};
+    } seedLayers[8]{};
+    uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
     const unsigned stopMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_STOP",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
@@ -598,6 +609,15 @@ struct Session {
             for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(seedPolicy()){
+            auto& t=j["seed_gpu"];
+            t={{"mode",seedPolicy()},{"frames",contestFrames},{"roots",seedRoots},
+               {"checked",seedChecked},{"errors",seedErrors}};
+            for(auto& l:seedLayers)t["layers"].push_back({{"tried",l.tried.load()},
+                {"accepted",l.accepted.load()},{"used",l.used.load()},{"leaves32",l.small.load()},
+                {"leaves64",l.medium.load()},{"leaves128",l.large.load()},{"cells",l.cells.load()},
+                {"matches",l.matches.load()},{"pd0_worker_ms",l.ns.load()/1e6}});
         }
         if(stopPolicy()){
             auto& t=j["stop_gpu"];
@@ -1775,7 +1795,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1789,6 +1809,17 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>14*tiles){
                 ++s->contestFrames;s->contestTiles+=tiles;
+                if(s->seedPolicy()){
+                    const unsigned sx=(w+127)/128,sy=(h+127)/128;
+                    s->seedRoots+=sx*sy;
+                    if(!(s->seedPolicy()&1u)){
+                        unsigned bad=0;
+                        for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++){
+                            bad+=map[11*tiles+y*sx+x]!=av2::OpenMe::seedTree(*table,planes,w,h,x,y,s->seedPolicy()>=5);
+                        }
+                        s->seedChecked+=sx*sy;s->checks+=sx*sy;s->seedErrors+=bad;s->errors+=bad;
+                    }
+                }
                 if(s->stopPolicy()&&!(s->stopPolicy()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
@@ -2280,6 +2311,28 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&1)++v.empty;
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
+}
+unsigned vkcf_seed_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->seedPolicy():0u;
+}
+void vkcf_seed_record(void* opaque,unsigned layer,unsigned accepted,unsigned side,
+                      const unsigned* leaves,unsigned matches,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->seedPolicy())return;
+    const bool active=(s->seedPolicy()&1u)!=0;
+    const unsigned cells=accepted*(side/16)*(side/16);
+    if(layer>=8||!layer||accepted>1||(side!=128&&side!=256)||!leaves||
+       leaves[0]*4+leaves[1]*16+leaves[2]*64!=cells||matches>cells||
+       ((active||!accepted)&&(matches||ns))){
+        ++s->errors;return;
+    }
+    auto& l=s->seedLayers[layer];
+    ++l.tried;
+    if(!accepted)return;
+    ++l.accepted;if(active)++l.used;
+    l.small+=leaves[0];l.medium+=leaves[1];l.large+=leaves[2];
+    l.cells+=cells;l.matches+=matches;l.ns+=ns;
 }
 unsigned vkcf_stop_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

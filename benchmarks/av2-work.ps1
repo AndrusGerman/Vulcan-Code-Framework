@@ -35,23 +35,28 @@ foreach($file in @($Baseline)+$Candidates){
     $identity=$settings
     $policy=[int]$p.stop_gpu.mode
     Assert-Av2Stop $p $policy
+    $seed=[int]$p.seed_gpu.mode
+    Assert-Av2Seed $p $seed
+    $audit=($policy -in 2,4) -or ($seed -in 2,4,6)
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
     $rd=$p.decisions.pd1.inter_picture.psobject.Properties.Value
-    $entry=[ordered]@{video=$path;bytes=(Get-Item -LiteralPath $path).Length;stopMode=$policy
+    $entry=[ordered]@{video=$path;bytes=(Get-Item -LiteralPath $path).Length;stopMode=$policy;seedMode=$seed
+        pd0=[long]$p.pd0.calls;replaced=[long]$p.field.pd0_replaced
         tested=Get-WorkCount $fast tested
         pixels=Get-WorkCount $fast pixels
         blocks=Get-WorkCount $rd blocks
         finalists=Get-WorkCount $rd finalists}
     if(!$control){
-        if($policy){throw 'Select a baseline with stop disabled'}
+        if($policy -or $seed){throw 'Select a baseline with seed and stop disabled'}
         $control=$entry
         $reference=$hash
     }
-    if($policy -in 2,4 -and $reference -ne $hash){throw 'Audit changed the bitstream'}
-    foreach($k in 'tested','pixels','blocks','finalists','bytes'){
+    if($audit -and $reference -ne $hash){throw 'Audit changed the bitstream'}
+    if($entry.pd0+$entry.replaced -ne $control.pd0+$control.replaced){throw 'Different PD0 coverage'}
+    foreach($k in 'tested','pixels','blocks','finalists','bytes','pd0','replaced'){
         $entry["delta_$k"]=$entry[$k]-$control[$k]
-        if($policy -in 2,4 -and $entry["delta_$k"]){throw "Audit changed $k"}
+        if($audit -and $entry["delta_$k"]){throw "Audit changed $k"}
     }
     [pscustomobject]$entry
 }

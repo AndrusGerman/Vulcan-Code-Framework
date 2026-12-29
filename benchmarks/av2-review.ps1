@@ -291,6 +291,44 @@ function Assert-Av2Stop($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'No shortlist stop opportunities'}
 }
+function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode){
+    $s=$Profile.seed_gpu
+    if(!$Mode){
+        if($null -ne $s){throw 'Unexpected partition tree profile'}
+        return
+    }
+    foreach($n in 'mode','frames','roots','errors','checked'){
+        if(($s.$n -isnot [int] -and $s.$n -isnot [long]) -or $s.$n -lt 0){throw "Invalid tree count $n"}
+    }
+    if($s.mode -ne $Mode -or $Profile.rank_gpu.mode -ne 17 -or $Profile.tx_gpu.mode -or
+       $Profile.early_gpu -or $Profile.stop_gpu -or $Profile.review.mode -or $Profile.mosaic_gpu.mode -or
+       $Profile.contest_gpu.mode -ne 5 -or !$s.frames -or $s.frames -ne $Profile.open_me.frames -or
+       $s.frames -ne $Profile.contest_gpu.frames -or !$s.roots -or $s.roots%$s.frames -or
+       $s.roots -gt $Profile.contest_gpu.tiles -or 4*$s.roots -lt $Profile.contest_gpu.tiles -or
+       $s.checked -ne [int]($Mode%2 -eq 0)*$s.roots -or $s.errors -or $s.layers.Count -ne 8){
+        throw 'Incomplete partition tree coverage'
+    }
+    $total=$used=$tried=$layer=0
+    foreach($l in $s.layers){
+        foreach($n in 'tried','accepted','used','leaves32','leaves64','leaves128','cells','matches'){
+            if(($l.$n -isnot [long] -and $l.$n -isnot [int]) -or $l.$n -lt 0){throw "Invalid partition count $n"}
+        }
+        $ms=$l.pd0_worker_ms
+        if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
+           ($layer -lt (1+[int]($Mode -le 2)) -and $l.tried) -or $l.accepted -gt $l.tried -or
+           $l.used -ne ($Mode%2)*$l.accepted -or $l.cells -lt 64L*$l.accepted -or $l.cells -gt 256L*$l.accepted -or
+           ($l.cells-64L*$l.accepted)%192 -or $l.cells -ne 4L*$l.leaves32+16L*$l.leaves64+64L*$l.leaves128 -or
+           $l.leaves32%4 -or $l.matches -gt $l.cells -or (!$l.accepted -and $ms) -or
+           ($Mode%2 -and ($ms -or $l.matches))){throw 'Invalid partition outcome'}
+        $total+=$l.accepted
+        $used+=$l.used
+        $tried+=$l.tried
+        ++$layer
+    }
+    if(!$total -or $used -gt $Profile.field.pd0_replaced -or $tried-$used -gt $Profile.pd0.calls){
+        throw 'No consistent PD0 opportunities'
+    }
+}
 function Assert-Av2Early($Profile,[ValidateRange(0,4)][int]$Mode){
     $e=$Profile.early_gpu
     if(!$Mode){

@@ -56,6 +56,12 @@ if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13])$'){
     $stopMode=[int]$Matches[2]
 }
 Assert-Av2Stop $gpu $stopMode
+$seedMode=0
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-seed([135])$'){
+    $runMode=$Matches[1]
+    $seedMode=[int]$Matches[2]
+}
+Assert-Av2Seed $gpu $seedMode
 $earlyMode=0
 if($runMode -match '^(.+-rank17-contest[13579]-angle1-key[13])-early([13])$'){
     $runMode=$Matches[1]
@@ -168,6 +174,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_STAGE=([int]$gpu.cdef_gpu.staged+[int]$gpu.cdef_gpu.streamed)
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_STOP=$stopMode
+    VKCF_AV2_SEED=$seedMode
     VKCF_AV2_EARLY_REF=$earlyMode
     VKCF_AV2_KEY_ANGLE=$keyAngleMode
     VKCF_AV2_ANGLE=$angleMode
@@ -221,6 +228,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     Assert-Av2Frames $p $frameApi $cpu.frames
     Assert-Av2Stop $p $stopMode
+    Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode
     Assert-Av2KeyAngle $p $keyAngleMode
     Assert-Av2Angle $p $angleMode
