@@ -169,7 +169,15 @@ struct Session {
     const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
-    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe;
+    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,lrPipe;
+    const unsigned lrMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_LR",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    Profile lrExec;
+    Counter lrTiles{0},lrChecked{0},lrWrong{0},lrProposed{0},lrSkipped{0},lrFull{0},lrSelected{0},lrDisagree{0};
+    Counter lrSse{0},lrGain{0},lrLocalGain{0};
     const int jointMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_JOINT",v,2)!=1)return 0;
@@ -312,6 +320,10 @@ struct Session {
                 j["planes_saved"][i?"lr":"dlf"]={{"pairs",planePairs[i].load()},
                     {"allocation_bytes",planeAllocated[i].load()},{"copy_bytes",planeCopied[i].load()}};
         }
+        if(lrMode)j["lr_gpu"]={{"mode",lrMode},{"compute",lrExec.dump()},{"tiles",lrTiles.load()},
+            {"checked",lrChecked.load()},{"differences",lrWrong.load()},{"proposed",lrProposed.load()},
+            {"skipped",lrSkipped.load()},{"full",lrFull.load()},{"selected",lrSelected.load()},
+            {"disagree",lrDisagree.load()},{"sse",lrSse.load()},{"gain",lrGain.load()},{"local_gain",lrLocalGain.load()}};
         if(rowPool)j["tip_rows"]={{"workers",rowPool->size()},{"audit",rowAudit},{"time",rowTime.dump()},
             {"rows",rowCount.load()},{"samples",rowSamples.load()},{"differences",rowFailures.load()}};
         if(budgetMode)j["budget_gpu"]={{"mode",budgetMode},{"maps",budgetMaps.load()},
@@ -384,7 +396,7 @@ struct Session {
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;
                 profile["valid_bits"]=g.timestampBits;
-                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef","center","tip"};
+                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef","center","tip","restoration"};
                 static_assert(std::size(engines)==std::tuple_size_v<decltype(g.times)>);
                 double gpuMs=0,waitMs=0;
                 for(unsigned i=0;i<g.times.size();i++){
@@ -567,6 +579,91 @@ int vkcf_tip_bypass(void* opaque){
     if(!s||s->tipMode!=4||(s->mode!=69&&s->mode!=71)||s->failures)return 0;
     ++s->tipBypassed;
     return 1;
+}
+// A conservative encoder-side estimate. None of the four trial filters
+// replaces the AV2 decoder's normative restoration filter.
+int vkcf_lr_probe(void* opaque,const uint16_t* rec,unsigned rs,const uint16_t* src,unsigned ss,
+                  unsigned w,unsigned h){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->lrMode||(s->mode!=69&&s->mode!=71)||!rec||!src||s->failures||
+       !w||!h||w>4096||h>2160||(w&1)||rs<w||ss<w)return 0;
+    const unsigned nx=(w+15)/16,ny=(h+15)/16;
+    if(size_t(nx)*ny*16>av2::Gdf::outBytes||size_t(w)*h*4>av2::Gdf::inBytes)return 0;
+    const auto start=vkcf_me_clock();
+    try{
+        std::lock_guard<av2::FieldMutex> guard(s->fieldLock);
+        if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return 0;
+        auto& g=s->field->engine;
+        if(!s->lrPipe){
+            static const uint32_t code[]=
+#include "av2_lr.inc"
+            ;
+            s->lrPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        }
+        const unsigned offset=2*s->field->plane/4;
+        auto dest=reinterpret_cast<uint16_t*>(static_cast<uint32_t*>(g.input.ptr)+offset);
+        for(unsigned y=0;y<h;y++){
+            std::memcpy(dest+y*w,rec+size_t(y)*rs,w*2);
+            std::memcpy(dest+w*h+y*w,src+size_t(y)*ss,w*2);
+        }
+        g.device->resetCommandPool(*g.commands);
+        auto cmd=g.cb;
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        auto cp=vk::PipelineBindPoint::eCompute;
+        g.startTiming(compute::Search::Restoration);
+        cmd.bindPipeline(cp,*s->lrPipe);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        const uint32_t args[]={offset,w,h};
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+        cmd.dispatch(nx,ny,1);
+        g.finish();
+        auto costs=static_cast<const uint32_t*>(g.output.ptr);
+        const bool audit=!(s->lrMode&1u);
+        uint64_t totals[4]={},local=0,wrong=0;
+        for(unsigned i=0;i<nx*ny;i++){
+            const uint32_t* score=costs+i*4;
+            for(unsigned j=0;j<4;j++){
+                if(score[j]>256u*1023*1023){s->failed(__func__,__LINE__);return 0;}
+                totals[j]+=score[j];
+            }
+            local+=*std::min_element(score,score+4);
+            if(audit){
+                unsigned cpu[4]={};
+                const unsigned x0=i%nx*16,y0=i/nx*16;
+                for(unsigned y=y0;y<std::min(y0+16,h);y++)for(unsigned x=x0;x<std::min(x0+16,w);x++){
+                    const auto pos=size_t(y)*rs+x;
+                    const int a=rec[pos],b=src[size_t(y)*ss+x];
+                    auto delta=[&](size_t p){return std::clamp(int(rec[p])-a,-16,16);};
+                    int d=delta(pos-(x!=0))+delta(pos+(x+1<w))+
+                          delta(pos-(y?rs:0))+delta(pos+(y+1<h?rs:0));
+                    int u=(d+(d<0?-8:8))/16,v=(d+(d<0?-4:4))/8;
+                    int pred[]={a,a+u,a+v,a-u};
+                    for(unsigned j=0;j<4;j++){
+                        int e=std::clamp(pred[j],0,1023)-b;
+                        cpu[j]+=e*e;
+                    }
+                }
+                wrong+=!std::equal(cpu,cpu+4,score);
+            }
+        }
+        const uint64_t base=totals[0],gain=base-*std::min_element(totals,totals+4);
+        const bool rapid=s->lrMode>=3;
+        const bool skip=gain*1000<=base*(rapid?25:8)&&(base-local)*1000<=base*(rapid?100:40);
+        s->lrSse+=base;s->lrGain+=gain;s->lrLocalGain+=base-local;
+        s->lrTiles+=nx*ny;s->lrExec.add(start);
+        if(audit){s->lrChecked+=nx*ny;s->lrWrong+=wrong;s->checks+=nx*ny;s->errors+=wrong;}
+        if(!skip||wrong)return 1;
+        ++s->lrProposed;
+        if(audit)return 2;
+        ++s->lrSkipped;
+        return 3;
+    }catch(...){s->failed(__func__,__LINE__);return 0;}
+}
+void vkcf_lr_decision(void* opaque,int result,unsigned used){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!result||result==3)return;
+    ++s->lrFull;
+    if(used){++s->lrSelected;if(result==2)++s->lrDisagree;}
 }
 unsigned vkcf_tip_workers(void* opaque){
     auto s=static_cast<Session*>(opaque);
@@ -857,7 +954,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -1204,7 +1301,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();

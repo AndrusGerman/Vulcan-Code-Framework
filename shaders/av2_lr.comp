@@ -1,0 +1,49 @@
+#version 450
+// Probe restoration benefit on the actual post-CDEF 10-bit luma plane.
+// One workgroup per 16x16 tile. Each invocation tests four pixels against
+// an identity predictor, two smoothing levels, and a sharpening predictor.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 scores[];};
+layout(push_constant) uniform Params {uint start,w,h;} p;
+shared uvec4 rows[64];
+shared int tile[18*18];
+int sampleAt(uint offset,ivec2 pos){
+    ivec2 xy=clamp(pos,ivec2(0),ivec2(p.w-1,p.h-1));
+    uint idx=uint(xy.y)*p.w+uint(xy.x);
+    return int((data[offset+idx/2]>>((idx&1u)*16u))&1023u);
+}
+void main(){
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
+    uint lane=gl_LocalInvocationIndex;
+    for(uint k=lane;k<324;k+=64){
+        ivec2 pos=origin+ivec2(k%18,k/18)-1;
+        tile[k]=sampleAt(p.start,pos);
+    }
+    barrier();
+    uvec4 sum=uvec4(0);
+    for(uint k=lane;k<256;k+=64){
+        ivec2 xy=origin+ivec2(k%16,k/16);
+        if(xy.x>=int(p.w)||xy.y>=int(p.h))continue;
+        uint i=19+(k/16)*18+k%16;
+        int v=tile[i];
+        int lap=0;
+        for(int j=0;j<4;j++){
+            int offset=j==0?-1:j==1?1:j==2?-18:18;
+            lap+=clamp(tile[int(i)+offset]-v,-16,16);
+        }
+        int small=(abs(lap)+8)/16;
+        int large=(abs(lap)+4)/8;
+        ivec4 pred=clamp(ivec4(v)+sign(lap)*ivec4(0,small,large,-small),0,1023);
+        ivec4 err=pred-sampleAt(p.start+p.w*p.h/2,xy);
+        sum+=uvec4(err*err);
+    }
+    rows[lane]=sum;
+    barrier();
+    for(uint n=32;n!=0;n>>=1){
+        if(lane<n)rows[lane]+=rows[lane+n];
+        barrier();
+    }
+    // Each component is at most 256 * 1023^2.
+    if(lane==0) scores[gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x]=rows[0];
+}

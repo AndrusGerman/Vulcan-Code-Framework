@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorLr=$env:VKCF_AV2_LR
+        $lrMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget[13])?(?:-rows[2-8])?)-lr([1-4])$'){
+            $mode=$Matches[1]
+            $lrMode=[int]$Matches[2]
+        }
         $priorRows=$env:VKCF_AV2_ROWS
         $priorRowsAudit=$env:VKCF_AV2_ROWS_AUDIT
         $workers=0
@@ -91,6 +97,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_LR="$lrMode"
             $env:VKCF_AV2_ROWS="$workers"
             $env:VKCF_AV2_ROWS_AUDIT='0'
             $env:VKCF_AV2_BUDGET="$budgetMode"
@@ -103,6 +110,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_LR=$priorLr
             $env:VKCF_AV2_ROWS=$priorRows
             $env:VKCF_AV2_ROWS_AUDIT=$priorRowsAudit
             $env:VKCF_AV2_BUDGET=$priorBudget
@@ -141,7 +149,8 @@ for($round=0;$round -lt $Rounds;$round++){
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne ([int]$p.gdf.compute.calls+[int]$p.gdf_reuse.compute.calls) -or
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
                $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
-               $t.tip.samples -ne [int]$p.tip_gpu.compute.calls){
+               $t.tip.samples -ne [int]$p.tip_gpu.compute.calls -or
+               [int]$t.restoration.samples -ne [int]$p.lr_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
             }
         }
@@ -157,6 +166,15 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $lr=$p.lr_gpu
+        if($lrMode -ne [int]$lr.mode -or ($lrMode -and (!$lr.tiles -or $lr.differences -or
+           $lr.compute.calls -ne $lr.skipped+$lr.full -or $lr.compute.calls -gt $p.filters.lr_search.calls -or
+           $lr.selected -gt $lr.full -or $lr.disagree -gt $lr.selected -or $lr.proposed -gt $lr.compute.calls -or
+           $lr.gain -gt $lr.local_gain -or $lr.local_gain -gt $lr.sse -or
+           ($lrMode -in 2,4 -and ($lr.checked -ne $lr.tiles -or $lr.skipped)) -or
+           ($lrMode -in 1,3 -and ($lr.checked -or $lr.skipped -ne $lr.proposed))))){
+            throw "Invalid Vulkan restoration costs $prefix"
         }
         $stripes=$p.tip_rows
         if($workers -ne [int]$stripes.workers -or $stripes.audit -or $stripes.samples -or $stripes.differences -or
@@ -375,7 +393,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls+$p.lr_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -407,6 +425,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            lrMode=$lrMode;lrProbes=$lr.compute.calls;lrTiles=$lr.tiles;lrSkipped=$lr.skipped;lrProbeMs=$lr.compute.ms;
             tipWorkers=$workers;tipBuilds=$stripes.time.calls;tipRows=$stripes.rows;tipBuildMs=$stripes.time.ms;
             budgetMode=$budgetMode;budgetMaps=$budget.maps;budgetChanged=$budget.changed;budgetDelta=$budget.qindex_delta;
             satdBlocks=$recon.satd_blocks;satdVotes=$recon.satd_votes;satdQueries=$recon.satd_queries;satdShortcuts=$recon.satd_shortcuts;
@@ -431,6 +450,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-lr[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "LR audit output changed for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-rows[2-8]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

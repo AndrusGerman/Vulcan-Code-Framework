@@ -115,6 +115,33 @@ static bool budgetTest(){
     const int closed=vkcf_me_close(cpu)|vkcf_me_close(direct)|vkcf_me_close(audit);
     return ok&&!closed;
 }
+static bool lrTest(unsigned mode){
+    char opt[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_LR",opt);
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_LR",nullptr);
+    if(!s)return false;
+    constexpr unsigned w=128,h=128,p=w+3;
+    std::array<uint8_t,w*h> pix{};
+    std::array<uint32_t,w*h/128> field{};
+    std::array<uint16_t,p*h> src{},rec{};
+    bool ok=vkcf_av2_field(s,pix.data(),w,w,h,0,field.data(),field.size())==26;
+    ok&=vkcf_lr_probe(s,rec.data(),p,src.data(),p,w,h)==((mode&1)?3:2);
+    ok&=!vkcf_lr_probe(s,rec.data(),w-1,src.data(),p,w,h);
+    ok&=!vkcf_lr_probe(s,rec.data(),p,src.data(),p,w-1,h);
+    // Checkerboard with a flat source: smoothing strictly lowers error.
+    for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+        rec[y*p+x]=(x+y)&1?520:504;
+        src[y*p+x]=512;
+    }
+    ok&=vkcf_lr_probe(s,rec.data(),p,src.data(),p,w,h)==1;
+    for(unsigned i=0;i<src.size();i++){
+        src[i]=((i*997)^(i>>7))%1024;
+        rec[i]=((i*673)^(i>>4))%1024;
+    }
+    ok&=vkcf_lr_probe(s,rec.data(),p,src.data(),p,w,h)!=0;
+    return !vkcf_me_close(s)&&ok;
+}
 static bool isolation(){
     SetEnvironmentVariableA("VKCF_AV2_PLANES","1");
     SetEnvironmentVariableA("VKCF_AV2_TIP","4");
@@ -134,6 +161,7 @@ static bool isolation(){
     return ok&&!closed;
 }
 int main(){
+    for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
     if(!rowTest()||!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;

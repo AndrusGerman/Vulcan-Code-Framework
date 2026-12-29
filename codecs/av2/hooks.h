@@ -25,6 +25,8 @@ VKCF_ME void vkcf_frame_size(void*,uint64_t,unsigned,unsigned,unsigned,unsigned,
 VKCF_ME int vkcf_planes_enabled(void*);
 VKCF_ME void vkcf_planes_saved(void*,unsigned,uint64_t,uint64_t);
 VKCF_ME int vkcf_tip_bypass(void*);
+VKCF_ME int vkcf_lr_probe(void*,const uint16_t*,unsigned,const uint16_t*,unsigned,unsigned,unsigned);
+VKCF_ME void vkcf_lr_decision(void*,int,unsigned);
 VKCF_ME int vkcf_tip_enabled(void*);
 typedef void (*VkcfTipRow)(void*,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_tip_workers(void*);

@@ -21,6 +21,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c -DVKCF_CHROMA=1 av2_cdef_luma.comp -o av
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF UV'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef_luma.comp -o av2_cdef_luma.inc
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF luma'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_lr.comp -o av2_lr.inc
+if($LASTEXITCODE){throw 'GLSL AV2 LR probe'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_tip.comp -o av2_tip.inc
 if($LASTEXITCODE){throw 'GLSL AV2 TIP'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_joint.comp -o av2_joint.inc

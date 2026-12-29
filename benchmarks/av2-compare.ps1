@@ -40,7 +40,8 @@ $cases=foreach($directory in $Directories){
     $clip=$files[3].Hash
     if($seen.ContainsKey($clip)){throw 'Duplicate test clip'}
     $seen[$clip]=$true
-    $rows=@(Import-Csv -LiteralPath "$dir/times.csv" | Where-Object mode -in $profiles)
+    $allRows=@(Import-Csv -LiteralPath "$dir/times.csv")
+    $rows=@($allRows|Where-Object mode -in $profiles)
     $cpu=@($rows|Where-Object mode -eq cpu)
     $gpu=@($rows|Where-Object mode -eq $Mode)
     if(!$cpu.Count -or $gpu.Count -ne $cpu.Count){throw "Unpaired measurements in $dir"}
@@ -77,11 +78,17 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $stem=$Mode -replace '-rows[2-8]$',''
+            $policy=$Mode -replace '-lr[1-4]$',''
+            $lr=[int]$row.lrMode
+            if($lr -ne [int]$p.lr_gpu.mode -or $lr -notin 0,1,3 -or $p.lr_gpu.differences -or
+               ($lr -and ($Mode -ne "$policy-lr$lr" -or !$p.lr_gpu.tiles -or $p.lr_gpu.checked -or
+                $p.lr_gpu.skipped -ne [int]$row.lrSkipped -or $p.lr_gpu.compute.calls -ne [int]$row.lrProbes)) -or
+               (!$lr -and $policy -ne $Mode)){throw "Invalid restoration screening $base"}
+            $stem=$policy -replace '-rows[2-8]$',''
             $workers=[int]$p.tip_rows.workers
             if($workers -ne [int]$row.tipWorkers -or $p.tip_rows.audit -or $p.tip_rows.differences -or
-               ($workers -and ($Mode -ne "$stem-rows$workers" -or $p.tip_rows.time.calls -ne [int]$row.tipBuilds -or
-                $p.tip_rows.rows -ne [int]$row.tipRows)) -or (!$workers -and $stem -ne $Mode)){
+               ($workers -and ($policy -ne "$stem-rows$workers" -or $p.tip_rows.time.calls -ne [int]$row.tipBuilds -or
+                $p.tip_rows.rows -ne [int]$row.tipRows)) -or (!$workers -and $stem -ne $policy)){
                 throw "Invalid TIP workers $base"
             }
             $budget=[int]$row.budgetMode
@@ -123,8 +130,17 @@ $cases=foreach($directory in $Directories){
         if($row.mode -ne $Mode){
             if($p.mode -ne 0 -or $p.gpu -or $p.planes_saved -or $p.tip_gpu.bypassed -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
         }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}
-        if(Test-Path -LiteralPath "$base.quality.json"){
-            $metric=Get-Content -LiteralPath "$base.quality.json" -Raw|ConvertFrom-Json
+        # The loop decodes one stream per digest. A peer outside the selected
+        # pair can own its quality log, e.g. the serial control for parallel TIP.
+        $metricsBase=$base
+        if(!(Test-Path -LiteralPath "$base.quality.json") -and !$quality[$row.sha256]){
+            $peer=$allRows|Where-Object sha256 -eq $row.sha256|Select-Object -First 1
+            if($peer.mode -notmatch '^[a-z0-9-]+$' -or $peer.round -notmatch '^[0-9]+$'){throw 'Invalid metrics peer'}
+            $metricsBase="$dir/$($peer.round)-$($peer.mode)"
+            if((Get-FileHash -LiteralPath "$metricsBase.ivf").Hash -ne $row.sha256){throw "Changed quality peer $metricsBase"}
+        }
+        if(Test-Path -LiteralPath "$metricsBase.quality.json"){
+            $metric=Get-Content -LiteralPath "$metricsBase.quality.json" -Raw|ConvertFrom-Json
             if($metric.frames -ne [long]$row.frames -or $metric.bytes -ne [long]$row.bytes -or
                $null -eq $metric.vmaf -or ![double]::IsFinite($metric.vmaf)){throw "Metrics mismatch $base"}
             $quality[$row.sha256]=$metric
