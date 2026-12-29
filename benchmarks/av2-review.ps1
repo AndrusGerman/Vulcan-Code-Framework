@@ -11,11 +11,38 @@ function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
         throw 'Incomplete direct frame profile'
     }
 }
-function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected){
+function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,1)][int]$Staged=0){
     $m=$Profile.cdef_gpu
     if(!$m){return}
+    if([int]$m.staged -ne $Staged){throw 'CDEF transfer policy mismatch'}
+    if($null -ne $m.staged -or $null -ne $m.upload_capacity -or $null -ne $m.uploads -or $null -ne $m.uploaded_bytes){
+        if($m.staged -isnot [bool]){throw 'Missing transfer policy'}
+        foreach($n in 'upload_capacity','uploads','uploaded_bytes'){
+            if(($m.$n -isnot [int] -and $m.$n -isnot [long]) -or $m.$n -lt 0){throw "Invalid CDEF $n"}
+        }
+        if($Staged){
+            if(($m.blocks -isnot [long] -and $m.blocks -isnot [int]) -or $m.blocks -lt 1 -or
+               ($m.copied_bytes -isnot [long] -and $m.copied_bytes -isnot [int]) -or
+               !$m.uploads -or $m.uploads -ne $m.compute.calls -or $m.blocks%$m.uploads -or
+               $m.uploaded_bytes -lt 128L*$m.blocks -or $m.uploaded_bytes -gt 384L*$m.blocks -or
+               $m.uploaded_bytes -gt [long]$m.upload_capacity*$m.uploads -or
+               $m.uploaded_bytes%128 -or $m.upload_capacity%128){throw 'Incomplete CDEF transfer'}
+            # At fixed geometry each map reads 1, 2 or 3 pairs of planes
+            # in luma-sized units and produces 1, 11 or 31 words per block.
+            $b=[long]($m.blocks/$m.uploads)
+            $extra=$m.uploaded_bytes/(128L*$b)-$m.uploads
+            $scores=($m.copied_bytes/(4L*$b)-$m.uploads)/10
+            $uv=$scores-$extra
+            $y=$extra-2*$uv
+            if($m.uploaded_bytes%(128L*$b) -or $m.copied_bytes%(4L*$b) -or
+               $scores -ne [long]$scores -or $uv -lt 0 -or $y -lt 0 -or $uv+$y -gt $m.uploads -or
+               $m.upload_capacity -lt 128L*$b*(1+[int]($y+$uv -gt 0)+[int]($uv -gt 0))){
+                throw 'Inconsistent CDEF plane counts'
+            }
+        }elseif($m.uploads -or $m.uploaded_bytes -or $m.upload_capacity){throw 'Unexpected CDEF transfer'}
+    }
     # Profiles before 2.91 do not have these three counters.
-    if(!$Expected -and $null -eq $m.fused_batch -and $null -eq $m.bands -and $null -eq $m.dispatches){return}
+    if(!$Expected -and $null -eq $m.staged -and $null -eq $m.fused_batch -and $null -eq $m.bands -and $null -eq $m.dispatches){return}
     foreach($n in 'fused_batch','bands','dispatches','submits','copies'){
         if(($m.$n -isnot [long] -and $m.$n -isnot [int]) -or $m.$n -lt 0){throw "Invalid CDEF $n"}
     }

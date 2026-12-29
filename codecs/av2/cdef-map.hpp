@@ -7,8 +7,11 @@ namespace vkcf::av2 {
 // Directions are consumed again by two shaders. Keep them off the
 // host readback heap until the complete, immutable map is ready.
 struct CdefMap {
-    vk::UniqueDeviceMemory memory;
-    vk::UniqueBuffer output;
+    vk::UniqueDeviceMemory memory,pixelMemory;
+    vk::UniqueBuffer output,pixels;
+    vkcf::memory::Buffer upload,readback;
+    unsigned pixelCapacity=0,uploads=0;
+    uint64_t uploadedBytes=0;
     vk::UniqueDescriptorPool pool;
     vk::DescriptorSet ds;
     vk::UniquePipeline direction,luma,uv,fused;
@@ -17,25 +20,41 @@ struct CdefMap {
     uint64_t copiedBytes=0,dispatches=0,bands=0;
     const char* phase="setup";
 
-    explicit CdefMap(compute::Search& g,unsigned bytes){
-        if(!bytes||bytes>g.outputCapacity)throw std::length_error("CDEF readback capacity");
-        capacity=bytes;
+    static vk::UniqueDeviceMemory bindLocal(compute::Search& g,vk::Buffer buffer){
         auto dev=*g.device;
-        output=dev.createBufferUnique({{},bytes,vk::BufferUsageFlagBits::eStorageBuffer|vk::BufferUsageFlagBits::eTransferSrc});
-        auto req=dev.getBufferMemoryRequirements(*output);
+        auto req=dev.getBufferMemoryRequirements(buffer);
         auto props=g.physical.getMemoryProperties();
         unsigned index=0;
         for(;index<props.memoryTypeCount;++index)
             if((req.memoryTypeBits&(1u<<index))&&
                (props.memoryTypes[index].propertyFlags&vk::MemoryPropertyFlagBits::eDeviceLocal))break;
         if(index==props.memoryTypeCount)throw std::runtime_error("CDEF device-local heap");
-        memory=dev.allocateMemoryUnique({req.size,index});
-        dev.bindBufferMemory(*output,*memory,0);
+        auto allocation=dev.allocateMemoryUnique({req.size,index});
+        dev.bindBufferMemory(buffer,*allocation,0);
+        return allocation;
+    }
+    explicit CdefMap(compute::Search& g,unsigned bytes,unsigned pixelBytes=0){
+        if(!bytes||bytes>g.outputCapacity)throw std::length_error("CDEF readback capacity");
+        if(pixelBytes>g.physical.getProperties().limits.maxStorageBufferRange||(pixelBytes&3u))
+            throw std::length_error("CDEF pixel capacity");
+        capacity=bytes;
+        pixelCapacity=pixelBytes;
+        auto dev=*g.device;
+        output=dev.createBufferUnique({{},bytes,vk::BufferUsageFlagBits::eStorageBuffer|vk::BufferUsageFlagBits::eTransferSrc});
+        memory=bindLocal(g,*output);
+        if(pixelCapacity){
+            // Never expose the address range of motion and TPL to a CDEF shader.
+            pixels=dev.createBufferUnique({{},pixelCapacity,vk::BufferUsageFlagBits::eStorageBuffer|vk::BufferUsageFlagBits::eTransferDst});
+            pixelMemory=bindLocal(g,*pixels);
+            upload.create(dev,g.physical,pixelCapacity,true,true);
+            readback.create(dev,g.physical,capacity,true,true);
+        }
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorPoolSize ps(type,2);
         pool=dev.createDescriptorPoolUnique({{},1,1,&ps});
         ds=dev.allocateDescriptorSets({*pool,1,&*g.dsl})[0];
-        vk::DescriptorBufferInfo buffers[]={{*g.input.buf,0,g.inputCapacity},{*output,0,bytes}};
+        vk::DescriptorBufferInfo buffers[]={{pixelCapacity?*pixels:*g.input.buf,0,
+            pixelCapacity?pixelCapacity:g.inputCapacity},{*output,0,bytes}};
         vk::WriteDescriptorSet writes[]={{ds,0,0,1,type,nullptr,buffers},{ds,1,0,1,type,nullptr,buffers+1}};
         dev.updateDescriptorSets(2,writes,0,nullptr);
         static const uint32_t dirCode[]=
@@ -43,6 +62,13 @@ struct CdefMap {
         ;
         direction=compute::kernel(dev,*g.layout,dirCode,sizeof(dirCode));
     }
+    uint16_t* source(compute::Search& g,unsigned offset,unsigned size){
+        const unsigned limit=pixelCapacity?pixelCapacity:g.inputCapacity;
+        if((offset&3u)||!size||uint64_t(offset)+size>limit)throw std::length_error("CDEF source range");
+        auto base=pixelCapacity?upload.ptr:g.input.ptr;
+        return reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(base)+offset);
+    }
+    void* result(compute::Search& g){return pixelCapacity?readback.ptr:g.output.ptr;}
     static unsigned required(unsigned w,unsigned h,bool trial,bool chroma){
         if(!w||!h||((w|h)&7u)||w>8192||h>8192||(chroma&&!trial))
             throw std::invalid_argument("CDEF dimensions");
@@ -61,8 +87,9 @@ struct CdefMap {
 #endif
              ){
         const unsigned bytes=required(w,h,trial,chroma);
-        if(bytes>capacity||(offset&3u)||uint64_t(offset)+(chroma?6u:trial?4u:2u)*w*h>g.inputCapacity)
-            throw std::length_error("CDEF bounds");
+        const unsigned size=(chroma?6u:trial?4u:2u)*w*h;
+        if(bytes>capacity)throw std::length_error("CDEF bounds");
+        source(g,offset,size);
         if(pack>8)throw std::invalid_argument("CDEF batch size");
         fusedBatch=pack;
         if(pack&&!fused){
@@ -85,6 +112,7 @@ struct CdefMap {
         }
         auto set=ds;
 #ifdef VKCF_SOFTWARE_TEST_ONLY
+        if(hostReference&&pixelCapacity)throw std::invalid_argument("CDEF oracle requires shared input");
         if(hostReference)set=g.ds;
 #endif
         const unsigned blocks=w*h/64;
@@ -105,6 +133,15 @@ struct CdefMap {
             g.device->resetCommandPool(*g.commands);
             cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
             g.startTiming(compute::Search::Cdef);
+            if(pixelCapacity&&!first){
+                phase="upload_and_band";
+                g.trace.point(cmd,compute::DeviceTrace::Upload);
+                vk::BufferCopy region(offset,offset,size);
+                cmd.copyBuffer(*upload.buf,*pixels,1,&region);
+                vk::MemoryBarrier ready(vk::AccessFlagBits::eTransferWrite,vk::AccessFlagBits::eShaderRead);
+                cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,vk::PipelineStageFlagBits::eComputeShader,
+                                    {},1,&ready,0,nullptr,0,nullptr);
+            }
             auto cp=vk::PipelineBindPoint::eCompute;
             cmd.bindDescriptorSets(cp,*g.layout,0,1,&set,0,nullptr);
             const unsigned bandCount=(count+limit-1)/limit;
@@ -154,10 +191,11 @@ struct CdefMap {
                                     {},1,&ready,0,nullptr,0,nullptr);
                 vk::BufferCopy region(0,0,bytes);
                 g.trace.point(cmd,compute::DeviceTrace::Copy);
-                cmd.copyBuffer(*output,*g.output.buf,1,&region);
+                cmd.copyBuffer(*output,pixelCapacity?*readback.buf:*g.output.buf,1,&region);
                 phase="last_band_and_copy";
             }
             g.finish(copy);
+            if(pixelCapacity&&!first){++uploads;uploadedBytes+=size;}
             if(copy){++copies;copiedBytes+=bytes;}
             bands+=bandCount;
             dispatches+=pack?bandCount:1u+unsigned(trial)+unsigned(chroma);

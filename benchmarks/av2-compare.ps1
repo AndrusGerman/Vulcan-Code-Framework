@@ -20,6 +20,7 @@ $line=$null
 $plan=$null
 $bandSetting=$null
 $fusedSetting=$null
+$stageSetting=$null
 $deviceName=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
@@ -193,7 +194,11 @@ $cases=foreach($directory in $Directories){
                ($null -ne $bandSetting -and $bands -ne $bandSetting)){throw "Inconsistent CDEF profile $base"}
             $bandSetting=$bands
             $pack=[int]$p.cdef_gpu.fused_batch
-            Assert-Av2CdefBatch $p $pack
+            $stage=[int]$p.cdef_gpu.staged
+            Assert-Av2CdefBatch $p $pack $stage
+            if(($null -ne $stageSetting -and $stageSetting -ne $stage) -or [int]$row.cdefStaged -ne $stage -or
+               [long]$row.cdefUploadBytes -ne [long]$p.cdef_gpu.uploaded_bytes){throw "CDEF transfer mismatch $base"}
+            $stageSetting=$stage
             if(($null -ne $fusedSetting -and $pack -ne $fusedSetting) -or
                [int]$row.cdefFused -ne $pack -or [long]$row.cdefBands -ne [long]$p.cdef_gpu.bands -or
                [long]$row.cdefDispatches -ne [long]$p.cdef_gpu.dispatches){throw "Inconsistent fused CDEF profile $base"}

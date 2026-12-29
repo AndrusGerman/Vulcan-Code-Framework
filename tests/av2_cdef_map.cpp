@@ -16,6 +16,9 @@ int main(int argc,char** argv)try{
     const unsigned input=offset+maxW*maxH*6;
     compute::Search g(true,input,CdefMap::required(maxW,maxH,true,true)+64);
     CdefMap map(g,g.outputCapacity-64);
+    CdefMap isolated(g,g.outputCapacity-64,input);
+    auto separate=static_cast<uint32_t*>(isolated.result(g));
+    check(separate!=g.output.ptr&&isolated.source(g,0,input)!=g.input.ptr);
     check(CdefMap::rowsFor(3840,2160,15)==6&&CdefMap::rowsFor(3840,2160,0)==6);
     check(CdefMap::rowsFor(3840,2160,2)==2&&CdefMap::rowsFor(8192,4320,0)==3);
     check(CdefMap::rowsFor(1920,1088,0)==0);
@@ -27,7 +30,11 @@ int main(int argc,char** argv)try{
     reject([&]{map.run(g,2,8,8,1,true,true,1,1,4);});
     reject([&]{map.run(g,offset,3840,2168,1,true,true,1,1,4);});
     reject([&]{map.run(g,offset,8,8,1,true,true,1,1,4,9);});
-    check(rejects==6&&map.submits==0);
+    reject([&]{isolated.source(g,4,input);});
+    reject([&]{isolated.source(g,1,4);});
+    reject([&]{isolated.source(g,0,0);});
+    reject([&]{isolated.run(g,offset,8,8,1,true,true,1,1,4,1,true);});
+    check(rejects==10&&map.submits==0&&isolated.submits==0);
     std::mt19937 rng(288);
     auto pixels=static_cast<uint16_t*>(g.input.ptr);
     auto out=static_cast<uint32_t*>(g.output.ptr);
@@ -58,6 +65,27 @@ int main(int argc,char** argv)try{
                     check(expected[w*h/64+10*((y/8)*(w/8)+x/8)]==sse);
                 }
             }
+            const unsigned sourceSize=w*h*(chroma?6u:luma?4u:2u);
+            // Use distinct offsets. Destroy the shared copy before dispatch,
+            // then require every byte of shared scratch to stay untouched.
+            unsigned pos=level%2?0:offset;
+            auto staged=isolated.source(g,pos,sourceSize);
+            std::memcpy(staged,pixels+offset/2,sourceSize);
+            std::memset(pixels+offset/2,0xef,sourceSize);
+            std::memset(out,0xab,g.outputCapacity);
+            for(unsigned pack:{0u,8u}){
+                if(full&&w==3840&&!pack)continue;
+                auto u=isolated.uploads,c=isolated.copies;
+                auto sent=isolated.uploadedBytes;
+                std::memset(separate,0xbc,isolated.capacity);
+                isolated.run(g,pos,w,h,6,luma,chroma,mask,uv,damping,pack);
+                check(!std::memcmp(separate,expected.data(),bytes));
+                if(bytes<isolated.capacity)check(separate[bytes/4]==0xbcbcbcbc);
+                check(isolated.uploads==u+1&&isolated.copies==c+1&&isolated.uploadedBytes==sent+sourceSize);
+            }
+            check(std::all_of(out,out+g.outputCapacity/4,[](uint32_t v){return v==0xabababab;}));
+            check(std::all_of(pixels+offset/2,pixels+(offset+sourceSize)/2,[](uint16_t v){return v==0xefef;}));
+            std::memcpy(pixels+offset/2,staged,sourceSize);
             for(unsigned rows:{1u,6u})for(unsigned pack:{0u,1u,4u,8u}){
                 if(full&&w==3840&&(rows==1||pack!=8))continue;
                 auto bands=map.bands,dispatches=map.dispatches;
@@ -84,6 +112,8 @@ int main(int argc,char** argv)try{
             }
         }
     }
+    std::printf("Dedicated uploads=%u bytes=%llu copies=%u\n",isolated.uploads,
+                (unsigned long long)isolated.uploadedBytes,isolated.copies);
     std::printf("Fused values=%llu\n",(unsigned long long)fusedChecks);
     std::printf("%s checked=%llu copies=%u bytes=%llu rejects=%u\n",g.name.c_str(),
                 (unsigned long long)checked,map.copies,(unsigned long long)map.copiedBytes,rejects);

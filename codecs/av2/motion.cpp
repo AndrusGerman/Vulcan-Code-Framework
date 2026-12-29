@@ -372,6 +372,10 @@ struct Session {
     Counter gateBlocks{0},gateWarp{0},gatePair{0},gateRejected{0},gateBetter{0},gatePixels{0};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
+    const bool cdefStage=[](){
+        char flag[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_STAGE",flag,2)==1&&flag[0]=='1';
+    }();
     const unsigned cdefFused=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_CDEF_FUSED",v,2)==1&&v[0]>='1'&&v[0]<='8'?
@@ -630,6 +634,8 @@ struct Session {
         if(jointMode&&!(cdefIsolation()&2u))j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"staged",cdefStage},{"upload_capacity",cdefMap->pixelCapacity},{"uploads",cdefMap->uploads},
+            {"uploaded_bytes",cdefMap->uploadedBytes},{"host_cached",cdefMap->upload.cached},
             {"fused_batch",cdefMap->fusedBatch},{"bands",cdefMap->bands},{"dispatches",cdefMap->dispatches},
             {"requested_rows",cdefBand},{"band_rows",cdefMap->bandRows},{"submits",cdefMap->submits},
             {"incomplete_rows",cdefMap->pendingRows},{"last_row_start",cdefMap->firstRow},{"phase",cdefMap->phase},
@@ -1574,13 +1580,12 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         auto& g=s->field->engine;
         if(!s->cdefMap){
             const unsigned bytes=(s->field->w/8)*(s->field->h/8)*(uvMode?124u:trialMode?44u:4u);
-            s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes);
+            const unsigned available=(uvMode?6u:trialMode?4u:2u)*s->field->w*s->field->h;
+            s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes,s->cdefStage?available:0u);
         }
         const auto t=vkcf_me_clock();
-        const unsigned offset=2*s->field->plane;
-        if((offset&3u)||uint64_t(offset)+(chroma?6u:trial?4u:2u)*w*h>g.inputCapacity)
-            throw std::length_error("CDEF staging capacity");
-        auto dst=reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(g.input.ptr)+offset);
+        const unsigned offset=s->cdefStage?0u:2*s->field->plane;
+        auto dst=s->cdefMap->source(g,offset,(chroma?6u:trial?4u:2u)*w*h);
         if(trial){
             if(w==stride)std::memcpy(dst+w*h,original,2*w*h);
             else for(unsigned y=0;y<h;y++)std::memcpy(dst+w*h+y*w,original+y*stride,2*w);
@@ -1597,7 +1602,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
         s->cdefMap->run(g,offset,w,h,s->cdefBand,trial,chroma,mask,uvMask,damping,s->cdefFused);
-        std::memcpy(map,g.output.ptr,(chroma?124:trial?44:4)*blocks);
+        std::memcpy(map,s->cdefMap->result(g),(chroma?124:trial?44:4)*blocks);
         if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
         s->cdefExec.add(t);

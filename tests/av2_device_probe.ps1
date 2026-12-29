@@ -1,0 +1,99 @@
+#requires -Version 7.0
+# Single diagnostic. Use an independently verified AV2 bitstream as oracle.
+# Run in a new pwsh process. This is never a throughput sample.
+param([Parameter(Mandatory)][string]$Source,
+      [Parameter(Mandatory)][string]$Reference,
+      [Parameter(Mandatory)][string]$OutputDir,
+      [Parameter(Mandatory)][ValidateRange(0,3)][int]$Isolation,
+      [ValidateRange(1,8)][int]$Batch=1,
+      [ValidateSet(5,7,9)][int]$Policy=5,
+      [ValidateRange(0,6)][int]$Lp=0,
+      [switch]$FrameApi,
+      [switch]$Stage,
+      [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe")
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/../benchmarks/av2-clock.ps1"
+. "$PSScriptRoot/../benchmarks/av2-review.ps1"
+$src=(Resolve-Path -LiteralPath $Source).Path
+$exe=(Resolve-Path -LiteralPath $Encoder).Path
+$hash=(Get-FileHash -LiteralPath $Reference).Hash
+$dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
+$prefix="$dir/diagnostic"
+$settings=@{
+    VK_LOADER_LAYERS_DISABLE='~implicit~'
+    VK_INSTANCE_LAYERS='VK_LAYER_KHRONOS_validation'
+    VK_LAYER_VALIDATE_SYNC='1'
+    VK_LAYER_SYNCVAL_FULL_VALIDATION='1'
+    VK_LOADER_DEBUG='layer'
+    VKCF_AV2_CDEF_ROWS='6'
+    VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
+    VKCF_AV2_CDEF_FUSED="$Batch"
+    VKCF_AV2_JOINT='1'
+    VKCF_AV2_CDEF_ISOLATE="$Isolation"
+    VKCF_AV2_DIAGNOSTIC='1'
+    VKCF_AV2_TIMELINE='1'
+    VKCF_AV2_CONTEST="$Policy"
+    VKCF_AV2_LOCAL='3'
+    VKCF_AV2_TIP='3'
+    VKCF_AV2_RECON='1'
+    VKCF_AV2_BUDGET='1'
+    VKCF_AV2_ROWS='6'
+    VKCF_AV2_LR='1'
+    VKCF_AV2_MOMENTS='1'
+    VKCF_AV2_FIT='3'
+    VKCF_AV2_RD='1'
+    VKCF_AV2_TPL='7'
+    VKCF_AV2_MAPPED='1'
+    VKCF_AV2_POOLS='2'
+    VKCF_AV2_PLANES='1'
+    VKCF_AV2_GDF_REUSE='1'
+}
+$old=@{}
+$since=Get-Date
+Assert-Av2Driver ($since.AddMinutes(-10)) $dir 'preflight'
+try{
+    foreach($k in $settings.Keys){
+        $old[$k]=[Environment]::GetEnvironmentVariable($k)
+        [Environment]::SetEnvironmentVariable($k,$settings[$k])
+    }
+    $flags=@()
+    if($FrameApi){$flags+='--av2-frames'}
+    try{
+        & $exe --codec av2 $src "$prefix.ivf" --segundos 0 --modo dual-flujo --lp $Lp --preset 5 --crf 132 --perfil @flags *> "$prefix.log"
+        $rc=$LASTEXITCODE
+    }finally{
+        Start-Sleep -Seconds 2
+        Assert-Av2Driver $since $dir "route$Isolation"
+    }
+    if($rc -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error|ErrorDeviceLost|VKCF device lost') -or
+       !(Select-String -LiteralPath "$prefix.log" -Pattern 'Inserted device layer "VK_LAYER_KHRONOS_validation"') -or
+       (Select-String -LiteralPath "$prefix.log" -Pattern 'Insert(ed)? (device|instance) layer "(?!VK_LAYER_KHRONOS_validation)')){
+        Get-Content -LiteralPath "$prefix.log" -Tail 7
+        throw "Invalid Vulkan diagnostic or layer configuration ($rc)"
+    }
+    $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
+    $trace=$p.device_trace
+    if($p.gpu -notmatch 'NVIDIA' -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
+       !$p.open_me.frames -or !$trace.batch -or $trace.batch -ne $trace.completed -or
+       $trace.submitted -ne $trace.batch -or $trace.device_lost -or $trace.host -ne 'idle' -or
+       [bool]$p.host_timing.frame_api -ne [bool]$FrameApi){throw 'Incomplete NVIDIA trace'}
+    Assert-Av2Storage $p 1
+    Assert-Av2Contest $p $Policy
+    Assert-Av2CdefBatch $p $Batch ([int][bool]$Stage)
+    $map=[int]$p.cdef_gpu.submits
+    $joint=[int]$p.joint_gpu.compute.calls
+    if([int]$p.cdef_isolation.mode -ne $Isolation -or [bool]$map -eq [bool]($Isolation -band 1) -or
+       [bool]$joint -eq [bool]($Isolation -band 2) -or $p.cdef_gpu.incomplete_rows -or
+       $p.queue_timing.cdef.samples -ne $map+$joint -or !$p.stages.cdef.calls){throw 'Incorrect CDEF routing'}
+    if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
+    $result=[pscustomobject]@{
+        since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$Stage;batch=$Batch;policy=$Policy
+        map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms
+        peakMs=($p.queue_timing.psobject.Properties.Value.peak_ms|Measure-Object -Maximum).Maximum
+        source=(Get-FileHash -LiteralPath $src).Hash;sha256=$hash
+    }
+    $result|ConvertTo-Json -Depth 4|Set-Content -LiteralPath "$dir/verified.json"
+    $result
+}finally{
+    foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}
+}

@@ -11,7 +11,7 @@ namespace vkcf::compute {
 // Optional per-device crash diagnostics. No vendor binary dump, pointer
 // dereference or pixel data. Query driver reports only after DEVICE_LOST.
 struct DeviceTrace {
-    enum Point : unsigned { Begin=1,Direction,Luma,Chroma,Copy,Joint,End,Fused };
+    enum Point : unsigned { Begin=1,Direction,Luma,Chroma,Copy,Joint,End,Fused,Upload };
     PFN_vkCmdSetCheckpointNV mark=nullptr;
     PFN_vkGetQueueCheckpointDataNV read=nullptr;
     PFN_vkGetDeviceFaultInfoEXT fault=nullptr;
@@ -24,7 +24,7 @@ struct DeviceTrace {
         case Begin:return "begin"; case Direction:return "direction";
         case Luma:return "luma"; case Chroma:return "chroma";
         case Copy:return "copy"; case Joint:return "joint"; case End:return "end";
-        case Fused:return "cdef_fused";
+        case Fused:return "cdef_fused"; case Upload:return "cdef_upload";
         default:return "unknown";
         }
     }

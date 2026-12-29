@@ -12,7 +12,7 @@ if((Get-FileHash -LiteralPath $Audit).Hash -ne (Get-FileHash -LiteralPath $Basel
 $settings=$null
 $profiles=foreach($file in $Baseline,$Audit,$Active){
     $p=Get-Content -LiteralPath ([IO.Path]::ChangeExtension($file,'json')) -Raw|ConvertFrom-Json
-    $identity=@($p.mode,$p.cdef_gpu.band_rows,[int]$p.cdef_gpu.fused_batch,$p.open_me.frames,$p.pd1.calls,$p.tpl_gpu.mode) -join '/'
+    $identity=@($p.mode,$p.cdef_gpu.band_rows,[int]$p.cdef_gpu.fused_batch,[int]$p.cdef_gpu.staged,$p.open_me.frames,$p.pd1.calls,$p.tpl_gpu.mode) -join '/'
     if($p.failures -or $p.mismatches -or !$p.open_me.frames -or $p.open_me.pending -or
        ($settings -and $settings -ne $identity)){throw 'Incompatible contest profiles'}
     $settings=$identity

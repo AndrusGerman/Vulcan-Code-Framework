@@ -1149,3 +1149,33 @@ En 24 imágenes 3840×2160, preset 5, LP automático, CRF 132, se repitió el co
 | contest9 2.92 | 445 114 | 5,05 % | 98,248 | 50,863 |
 
 La variante contest5 de 2.91 coincidió por SHA-256 con la salida guard289 de la RTX. Contest9 restringió el refinamiento fraccionario en 58 bloques frente a 5311 con contest7. La nueva variante superó por 222 bytes el máximo de 444 892 y queda en pruebas. El control de calidad favorece contest5 entre estas opciones en esta escena. Falta validar estabilidad y velocidad sostenidas en la GPU física.
+
+## 2.93 · Separación física de los búferes de CDEF
+
+La prueba tests/av2_device_probe.ps1 ejecuta una única muestra con validación de sincronización, diagnóstico de dispositivo y un vídeo de referencia comprobado por SHA-256. Registra la ruta, el número de envíos y los tiempos máximos de cola. Se limita al proceso actual la exclusión de capas implícitas mediante el [filtro del cargador de Vulkan](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDebugging.md). La capa de validación sigue activa. Se comprueban los eventos antes y después de la prueba. Un incidente invalida el ensayo. La prueba diagnóstica queda excluida del banco de rendimiento.
+
+Con el binario 2.92, el controlador NVIDIA 621.40 y el perfil de energía Silent se verificaron las siguientes rutas en la RTX 5070 Laptop. En 16 cuadros de 642×362, LP 3, CRF 132 y contest7, el vídeo de las tres pruebas coincidió con el de SwiftShader. La RTX expuso tanto los marcadores NVIDIA como VK_EXT_device_fault.
+
+| Ruta | Mapas en Vulkan, envíos | Selección conjunta, envíos | Lotes completados | Máximo de cola |
+| --- | ---: | ---: | ---: | ---: |
+| 3 | 0 | 0 | 52 | 0,338 ms |
+| 2 | 32 | 0 | 84 | 0,319 ms |
+| 0 | 8 | 8 | 68 | 3,025 ms |
+
+En 3840×2160, TPL7, contest5, LP automático y ruta 2 con cuatro bandas fusionadas por envío, Windows registró un reinicio de NVIDIA a las 05:18:00 del 29/12/2026. La traza confirmó 137 envíos totales y 136 completados. Se habían completado seis mapas, 270 bandas y 72 envíos de CDEF. El error se manifestó al esperar la primera agrupación del séptimo mapa. No se recibió un marcador de GPU y el [informe del dispositivo](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetDeviceFaultInfoEXT.html) fue parcial, sin descripción. El diagnóstico permite reproducir el contexto de ejecución. No establece la causa. Se detuvieron las pruebas físicas.
+
+En 2.93 la opción experimental de proceso `VKCF_AV2_CDEF_STAGE=1` reserva una entrada de píxeles local al dispositivo con su propio descriptor y búferes independientes de subida y lectura. SVT escribe en la zona de subida. La primera banda copia los planos activos a VRAM y la barrera de transferencia los hace visibles al shader. La última devuelve los resultados a una zona de lectura exclusiva. Se reutilizan las asignaciones y los envíos de cómputo existentes. En 4K YUV completo se reservan 49 766 400 bytes adicionales para la entrada en VRAM, además de 49 766 400 para subida y 16 070 400 para lectura accesibles desde el host. La ubicación efectiva de estos últimos depende de las propiedades de memoria del dispositivo. El ajuste predeterminado sigue en cero.
+
+La prueba diferencial escribe centinelas en los búferes compartidos para verificar su independencia. La prueba corta completó 42 subidas y la variante UHD 29 en SwiftShader. En ambas se rechazaron diez entradas inválidas. Se auditaron 69 435 decisiones de SVT en 16 imágenes con bordes parciales. El vídeo de la auditoría y el de la ejecución directa coincidieron con CPU SIMD. La validación del perfil descarta recuentos de planos imposibles y rechazó seis alteraciones. Los scripts de calibración y comparación distinguen explícitamente la ruta de memoria.
+
+En sw293-uhd se procesó por software el mismo clip de 24 cuadros con la ruta 2 y lotes de cuatro bandas, esta vez con los búferes separados. Se completaron 220 lotes, 144 de ellos para los 12 mapas CDEF, con 464 486 400 bytes subidos y 130 636 800 leídos. El flujo de 443 984 bytes coincidió por SHA-256 con la salida de guard289/contest5. AVM confirmó 24 cuadros, 10 bits, CICP 9/16/9 y masterización. Se midieron 98,310 VMAF en SDR 1080p y 50,863 dB de PSNR. Permanecen pendientes la estabilidad física de esta ruta y la medición del rendimiento sostenido.
+
+```powershell
+cmake --build build --target av2_cdef_map_test av2_sw_runtime vkcf -j 2
+$env:VK_DRIVER_FILES = $rutaIcdSoftware
+$env:VK_INSTANCE_LAYERS = 'VK_LAYER_KHRONOS_validation'
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+$env:VK_LAYER_SYNCVAL_FULL_VALIDATION = '1'
+& ./bin/av2_cdef_map_test.exe --uhd
+& ./tests/av2_cdef_software.ps1 -Stage -FusedBatch 4 -Driver $rutaIcdSoftware -Source $clip -OutputDir $dirNuevo
+```
