@@ -19,6 +19,7 @@ $ErrorActionPreference='Stop'
 $line=$null
 $plan=$null
 $bandSetting=$null
+$fusedSetting=$null
 $deviceName=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
@@ -191,6 +192,12 @@ $cases=foreach($directory in $Directories){
             if([int]$row.cdefRows -ne $bands -or $p.cdef_gpu.incomplete_rows -or
                ($null -ne $bandSetting -and $bands -ne $bandSetting)){throw "Inconsistent CDEF profile $base"}
             $bandSetting=$bands
+            $pack=[int]$p.cdef_gpu.fused_batch
+            Assert-Av2CdefBatch $p $pack
+            if(($null -ne $fusedSetting -and $pack -ne $fusedSetting) -or
+               [int]$row.cdefFused -ne $pack -or [long]$row.cdefBands -ne [long]$p.cdef_gpu.bands -or
+               [long]$row.cdefDispatches -ne [long]$p.cdef_gpu.dispatches){throw "Inconsistent fused CDEF profile $base"}
+            $fusedSetting=$pack
             if($p.cdef_gpu.device_bytes){
                 $cw,$ch=$geometry.Split('x')|ForEach-Object {[int]$_}
                 $expected=[int]$p.cdef_gpu.requested_rows
@@ -206,6 +213,10 @@ $cases=foreach($directory in $Directories){
             }
             if($null -ne $p.cdef_gpu.submits){
                 $perFrame=if($bands){[Math]::Ceiling([int]($geometry.Split('x')[1])/(8*$bands))}else{1}
+                if($null -ne $p.cdef_gpu.bands -and $p.cdef_gpu.bands -ne $p.cdef_gpu.compute.calls*$perFrame){
+                    throw "Invalid CDEF bands $base"
+                }
+                $perFrame=[math]::Ceiling($perFrame/[math]::Max(1,$pack))
                 if([long]$row.cdefSubmits -ne $p.cdef_gpu.submits -or
                    $p.cdef_gpu.submits -ne $p.cdef_gpu.compute.calls*$perFrame){throw "Invalid CDEF submits $base"}
             }

@@ -43,6 +43,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c av2_half.comp -o av2_half.inc
 if($LASTEXITCODE){throw 'GLSL AV2 half-pel'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_center.comp -o av2_center.inc
 if($LASTEXITCODE){throw 'GLSL AV2 center'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef_fused.comp -o av2_cdef_fused.inc
+if($LASTEXITCODE){throw 'GLSL AV2 CDEF fused'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_cdef.comp -o av2_cdef.inc
 if($LASTEXITCODE){throw 'GLSL AV2 CDEF'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_gdf.comp -o av2_gdf.inc

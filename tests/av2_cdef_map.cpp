@@ -26,21 +26,25 @@ int main(int argc,char** argv)try{
     reject([&]{map.run(g,offset,16,8,1,false,true,1,1,4);});
     reject([&]{map.run(g,2,8,8,1,true,true,1,1,4);});
     reject([&]{map.run(g,offset,3840,2168,1,true,true,1,1,4);});
-    check(rejects==5&&map.submits==0);
+    reject([&]{map.run(g,offset,8,8,1,true,true,1,1,4,9);});
+    check(rejects==6&&map.submits==0);
     std::mt19937 rng(288);
     auto pixels=static_cast<uint16_t*>(g.input.ptr);
     auto out=static_cast<uint32_t*>(g.output.ptr);
-    uint64_t checked=0;
+    uint64_t checked=0,fusedChecks=0;
     for(unsigned w:{8u,136u,3840u}){
         unsigned h=w==8?8:(w==3840?maxH:88);
         for(unsigned i=0;i<input/2;++i)pixels[i]=uint16_t(rng()%1024);
-        for(unsigned level:{1u,2u,3u,4u}){
+        for(unsigned level:{1u,2u,3u,4u,5u,6u,7u}){
             if(full&&w==3840&&level!=3)continue;
             const bool luma=level>1,chroma=level>2;
-            const unsigned mask=level==4?0x15b:1023,uv=level==4?0x281:1023;
+            const unsigned mask=level==4?0x15b:level==5?1:1023,uv=level==4?0x281:level==5?3:1023;
+            const int damping=3+level%4;
+            if(level==6)std::fill(pixels,pixels+input/2,uint16_t(512));
+            if(level==7)for(unsigned i=0;i<input/2;i++)pixels[i]=uint16_t((i%13<6)?1023:0);
             const unsigned bytes=CdefMap::required(w,h,luma,chroma);
             std::memset(out,0xaa,g.outputCapacity);
-            map.run(g,offset,w,h,0,luma,chroma,mask,uv,4,true);
+            map.run(g,offset,w,h,0,luma,chroma,mask,uv,damping,0,true);
             std::vector<uint32_t> expected(out,out+bytes/4);
             if(luma){
                 // The identity trial has exact SSE, independent of directional scoring.
@@ -54,20 +58,33 @@ int main(int argc,char** argv)try{
                     check(expected[w*h/64+10*((y/8)*(w/8)+x/8)]==sse);
                 }
             }
-            for(unsigned rows:{1u,6u}){
-                if(full&&w==3840&&rows==1)continue;
+            for(unsigned rows:{1u,6u})for(unsigned pack:{0u,1u,4u,8u}){
+                if(full&&w==3840&&(rows==1||pack!=8))continue;
+                auto bands=map.bands,dispatches=map.dispatches;
                 auto n=map.submits,c=map.copies;
                 auto b=map.copiedBytes;
                 std::memset(out,0xbb,g.outputCapacity);
-                map.run(g,offset,w,h,rows,luma,chroma,mask,uv,4);
-                check(!std::memcmp(out,expected.data(),bytes));
+                map.run(g,offset,w,h,rows,luma,chroma,mask,uv,damping,pack);
+                if(std::memcmp(out,expected.data(),bytes)){
+                    for(unsigned k=0;k<bytes/4;k++)if(out[k]!=expected[k]){
+                        std::fprintf(stderr,"w=%u h=%u level=%u pack=%u word=%u actual=%u expected=%u\n",
+                                     w,h,level,pack,k,out[k],expected[k]);
+                        return 2;
+                    }
+                }
                 check(out[bytes/4]==0xbbbbbbbb&&out[g.outputCapacity/4-1]==0xbbbbbbbb);
                 check(map.copies==c+1&&map.copiedBytes==b+bytes&&map.pendingRows==0);
-                check(map.submits==n+(h/8+rows-1)/rows);
+                const unsigned nb=(h/8+rows-1)/rows,size=std::max(1u,pack);
+                check(map.submits==n+(nb+size-1)/size&&map.bands==bands+nb);
+                check(map.dispatches-dispatches==nb*(pack?1u:1u+unsigned(luma)+unsigned(chroma)));
+                if(pack)fusedChecks+=bytes/4;
+                if(w==3840&&h==2160)std::printf("UHD bands=%u submits=%u dispatches=%llu\n",nb,map.submits-n,
+                                               (unsigned long long)(map.dispatches-dispatches));
                 checked+=bytes/4;
             }
         }
     }
+    std::printf("Fused values=%llu\n",(unsigned long long)fusedChecks);
     std::printf("%s checked=%llu copies=%u bytes=%llu rejects=%u\n",g.name.c_str(),
                 (unsigned long long)checked,map.copies,(unsigned long long)map.copiedBytes,rejects);
     return 0;

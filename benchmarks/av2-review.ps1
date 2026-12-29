@@ -11,6 +11,22 @@ function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
         throw 'Incomplete direct frame profile'
     }
 }
+function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected){
+    $m=$Profile.cdef_gpu
+    if(!$m){return}
+    # Profiles before 2.91 do not have these three counters.
+    if(!$Expected -and $null -eq $m.fused_batch -and $null -eq $m.bands -and $null -eq $m.dispatches){return}
+    foreach($n in 'fused_batch','bands','dispatches','submits','copies'){
+        if(($m.$n -isnot [long] -and $m.$n -isnot [int]) -or $m.$n -lt 0){throw "Invalid CDEF $n"}
+    }
+    $calls=$m.compute.calls
+    if(($calls -isnot [long] -and $calls -isnot [int]) -or $calls -lt 1 -or
+       $m.fused_batch -ne $Expected -or $m.copies -ne $calls -or
+       $m.bands -lt $m.submits -or $m.submits -lt $calls -or $m.bands % $calls -ne 0 -or
+       $m.submits -ne $calls*[math]::Ceiling(($m.bands/$calls)/[math]::Max(1,$Expected)) -or
+       $m.dispatches -lt $m.bands -or $m.dispatches -gt 3*$m.bands -or
+       ($Expected -and $m.dispatches -ne $m.bands)){throw 'Inconsistent CDEF batch counters'}
+}
 function Assert-Av2Storage($Profile,[int]$Expected){
     $s=$Profile.storage
     if($Expected -notin 0,1 -or [int][bool]$s.mapped -ne $Expected){throw 'Storage policy mismatch'}

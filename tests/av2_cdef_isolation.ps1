@@ -4,6 +4,7 @@
 param([Parameter(Mandatory)][string]$Driver,
       [Parameter(Mandatory)][string]$Source,
       [Parameter(Mandatory)][string]$OutputDir,
+      [ValidateRange(0,8)][int]$FusedBatch=0,
       [string]$Build="$PSScriptRoot/../build",
       [ValidateRange(0,60)][int]$Seconds=0)
 $ErrorActionPreference='Stop'
@@ -25,6 +26,7 @@ $settings=@{
     VK_LOADER_DEBUG='layer'
     VK_LAYER_ENABLES=$null
     VKCF_AV2_CDEF_ROWS='6'
+    VKCF_AV2_CDEF_FUSED="$FusedBatch"
     VKCF_AV2_JOINT='1'
     VKCF_AV2_CDEF_ISOLATE='0'
     VKCF_AV2_DIAGNOSTIC='1'
@@ -63,6 +65,7 @@ try{
         }
         $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
         Assert-Av2Contest $p 7
+        Assert-Av2CdefBatch $p $FusedBatch
         $trace=$p.device_trace
         if(!$trace.batch -or $trace.batch -ne $trace.submitted -or $trace.batch -ne $trace.completed -or
            $trace.device_lost -or $trace.host -ne 'idle'){throw "Trace mismatch in $case"}

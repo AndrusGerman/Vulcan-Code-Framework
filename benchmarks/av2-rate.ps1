@@ -56,6 +56,7 @@ if($runMode -match '^(.+)-contest([1357])$'){
     $contestMode=[int]$Matches[2]
 }
 Assert-Av2Contest $gpu $contestMode
+Assert-Av2CdefBatch $gpu ([int]$gpu.cdef_gpu.fused_batch)
 $tip8Mode=0
 if($runMode -match '^(.+)-tip8x1$'){
     $runMode=$Matches[1]
@@ -138,6 +139,8 @@ $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
     VKCF_AV2_DIAGNOSTIC=0
     VKCF_AV2_CDEF_ISOLATE=0
+    VKCF_AV2_CDEF_ROWS=[int]($gpu.cdef_gpu.requested_rows ?? $gpu.cdef_gpu.band_rows)
+    VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_CONTEST=$contestMode
     VKCF_AV2_TIP8=$tip8Mode
     VKCF_AV2_RMV=[int]$gpu.refinemv_gpu.mode
@@ -188,6 +191,11 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     Assert-Av2Frames $p $frameApi $cpu.frames
     Assert-Av2Contest $p $contestMode
+    Assert-Av2CdefBatch $p $settings.VKCF_AV2_CDEF_FUSED
+    if([bool]$gpu.cdef_gpu -ne [bool]$p.cdef_gpu -or $p.cdef_gpu.band_rows -ne $gpu.cdef_gpu.band_rows -or
+       [int]($p.cdef_gpu.requested_rows ?? $p.cdef_gpu.band_rows) -ne $settings.VKCF_AV2_CDEF_ROWS){
+        throw 'CDEF calibration profile mismatch'
+    }
     Assert-Av2Tip8 $p $tip8Mode
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or

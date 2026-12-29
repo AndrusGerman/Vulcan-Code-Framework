@@ -1102,3 +1102,21 @@ En 16 cuadros de 642×362 a 10 bits con el perfil contest7, todas las combinacio
 | 3 | 0 | 0 | 52 |
 
 En sw290-uhd se probó la ruta completa contest7 sin aislamiento con Vulkan por software sobre los mismos 24 cuadros UHD que fallaron en la RTX. Hubo 12 mapas y 540 envíos del cálculo de costes. Se verificaron las dos salidas con AVM, 10 bits, CICP 9/16/9 y masterización sin cambios, y se comprobaron la profundidad y el tamaño de las imágenes. La CPU produjo 423 707 bytes, VMAF 98,563 y PSNR 51,369 dB. El perfil nuevo produjo 447 761 bytes, VMAF 98,289 y PSNR 50,821 dB. El VMAF usa mapeo de tonos a SDR 1080p. El aumento del 5,68 % excede la tolerancia de tamaño en esta muestra. No se acepta el perfil como predeterminado. La repetición en software no establece la causa del TDR ni acredita estabilidad o rendimiento en la RTX.
+
+
+## 2.91 · Fusión y agrupación de CDEF
+
+La variable de proceso `VKCF_AV2_CDEF_FUSED` admite 1 a 8 bandas por envío. El valor 0 conserva los tres shaders separados. Cada grupo de 96 invocaciones del shader fusionado calcula 90 sumas de línea, elige la dirección del bloque 8×8 y evalúa los costes de luma y croma activados. Los vecinos se leen de la imagen completa. Cada banda escribe un intervalo independiente de cada plano de salida. La CPU sigue recibiendo una copia por mapa. El máximo de seis filas por despacho en 3840×2160 sigue vigente.
+
+Los perfiles registran `bands`, `dispatches` y `fused_batch`. El banco verifica que el número de envíos por mapa coincide con la agrupación solicitada y conserva la configuración al calibrar el CRF. Las pruebas de integración aceptan `-FusedBatch 8`. Para reproducir la comparación por software se utiliza un ICD de CPU y el destino av2_sw_runtime de la sección 2.88.
+
+```powershell
+& ./bin/av2_cdef_map_test.exe
+& ./bin/av2_cdef_map_test.exe --uhd
+& ./tests/av2_cdef_software.ps1 -Driver $rutaIcdSoftware -FusedBatch 8 -Source $clip -OutputDir $dirFiltro
+& ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -FusedBatch 8 -Source $clip -OutputDir $dirRutas
+```
+
+En SwiftShader con validación de sincronización Khronos se compararon 5 478 936 valores fusionados en la prueba corta y 4 205 976 en la de UHD. Pasaron los centinelas de memoria y la verificación independiente del error cuadrático sin filtro. En un mapa completo YUV 4K se pasa de 135 a 45 despachos y de 45 a 6 envíos. En 16 imágenes de 642×362 se auditaron 69 435 valores contra SVT sin discrepancias y el vídeo fue idéntico al de CPU SIMD. Todas las rutas de aislamiento reprodujeron el mismo flujo de 2.90.
+
+La muestra sw291-uhd de 24 fotogramas con TPL7 y contest7 pasó de 540 a 72 envíos en 12 mapas con 130 636 800 bytes copiados en ambas versiones. SHA-256 idéntico a sw290-uhd, AVM sin errores y metadatos HDR10 correctos. Se rechazaron cinco alteraciones independientes de los contadores en memoria y se verificó la lectura de la serie histórica loop289-uhd. Los cuatro CTest de CPU pasaron. En software el tiempo acumulado de esta fase pasó de 14,47 a 23,19 segundos en sendas ejecuciones. Las diferencias de velocidad en la RTX y la causa del TDR siguen pendientes. La variante permanece experimental.

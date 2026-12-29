@@ -1,0 +1,147 @@
+#version 450
+// One workgroup per 8x8 block. After the directional reduction the
+// same lanes evaluate 64 luma and 2 x 16 chroma samples in parallel.
+layout(local_size_x=96) in;
+layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
+layout(set=0,binding=1,std430) writeonly buffer Dst { uint dst[]; };
+layout(push_constant) uniform PC {
+    uint base,width,blocks,height,mask,uvMask,damping,firstRow,planes;
+} p;
+shared int tile[144+64+64];
+shared uint lines[90];
+shared uint scores[8];
+shared uint vote;
+shared uint partial[10*96];
+const uint start[9]=uint[9](0,15,26,34,45,60,71,79,90);
+const int primary[5]=int[5](0,2,4,8,14);
+
+int readPix(uint base,uint i){
+    return int((src[base+i/2]>>((i&1)*16))&65535u);
+}
+// Each of the 90 lines of the directional transform has a unique lane.
+// Invert the line equations instead of dynamically indexing a private array.
+uint lineCost(int d,int k){
+    int sum=0,n=0;
+    for(int i=0;i<8;++i){
+        int t=d==0?k-i:d==1?k-i/2:d==2?k:d==3?k-3+i/2:
+              d==4?k-7+i:d==5?k-3+i/2:d==6?k:k-i/2;
+        if(t>=0 && t<8){
+            int x=d<5?i:t,y=d<5?t:i;
+            sum+=(tile[26+y*12+x]>>2)-128;
+            ++n;
+        }
+    }
+    return uint(sum*sum*(840/max(1,n)));
+}
+int tap(int d,int pitch,bool second){
+    if(second)return d==0?2-2*pitch:d==1?2-pitch:d==2?2:d==3?2+pitch:
+                    d==4?2+2*pitch:d==5?2*pitch+1:d==6?2*pitch:2*pitch-1;
+    return d==0?1-pitch:d<=3?1:d==4?pitch+1:pitch;
+}
+int delta(int pos,int offset,int strength,int damp,inout int lo,inout int hi){
+    int v=tile[pos+offset];
+    if(v<0)return 0;
+    lo=min(lo,v);hi=max(hi,v);
+    int diff=v-tile[pos];
+    return sign(diff)*min(abs(diff),max(0,strength-(abs(diff)>>damp)));
+}
+int pairCost(int pos,int offset,int strength,int damp,inout int lo,inout int hi){
+    int a=delta(pos,offset,strength,damp,lo,hi);
+    return a+delta(pos,-offset,strength,damp,lo,hi);
+}
+int secondary(int pos,int pitch,int d,int damp,inout int lo,inout int hi){
+    int a=(d+2)&7,b=(d+6)&7;
+    int sum=2*pairCost(pos,tap(a,pitch,false),8,damp,lo,hi);
+    sum+=pairCost(pos,tap(a,pitch,true),8,damp,lo,hi);
+    sum+=2*pairCost(pos,tap(b,pitch,false),8,damp,lo,hi);
+    sum+=pairCost(pos,tap(b,pitch,true),8,damp,lo,hi);
+    return sum;
+}
+int filtered(int v,int x){return v+((x+8-int(x<0))>>4);}
+void save(uint k,uint lane,int diff){partial[96*k+lane]=uint(diff*diff);}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint plane=lane<64u?0u:(lane<80u?1u:2u);
+    bool chroma=plane!=0u;
+    uint planeStart=chroma?(plane==1u?64u:80u):0u;
+    uint local=lane-planeStart;
+    int side=chroma?4:8,pitch=side+4;
+    int head=chroma?(plane==1u?144:208):0;
+    uint w=p.width>>uint(chroma),h=p.height>>uint(chroma);
+    uint base=p.base+(chroma?p.width*p.height+(plane-1u)*w*h:0u);
+    uvec2 block=gl_WorkGroupID.xy+uvec2(0,p.firstRow);
+    uint id=block.y*gl_NumWorkGroups.x+block.x;
+    ivec2 origin=ivec2(block)*side;
+    if(!chroma||p.planes==3u){
+        for(int i=int(local);i<pitch*pitch;i+=side*side){
+            ivec2 q=origin+ivec2(i%pitch,i/pitch)-2;
+            tile[head+i]=q.x>=0&&q.y>=0&&q.x<int(w)&&q.y<int(h)?
+                readPix(base,uint(q.y)*w+uint(q.x)):-1;
+        }
+    }
+    barrier();
+    if(lane<90u){
+        int d=0;
+        for(int k=1;k<8;k++)if(lane>=start[k])d=k;
+        lines[lane]=lineCost(d,int(lane-start[d]));
+    }
+    barrier();
+    if(lane<8u){
+        uint total=0;
+        for(uint k=start[lane];k<start[lane+1];k++)total+=lines[k];
+        scores[lane]=total;
+    }
+    barrier();
+    if(lane==0u){
+        uint d=0;
+        for(uint k=1;k<8;k++)if(scores[k]>scores[d])d=k;
+        vote=(((scores[d]-scores[(d+4)&7])>>10)<<3)|d;
+        dst[id]=vote;
+    }
+    barrier();
+    bool enabled=p.planes==3u||(!chroma&&p.planes==2u);
+    uint mask=chroma?p.uvMask:p.mask;
+    if(enabled){
+        int x=int(local)%side,y=int(local)/side;
+        int pos=head+(2+y)*pitch+2+x;
+        int v=tile[pos];
+        int orig=readPix(base,w*(h+uint(origin.y+y))+uint(origin.x+x));
+        int d=int(vote&7u),variance=int(vote>>3);
+        int factor=4+clamp(findMSB(variance>>6),0,12);
+        int damping=int(p.damping)+2-int(chroma);
+        int sd=max(0,damping-3);
+        if((mask&1u)!=0)save(0,lane,v-orig);
+        if((mask&2u)!=0){
+            int lo=v,hi=v;
+            save(1,lane,filtered(v,secondary(pos,pitch,0,sd,lo,hi))-orig);
+        }
+        int loSec=v,hiSec=v,sec=0;
+        if((mask&0x2a8u)!=0)sec=secondary(pos,pitch,d,sd,loSec,hiSec);
+        for(uint i=1;i<5;i++){
+            uint k=i*2,m=(mask>>k)&3;
+            if(m==0)continue;
+            int pri=primary[i]*4;
+            if(!chroma)pri=variance==0?0:(pri*factor+8)>>4;
+            int lo=loSec,hi=hiSec,sum=0;
+            if(pri!=0){
+                int damp=max(0,damping-findMSB(pri));
+                int bit=(pri>>2)&1;
+                sum=(4-bit)*pairCost(pos,tap(d,pitch,false),pri,damp,lo,hi);
+                sum+=(2+bit)*pairCost(pos,tap(d,pitch,true),pri,damp,lo,hi);
+            }
+            if((m&1u)!=0)save(k,lane,filtered(v,sum)-orig);
+            if((m&2u)!=0){
+                int val=filtered(v,sum+sec);
+                save(k+1,lane,(pri!=0?clamp(val,lo,hi):val)-orig);
+            }
+        }
+    }
+    barrier();
+    if(enabled&&local<10u){
+        uint cost=0;
+        if((mask&(1u<<local))!=0)
+            for(uint k=0;k<uint(side*side);k++)cost+=partial[96u*local+planeStart+k];
+        uint first=chroma?11u*p.blocks+20u*id+10u*(plane-1u):p.blocks+10u*id;
+        dst[first+local]=cost;
+    }
+}

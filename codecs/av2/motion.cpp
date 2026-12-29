@@ -370,6 +370,11 @@ struct Session {
     Counter gateBlocks{0},gateWarp{0},gatePair{0},gateRejected{0},gateBetter{0},gatePixels{0};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
+    const unsigned cdefFused=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_FUSED",v,2)==1&&v[0]>='1'&&v[0]<='8'?
+            unsigned(v[0]-'0'):0u;
+    }();
     const unsigned cdefBand=[](){
         char text[5]={};
         auto n=GetEnvironmentVariableA("VKCF_AV2_CDEF_ROWS",text,sizeof(text));
@@ -623,6 +628,7 @@ struct Session {
         if(jointMode&&!(cdefIsolation()&2u))j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"fused_batch",cdefMap->fusedBatch},{"bands",cdefMap->bands},{"dispatches",cdefMap->dispatches},
             {"requested_rows",cdefBand},{"band_rows",cdefMap->bandRows},{"submits",cdefMap->submits},
             {"incomplete_rows",cdefMap->pendingRows},{"last_row_start",cdefMap->firstRow},{"phase",cdefMap->phase},
             {"device_bytes",cdefMap->capacity},{"copies",cdefMap->copies},{"copied_bytes",cdefMap->copiedBytes},
@@ -1588,7 +1594,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         }
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
-        s->cdefMap->run(g,offset,w,h,s->cdefBand,trial,chroma,mask,uvMask,damping);
+        s->cdefMap->run(g,offset,w,h,s->cdefBand,trial,chroma,mask,uvMask,damping,s->cdefFused);
         std::memcpy(map,g.output.ptr,(chroma?124:trial?44:4)*blocks);
         if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
