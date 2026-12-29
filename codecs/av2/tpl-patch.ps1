@@ -46,6 +46,7 @@ static VkcfTplFrame* vkcf_tpl_prepare(PictureParentControlSet* p,SequenceControl
     t->scores=(VkcfTplScore*)(t->starts+slots);
     for(unsigned i=0;i<slots;i++)t->starts[i]=0x80008000u;
     t->planes[0].pixels=(const uint16_t*)src->y_buffer;t->planes[0].stride=src->y_stride;
+    t->planes[0].poc=p->picture_number;t->planes[0].view=p->view_id;
     unsigned valid=0;
     for(unsigned r=0;r<n;r++){
         const int group=p->tpl_data.ref_tpl_group_idx[r];
@@ -53,6 +54,8 @@ static VkcfTplFrame* vkcf_tpl_prepare(PictureParentControlSet* p,SequenceControl
         const PictureBufferDesc* ref=(const PictureBufferDesc*)p->tpl_data.tpl_ref_ds_ptr_array[r].picture_ptr;
         if(!ref||!ref->packed_flag||!ref->y_buffer||ref->width<w||ref->height<h||ref->y_stride<w)continue;
         t->planes[r+1].pixels=(const uint16_t*)ref->y_buffer;t->planes[r+1].stride=ref->y_stride;
+        t->planes[r+1].poc=p->tpl_data.tpl_ref_ds_ptr_array[r].picture_number;
+        t->planes[r+1].view=p->view_id;
         valid|=1u<<r;
     }
     unsigned used=0;
@@ -105,14 +108,14 @@ Update-Source $src '                    unsigned int err;
                         if(key!=0x80008000u && gpu_tpl->starts[slot]==key &&
                            score->index<25 && score->err<=16777216u)match=score;
                     }
-                    if(!match || gpu_tpl->mode==2){
+                    if(!match || !(gpu_tpl->mode&1u)){
                         rel=tpl_av2_subpel_search(pcs->av2_cm,tpl_xd,&pcs->tpl_ctrls,vfp,
                                                   ref_patch,ref_stride,src16,size,&limits,&err);
                     }
                     if(match){
                         const int row=((int)match->index/5-2)*4,col=((int)match->index%5-2)*4;
                         ++tpl_used;
-                        if(gpu_tpl->mode==2)tpl_diff+=err!=match->err||rel.row!=row||rel.col!=col;
+                        if(!(gpu_tpl->mode&1u))tpl_diff+=err!=match->err||rel.row!=row||rel.col!=col;
                         else {err=match->err;rel.row=(int16_t)row;rel.col=(int16_t)col;}
                     }else ++tpl_native;
 '@

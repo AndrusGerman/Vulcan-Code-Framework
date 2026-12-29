@@ -45,7 +45,8 @@ typedef struct VkcfMomentSource {
 #define VKCF_MOMENT_WORDS ((unsigned)(sizeof(VkcfMomentSource)/sizeof(uint32_t)))
 typedef struct VkcfTplPlane {
     const uint16_t* pixels;
-    uint32_t stride;
+    uint32_t stride,view;
+    uint64_t poc;
 } VkcfTplPlane;
 typedef struct VkcfTplScore { uint32_t err, index; } VkcfTplScore;
 VKCF_ME unsigned vkcf_tpl_mode(void*);

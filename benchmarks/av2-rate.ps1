@@ -38,9 +38,9 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
-if($runMode -match '^(.+)-tpl1$'){
+if($runMode -match '^(.+)-tpl([13])$'){
     $runMode=$Matches[1]
-    if([int]$gpu.tpl_gpu.mode -ne 1){throw 'Mismatched Vulkan TPL search'}
+    if([int]$gpu.tpl_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched Vulkan TPL search'}
 }elseif($gpu.tpl_gpu.mode){throw 'Missing Vulkan TPL search'}
 if($runMode -match '^(.+)-split([13])$'){
     $runMode=$Matches[1]

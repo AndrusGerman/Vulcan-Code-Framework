@@ -57,7 +57,8 @@ struct Search {
     }
     std::string name;
     uint32_t vendor=0;
-    explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0){
+    unsigned residentBase=0,residentSlots=0;
+    explicit Search(bool blocks=false,unsigned inputBytes=0,unsigned outputBytes=0,unsigned residentStride=0){
         vk::ApplicationInfo app("VKCF search",1,"VKCF",2,VK_API_VERSION_1_1);
         instance=vk::createInstanceUnique({{},&app});
         vk::PhysicalDevice phys;
@@ -81,14 +82,33 @@ struct Search {
         queue=dev.getQueue(family,0);
         timestampBits=phys.getQueueFamilyProperties()[family].timestampValidBits;
         nsPerTick=phys.getProperties().limits.timestampPeriod;
-        const unsigned ins=inputBytes?inputBytes:(blocks?256*1024:bytes*capacity);
+        unsigned ins=inputBytes?inputBytes:(blocks?256*1024:bytes*capacity);
         const unsigned outs=outputBytes?outputBytes:(blocks?1024*1024:unsigned(sizeof(Minimum))*groups*capacity);
         if(ins>phys.getProperties().limits.maxStorageBufferRange||outs>phys.getProperties().limits.maxStorageBufferRange)
             throw std::length_error("storage buffer size");
         memory::Budget budget;
         budget.probe(phys,VK_API_VERSION_1_1);
-        if(budget.available(phys)<ins+outs+(32u<<20))throw std::runtime_error("VRAM pressure");
-        input.create(dev,phys,ins);
+        // Reserve optional persistent slots only when both the heap budget
+        // and the storage buffer range allow it. The original scratch layout
+        // remains valid if the optional allocation cannot be satisfied.
+        const auto available=budget.available(phys);
+        if(available<uint64_t(ins)+outs+(32u<<20))throw std::runtime_error("VRAM pressure");
+        if(residentStride&&!(ins&3u)&&!(residentStride&3u)){
+            const auto plan=memory::Budget::plan(available,phys.getProperties().limits.maxStorageBufferRange,
+                                                residentStride,ins,uint64_t(outs)+(128u<<20),16);
+            if(plan.slots){
+                try{
+                    input.create(dev,phys,plan.bytes);
+                    if(!input.local)input.release();
+                    else {
+                        residentBase=ins;
+                        residentSlots=plan.slots+1;
+                        ins=unsigned(plan.bytes);
+                    }
+                }catch(const vk::SystemError&){input.release();}
+            }
+        }
+        if(!residentSlots)input.create(dev,phys,ins);
         output.create(dev,phys,outs,true);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;

@@ -267,8 +267,9 @@ static VkcfTplScore scalarTpl(const uint16_t* src,const uint16_t* ref,unsigned s
     }
     return {best,unsigned(5*(y+2)+x+2)};
 }
-static bool tplTest(){
-    SetEnvironmentVariableA("VKCF_AV2_TPL","1");
+static bool tplTest(unsigned mode){
+    char opt[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_TPL",opt);
     void* s=vkcf_me_open(71,nullptr);
     SetEnvironmentVariableA("VKCF_AV2_TPL",nullptr);
     if(!s)return false;
@@ -293,7 +294,11 @@ static bool tplTest(){
         mv[f*n+i]=!x||!y||x+1==w/16||y+1==h/16?0x80008000u:f?0xfffe0001u:0x0001fffdu;
     }
     auto run=[&]{return vkcf_tpl_search(s,w,h,planes,2,mv.data(),result.data());};
-    ok&=run()==1;
+    ok&=run()==mode;
+    auto first=result;
+    result={};
+    ok&=run()==mode;
+    for(unsigned i=0;i<2*n;i++)ok&=result[i].err==first[i].err&&result[i].index==first[i].index;
     for(unsigned f=0;f<2;f++)for(unsigned i=0;i<n;i++){
         const auto gpu=result[f*n+i];
         if(mv[f*n+i]==0x80008000u){ok&=gpu.err==UINT32_MAX;continue;}
@@ -301,8 +306,15 @@ static bool tplTest(){
         const auto cpu=scalarTpl(src.data()+p,planes[1+f].pixels+p+(f?-2*int(stride)+1:int(stride)-3),stride);
         ok&=gpu.err==cpu.err&&gpu.index==cpu.index;
     }
+    // Recycle all three buffers under new picture numbers past the LRU capacity.
     src.fill(0);a.fill(1023);b.fill(0);
-    ok&=run()==1;
+    for(unsigned turn=1;turn<=8;turn++){
+        for(auto& plane:planes)plane.poc=turn;
+        ok&=run()==mode;
+        for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==12;
+    }
+    for(auto& plane:planes)plane.poc=9;
+    ok&=run()==mode;
     for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==12;
     planes[0].stride=w-1;
     ok&=!run();
@@ -362,7 +374,7 @@ static bool planTest(unsigned mode){
     return !vkcf_me_close(s)&&ok;
 }
 int main(){
-    if(!tplTest()){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
+    if(!tplTest(1)||!tplTest(3)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
