@@ -541,3 +541,19 @@ En `-tpl7` (directo) y `-tpl8` (auditoría), la búsqueda entera de nivel 5 util
 En tipHD96 se auditaron 765 913 búsquedas de 1 110 571, 604 065 SAD y 361 132 ganadores, sin diferencias. 345 602 búsquedas y 183 754 SAD adicionales corresponden a bloques de 32×32. Las pruebas escalares verifican el producto de sumas de 18 bits, señales extremas, índices fuera de imagen, relleno de fila y reciclaje de referencias. Pasaron el validador SPIR-V, las 12 pruebas CTest y la validación Vulkan de sincronización.
 
 Loop267 con LP 0, CRF 132, preset 5 y POOLS=2 tardó 20,714 s en CPU, 15,763 s con TPL5 y 15,743 s con TPL7. Las dos salidas híbridas son idénticas entre sí y respecto a 2.64. La cobertura aumentó del 37,85 % al 68,97 %, los envíos TPL de 33 a 89 y las transferencias de 207 a 419 MB. El tiempo de las llamadas TPL pasó de 125 a 239 ms. La diferencia de 20 ms en el total no demuestra una ventaja incremental. GPU media del dispositivo 3,35 %, pico 20 %, máximo 341 MiB. El comparador rechazó la serie (1,316×, tamaño +2,37 %, VMAF −1,952 tras mapeo a SDR, resolución reducida y una sola pasada). El intento de 4K con la política de memoria 2 no alcanzó los 12 GiB de margen elegidos para la prueba y no se inició. No se promociona el perfil.
+
+### 2.68 — Selección de candidatos con el mapa Vulkan y el coste observado
+
+La captura detail268 registró 490 129 predicciones individuales de movimiento deformado u otros modos complejos en PD1 inter. El codificador descartó 427 923 tras calcular el predictor. `-gate1` y `-gate3` prueban una reducción de candidatos basada en el mapa local de Vulkan, las capas temporales y la distorsión de una traslación de la misma clase que ya superó el filtro rápido de SVT. Se protegen el primer superviviente, el croma separado, las zonas sin datos fiables, TIP y skip. Los modos pares 2 y 4 procesan los candidatos señalados y cuentan cuántos ganan al mejor coste provisional. El comparador rechaza las auditorías y el bucle exige que cada auditoría coincida con su control.
+
+Loop268, tipHD96, preset 5, CRF 132, LP automático, POOLS=2. El modo 4 conservó el vídeo del híbrido TPL7. De 28 909 propuestas, solo 34 eran candidatos deformados, el resto pares. SVT descartó 16 227 y 3265 mejoraron el mejor coste rápido de la clase. No se alcanzó el recorte buscado sobre la deformación. Pasaron las 12 pruebas y la validación de sincronización Vulkan.
+
+| Modo | Segundos | Tamaño vs SIMD | Δ VMAF |
+| --- | ---: | ---: | ---: |
+| CPU | 23,944 | — | — |
+| TPL7 | 16,628 | +2,37 % | −1,952 |
+| Auditoría 4 | 13,487 | +2,37 % | −1,952 |
+| Gate 3 | 13,142 | +2,74 % | −1,995 |
+| Gate 1 | 13,912 | +2,44 % | −2,010 |
+
+El modo de auditoría hizo el trabajo completo y ya tardó menos que el control. La dispersión impide atribuir la ganancia al nuevo filtro. La pérdida medida sobre SDR en 1080p excedió un punto en los perfiles híbridos. Permanecen desactivados por defecto.

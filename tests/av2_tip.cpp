@@ -1,4 +1,5 @@
 #include "../codecs/av2/hooks.h"
+#include "../codecs/av2/gate.hpp"
 #include <array>
 #include <atomic>
 #include <thread>
@@ -425,7 +426,25 @@ static bool planTest(unsigned mode){
     ok&=!vkcf_plan_pd1(s,map.data(),16,16,248,0,32,64,5,1);
     return !vkcf_me_close(s)&&ok;
 }
+static bool gateTest(){
+    using vkcf::av2::gateRank;
+    std::array<uint32_t,5*4> map{};
+    map.fill(63u<<10);
+    auto vote=[&](unsigned mode,unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer=3){
+        return gateRank(mode,map.data(),5,4,x,y,w,h,layer,false);
+    };
+    if(vote(0,0,0,16,16)||vote(1,0,0,16,16,2)||vote(3,0,0,16,16,1)||
+       vote(1,64,0,8,8)||vote(1,8,1,8,8)||vote(3,0,8,64,64))return false;
+    if(vote(1,0,0,64,64)!=(8u<<8|5u)||vote(4,8,8,16,16)!=(32u<<8|6u))return false;
+    map[0]=24u<<10;
+    if(vote(1,0,0,8,8)||vote(1,8,8,8,8)!=(4u<<8|1u))return false;
+    map[0]=17u<<10;
+    if(vote(1,0,0,32,32)||!vote(3,0,0,32,32))return false;
+    map[0]=0;
+    return !vote(3,0,0,64,64)&&!gateRank(3,nullptr,4,4,0,0,64,64,5,true);
+}
 int main(){
+    if(!gateTest()){std::fprintf(stderr,"Candidate gate failed\n");return 1;}
     if(!tplTest(1)||!tplTest(3)||!tplTest(5)||!tplTest(7)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}

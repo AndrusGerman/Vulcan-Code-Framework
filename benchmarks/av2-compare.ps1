@@ -95,10 +95,18 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutTpl=$Mode -replace '-tpl[1-8]$',''
+            $withoutGate=$Mode -replace '-gate[1-4]$',''
+            $gate=[int]$row.gateMode
+            $g=$p.gate_gpu
+            if($gate -notin 0,1,3 -or $gate -ne [int]$g.mode -or
+               ($gate -and ($Mode -ne "$withoutGate-gate$gate" -or !$g.classes -or !$g.pixels -or
+                 $g.rejected -or $g.better -or [long]$row.gateWarp -ne $g.warp -or
+                 [long]$row.gatePairs -ne $g.pairs -or [long]$row.gatePixels -ne $g.pixels)) -or
+               (!$gate -and $withoutGate -ne $Mode)){throw "Invalid GPU candidate gate $base"}
+            $withoutTpl=$withoutGate -replace '-tpl[1-8]$',''
             $tpl=[int]$row.tplMode
             if($tpl -ne [int]$p.tpl_gpu.mode -or $tpl -notin 0,1,3,5,7 -or
-               ($tpl -and ($Mode -ne "$withoutTpl-tpl$tpl" -or $p.tpl_gpu.differences -or $p.tpl_gpu.checked -or
+               ($tpl -and ($withoutGate -ne "$withoutTpl-tpl$tpl" -or $p.tpl_gpu.differences -or $p.tpl_gpu.checked -or
                 $p.tpl_gpu.sad_errors -or ($tpl -eq 7 -and (!$p.tpl_gpu.wide -or !$p.tpl_gpu.wide_sad -or
                  $p.tpl_gpu.wide -gt $p.tpl_gpu.consumed -or $p.tpl_gpu.wide_sad -gt $p.tpl_gpu.wide -or
                  $p.tpl_gpu.wide_sad -gt $p.tpl_gpu.sad -or [long]$row.tplWide -ne $p.tpl_gpu.wide -or
@@ -111,7 +119,7 @@ $cases=foreach($directory in $Directories){
                 !$p.tpl_gpu.consumed -or !$p.tpl_gpu.submits -or !$p.tpl_gpu.uploaded_bytes -or
                 $p.tpl_gpu.consumed -ne [long]$row.tplUsed -or $p.tpl_gpu.fallback -ne [long]$row.tplFallback -or
                 $p.tpl_gpu.submits -ne [long]$row.tplSubmits -or $p.tpl_gpu.uploaded_bytes -ne [long]$row.tplUploads)) -or
-               (!$tpl -and $withoutTpl -ne $Mode)){throw "Invalid GPU TPL search $base"}
+               (!$tpl -and $withoutTpl -ne $withoutGate)){throw "Invalid GPU TPL search $base"}
             $withoutSplit=$withoutTpl -replace '-split[1-4]$',''
             $split=[int]$row.splitMode
             if($split -ne [int]$p.split_gpu.mode -or $split -notin 0,1,3 -or

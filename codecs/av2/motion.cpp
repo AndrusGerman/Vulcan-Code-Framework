@@ -5,6 +5,7 @@
 #include "tip-rows.hpp"
 #include "field.hpp"
 #include "recon-window.hpp"
+#include "gate.hpp"
 #include "gdf.hpp"
 #include "temporal.hpp"
 #include "open-me.hpp"
@@ -278,6 +279,12 @@ struct Session {
     bool mosaic()const{return (mode==69||mode==71)&&(localMode&1u)&&mosaicMode;}
     Counter mosaicTiles{0},mosaicWrong{0},mosaicTried{0},mosaicAccepted{0},mosaicLow{0},mosaicWeak{0};
     Counter localDropped[4]{};
+    const unsigned gateMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_GATE",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    Counter gateBlocks{0},gateWarp{0},gatePair{0},gateRejected{0},gateBetter{0},gatePixels{0};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
@@ -384,6 +391,9 @@ struct Session {
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
+        if(gateMode&&(mode==69||mode==71))j["gate_gpu"]={{"mode",gateMode},{"classes",gateBlocks.load()},
+            {"warp",gateWarp.load()},{"pairs",gatePair.load()},{"rejected",gateRejected.load()},
+            {"better",gateBetter.load()},{"pixels",gatePixels.load()}};
         if(localMode)j["local_gpu"]={{"mode",localMode},{"cells",localCells.load()},{"checked",localChecked.load()},
             {"differences",localErrors.load()},{"stable",localStable.load()},{"inter",localInter.load()},
             {"clear",localClear.load()},{"warp_skipped",localDropped[0].load()},{"intra_skipped",localDropped[1].load()},
@@ -1717,6 +1727,22 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+unsigned vkcf_gate_rank(void* opaque,const uint32_t* grid,unsigned pitch,unsigned rows,unsigned x,unsigned y,
+                        unsigned w,unsigned h,unsigned layer,unsigned last){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->gateMode||!(s->localMode&1u)||(s->mode!=69&&s->mode!=71)||s->failures)return 0;
+    return vkcf::av2::gateRank(s->gateMode,grid,pitch,rows,x,y,w,h,layer,last!=0);
+}
+void vkcf_gate_record(void* opaque,unsigned warp,unsigned pair,unsigned rejected,unsigned better,unsigned area){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->gateMode)return;
+    ++s->gateBlocks;
+    if(warp+pair){
+        s->gateWarp+=warp;s->gatePair+=pair;s->gatePixels+=uint64_t(warp+pair)*area;
+        if(rejected)s->gateRejected+=rejected;
+        if(better)s->gateBetter+=better;
+    }
 }
 void vkcf_local_record(void* opaque,unsigned kind,unsigned count){
     auto s=static_cast<Session*>(opaque);
