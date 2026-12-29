@@ -2346,3 +2346,16 @@ La relación de fps fue 2,0580× y 2,0024×. El total de 480 fotogramas por ruta
 Cada ejecución híbrida empleó 5.342 envíos y excluyó 385.153 pruebas direccionales. Las clases descartadas por margen agrupaban 669.823 candidatos generados antes de los filtros internos. El trabajo de GPU cronometrado sumó 4,46 y 4,43 segundos. La utilización global media del dispositivo fue 6,86 % y 7,50 %, con picos de 46 % y 53 % y 546 MiB máximos registrados. La decisión de modos estuvo activa unos 36 segundos en cada ejecución. Sigue siendo una ruta híbrida.
 
 Se comprobaron las huellas de los cuatro archivos. AVM decodificó las dos secuencias distintas de 240 fotogramas sin errores, con 10 bits, rango limitado, CICP 9/16/9 y MDCV correcto. La escena pasó los criterios individuales. La validación completa exige una segunda escena independiente.
+
+### Segunda escena y balance de 3.23
+
+En loop323-scene240, con idéntica configuración y orden alterno, los dos archivos de cada ruta coincidieron por SHA-256. La GPU registró 5,12 % y 6,93 % de uso medio global, picos de 55 % y 43 % y 541 MiB máximos.
+
+| Ruta | Ronda 1 | Ronda 2 | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 165,471 s | 161,967 s | 1.801.234 | 96,534 | 53,638 dB |
+| Híbrido margin7 | 92,347 s | 91,737 s | 1.879.621 | 95,556 | 52,866 dB |
+
+Las mejoras fueron +79,19 % y +76,56 %. La segunda escena quedó en +77,87 % conjunto, +4,35 % de tamaño y −0,979 VMAF. Para alcanzar el doble faltó recortar 9,61 s y 10,75 s respectivamente. La decisión de modos estuvo activa 54,27 s, unos 23,3 s como única fase activa. AVM verificó ambas salidas de 240 fotogramas sin errores, 10 bits, CICP 9/16/9 y MDCV correcto.
+
+En 960 fotogramas procesados por ruta entre ambas escenas y repeticiones, el rendimiento conjunto fue 1,8864× (+88,64 %). La validación global sigue pendiente. El método exige 2× en cada par de ejecuciones, al menos dos escenas, un máximo de +5 % de tamaño y una pérdida inferior a 1 VMAF. Cada fragmento de 240 fotogramas equivale a unos diez segundos de vídeo. Las ejecuciones de más de un minuto miden tiempo de proceso.
