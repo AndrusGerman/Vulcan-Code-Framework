@@ -53,6 +53,7 @@ $cases=foreach($directory in $Directories){
     if($ReferenceCrf -ge 0 -and ($ref.Count -ne $cpu.Count -or [int]$cpu[0].crf -eq $ReferenceCrf)){
         throw "Missing distinct CPU reference at CRF $ReferenceCrf in $dir"
     }
+    $geometry=$null
     $quality=@{}
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
@@ -64,12 +65,21 @@ $cases=foreach($directory in $Directories){
         $base="$dir/$($row.round)-$($row.mode)"
         if((Get-FileHash -LiteralPath "$base.ivf").Hash -ne $row.sha256){throw "Changed file $base"}
         if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
+        # Check the encoded AV02 stream. VMAF may be measured after scaling.
+        [byte[]]$head=Get-Content -LiteralPath "$base.ivf" -AsByteStream -TotalCount 16
+        if($head.Length -ne 16 -or [Text.Encoding]::ASCII.GetString($head,0,4) -ne 'DKIF' -or
+           [Text.Encoding]::ASCII.GetString($head,8,4) -ne 'AV02'){throw "Invalid AV2 header $base"}
+        $dimensions="$([BitConverter]::ToUInt16($head,12))x$([BitConverter]::ToUInt16($head,14))"
+        if($geometry -and $geometry -ne $dimensions){throw "Changed picture dimensions in $dir"}
+        $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         $physical=$p.pools.recon
         if([int]$row.poolPolicy -ne [int]$p.pools.policy -or
            [int]$row.poolLazy -ne [int]$physical.deferred -or [int]$row.poolLive -ne [int]$physical.allocated -or
            [int]$row.poolReuse -ne [int]$physical.reused -or $physical.failed -or
-           ($p.pools.policy -eq 2 -and (!$physical.deferred -or $physical.deferred -ne $p.pools.references.count -or
+           ($row.PSObject.Properties['poolChildren'] -and [int]$row.poolChildren -ne [int]$p.pools.children.count) -or
+           ($p.pools.policy -eq 3 -and ($p.pools.children.count -ne 2 -or $p.pools.encdec.count -ne 2)) -or
+           ($p.pools.policy -in 2,3 -and (!$physical.deferred -or $physical.deferred -ne $p.pools.references.count -or
             !$physical.allocated -or $physical.allocated -gt $physical.deferred)) -or
            [int]$row.poolRemoved -ne [int]$p.pools.removed.count -or
            [int]$row.poolParents -ne [int]$p.pools.parents.count -or
@@ -279,7 +289,8 @@ $cases=foreach($directory in $Directories){
         pooledSpeedup=$simdTime.Sum/$hybridTime.Sum;bestVsBest=$simdTime.Minimum/$hybridTime.Minimum
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
-        passed=$stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        geometry=$geometry;poolPolicy=[int]$cpu[0].poolPolicy
+        passed=$geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

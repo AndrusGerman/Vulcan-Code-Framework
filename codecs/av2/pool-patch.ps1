@@ -8,13 +8,20 @@ Update-Source $enc '#include "svt_log.h"' @'
 Update-Source $enc '    const uint32_t n_extra_mg = (lp <= PARALLEL_LEVEL_3 || is_low_delay) ? 0 : 1;' @'
     // Retain SVT's calculated minima, including delayed-I and EOS slots.
     // Only the extra buffered mini-GOP is optional. Worker counts, lookahead,
-    // reference plan and the number of concurrent coding pictures stay native.
+    // reference plan stay native. Policy 3 also limits concurrent pictures.
     const bool compact = !is_low_delay && num_views==1 && !overlay && !scs->allintra &&
         !scs->static_config.avif && scs->static_config.pass==0 &&
         scs->static_config.rate_control_mode==SVT_AV2_RC_MODE_CQP_OR_CRF &&
         lp>PARALLEL_LEVEL_3 && mg_size>=8 && vkcf_compact_pools(scs->static_config.vkcf_session);
     const uint32_t n_extra_mg = (compact || lp <= PARALLEL_LEVEL_3 || is_low_delay) ? 0 : 1;
     vkcf_pool_sample(scs->static_config.vkcf_session,0,compact ? (1+mg_size) : 0);
+'@
+# Diagnostic only. Apply the normal two-picture SVT capacity before
+# computing dependent FIFO lengths and worker limits. Do not change LP,
+# the number of lookahead groups, the reference plan or GOP structure.
+Update-Source $enc '        scs->picture_control_set_pool_init_count_child = scs->enc_dec_pool_init_count = clamp(4, min_child, max_child);' @'
+        const unsigned concurrent=compact && vkcf_compact_pools(scs->static_config.vkcf_session)==3 ? 2u : 4u;
+        scs->picture_control_set_pool_init_count_child = scs->enc_dec_pool_init_count = clamp(concurrent, min_child, max_child);
 '@
 # Sample private commit before each pool and at the end of initialization.
 $probes=@(
@@ -53,7 +60,7 @@ static void vkcf_pending_dctor(Ptr p) { (void)p; }
 
 SvtErrorType vkcf_prepare_svt_ref(ReferenceObject* obj, void* session) {
     if (obj->dctor != vkcf_pending_dctor) {
-        if (vkcf_compact_pools(session)==2) vkcf_pool_ref(session,2);
+        if (vkcf_compact_pools(session)>=2) vkcf_pool_ref(session,2);
         return SVT_ErrorNone;
     }
     VkcfPendingReference* pending=(VkcfPendingReference*)obj;
@@ -66,7 +73,7 @@ SvtErrorType vkcf_prepare_svt_ref(ReferenceObject* obj, void* session) {
 SvtErrorType svt_reference_object_creator(Ptr* object_dbl_ptr, Ptr object_init_data_ptr) {
     const ReferenceObjectDescInitData* init=(const ReferenceObjectDescInitData*)object_init_data_ptr;
     const SvtAv2EncConfiguration* cfg=init->static_config;
-    if (cfg && vkcf_compact_pools(cfg->vkcf_session)==2 &&
+    if (cfg && vkcf_compact_pools(cfg->vkcf_session)>=2 &&
         cfg->encoder_bit_depth==SVT_TEN_BIT && cfg->num_views==1 && cfg->resize_mode==RESIZE_NONE &&
         cfg->level_of_parallelism!=1 && cfg->pass==0 && !cfg->avif && !cfg->enable_overlays &&
         cfg->pred_structure!=LOW_DELAY && cfg->rate_control_mode==SVT_AV2_RC_MODE_CQP_OR_CRF) {

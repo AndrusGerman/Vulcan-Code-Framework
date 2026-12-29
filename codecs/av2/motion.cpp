@@ -64,7 +64,7 @@ struct alignas(64) CandidateProfile {
 struct Session {
     const unsigned compactPools=[](){
         char b[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='2'?unsigned(b[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
     }();
     unsigned poolRefs[4]{};
     struct Pool { unsigned count=0; uint64_t commit=0; };

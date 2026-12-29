@@ -557,3 +557,11 @@ Loop268, tipHD96, preset 5, CRF 132, LP automático, POOLS=2. El modo 4 conserv�
 | Gate 1 | 13,912 | +2,44 % | −2,010 |
 
 El modo de auditoría hizo el trabajo completo y ya tardó menos que el control. La dispersión impide atribuir la ganancia al nuevo filtro. La pérdida medida sobre SDR en 1080p excedió un punto en los perfiles híbridos. Permanecen desactivados por defecto.
+
+## 2.69 — Memoria de dos imágenes simultáneas y control de resolución
+
+VKCF_AV2_POOLS=3 es un diagnóstico opcional de memoria. Aplica la política 2 y permite dos imágenes simultáneas en el bucle cerrado antes de dimensionar colas y trabajadores. La opción -TwoPictures de av2-pools.ps1 exige cuatro imágenes en el control, dos en el ensayo y vídeo idéntico. El verificador habitual rechaza este cambio de concurrencia. av2-compare.ps1 lee las dimensiones de cada cabecera DKIF AV02, exige que coincidan y limita la aceptación a 3840×2160, LP automático y políticas 0 a 2.
+
+Con tipHD96, 1920×1088 a 10 bits, preset 5, CRF 132, LP 0, se mantuvieron los hashes de CPU y de TPL7 frente a sus respectivos controles. El pico de memoria comprometida del proceso de CPU bajó de 3895,4 a 2053,6 MiB. El híbrido usó 2480,6 MiB, materializó 10 de 42 referencias y reutilizó 54 veces las ya preparadas. Estas cifras son de memoria del proceso, no de VRAM. La prueba de dos imágenes queda excluida del objetivo de rendimiento.
+
+En la serie de calidad con política 2, desactivar el ajuste de bits llevó el exceso de tamaño al 6,20 % con pérdida media de 1,274 VMAF. Con budget5, el tamaño subió un 3,32 % y la pérdida fue de 1,746. En la capa 5 la pérdida media pasó de 2,83 con budget1 a 1,35 sin ajuste. Aun igualando el cuantizador de esa capa queda una diferencia que investigar. Mediciones tras convertir a SDR 1080p sobre la muestra reducida.
