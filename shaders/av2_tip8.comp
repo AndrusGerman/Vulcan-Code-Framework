@@ -1,0 +1,88 @@
+#version 450
+// Search on the two reconstructed TIP planes. A group owns one 8x8
+// projection, including the two-pixel halo and symmetric motion range.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint src[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uint outData[];};
+layout(push_constant) uniform Params {uint base,w,h,motion,dest;} p;
+shared int value[512];
+shared uint part[64];
+shared uint early,choice,central;
+
+int sample10(uint base,ivec2 xy){
+    uint i=uint(xy.y)*p.w+uint(xy.x);
+    return int(src[base+i/2]>>((i&1u)*16))&1023;
+}
+int projected(uint base,ivec2 origin,ivec2 f,ivec2 xy){
+    // The bilinear filter samples two taps on each axis. Extend the
+    // source before filtering, independently for each tap.
+    ivec2 a=origin+max(xy,ivec2(-3)),b=origin+min(xy+1,ivec2(11));
+    int lo=sample10(base,a)*(8-f.x)+sample10(base,ivec2(b.x,a.y))*f.x;
+    int hi=sample10(base,ivec2(a.x,b.y))*(8-f.x)+sample10(base,b)*f.x;
+    return (lo*(8-f.y)+hi*f.y+32)>>6;
+}
+void main(){
+    uint i=gl_LocalInvocationIndex;
+    uint id=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    for(uint r=0;r<2;r++){
+        int m=int(src[p.motion+2*id+r]);
+        ivec2 mv=ivec2(bitfieldExtract(m,0,16),bitfieldExtract(m,16,16));
+        ivec2 origin=ivec2(gl_WorkGroupID.xy)*8+(mv>>3);
+        if(any(lessThan(origin,ivec2(4)))||any(greaterThan(origin+12,ivec2(p.w,p.h)))){
+            if(i==0)outData[p.dest+id]=0xffffffffu;
+            return;
+        }
+        uint base=p.base+r*(p.w*p.h/2u);
+        for(uint k=i;k<256;k+=64){
+            ivec2 xy=ivec2(k%16,k/16)-4;
+            value[r*256+k]=projected(base,origin,mv&7,xy);
+        }
+    }
+    barrier();
+    if(i<12){
+        uint sum=0;
+        for(uint k=34+i;k<226;k+=32)sum+=uint(abs(value[k]-value[256+k]));
+        part[i]=sum;
+    }
+    barrier();
+    if(i==0){
+        uint total=0;
+        for(uint j=0;j<12;j++)total+=part[j];
+        uint sad=total>>2;
+        central=sad-(sad>>3);
+        early=uint(central<288u);
+        choice=12;
+    }
+    barrier();
+    if(early==0u){
+        if(i<48){
+            int j=int(i/2);
+            if(j>=12)j++;
+            int d=(j/5-2)*16+j%5-2;
+            uint sum=0;
+            for(int y=0;y<6;y++)for(int x=int(i&1u);x<12;x+=2){
+                int k=34+y*32+x;
+                sum+=uint(abs(value[k+d]-value[256+k-d]));
+            }
+            part[i]=sum;
+        }
+        barrier();
+        if(i==0){
+            uint best=central;
+            for(uint j=0;j<24;j++){
+                uint sad=(part[2*j]+part[2*j+1])>>2;
+                if(sad<best){best=sad;choice=j+uint(j>=12);}
+            }
+        }
+        barrier();
+    }
+    int delta=(int(choice/5)-2)*16+int(choice%5)-2;
+    int k=68+int(i/8)*16+int(i%8);
+    part[i]=uint(abs(value[k+delta]-value[256+k-delta]));
+    barrier();
+    for(uint stride=32;stride>0;stride>>=1){
+        if(i<stride)part[i]+=part[i+stride];
+        barrier();
+    }
+    if(i==0)outData[p.dest+id]=choice|(early<<5)|((part[0]>>2)<<6);
+}

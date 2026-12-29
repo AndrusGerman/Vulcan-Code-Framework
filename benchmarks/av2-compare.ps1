@@ -80,14 +80,29 @@ $cases=foreach($directory in $Directories){
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $tip8=[int]$row.tip8Mode
+        Assert-Av2Tip8 $p $tip8
+        $withoutTip8=$row.mode -replace '-tip8x[12]$',''
+        if($tip8){
+            $peer=@($allRows|Where-Object {$_.mode -eq $withoutTip8 -and $_.round -eq $row.round})
+            $tx8=[BitConverter]::ToUInt16($head,12)/8
+            $ty8=[BitConverter]::ToUInt16($head,14)/8
+            if($row.mode -ne "$withoutTip8-tip8x$tip8" -or $peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
+               $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits -or
+               $tx8%1 -or $ty8%1 -or $p.tip8_gpu.tiles -ne $tx8*$ty8*$p.tip8_gpu.frames -or
+               [long]$row.tip8Eligible -ne $p.tip8_gpu.eligible -or [long]$row.tip8Frames -ne $p.tip8_gpu.frames -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutTip8.ivf").Hash -ne $row.sha256){
+                throw "Inconsistent TIP8 control $base"
+            }
+        }elseif($withoutTip8 -ne $row.mode -or [long]$row.tip8Eligible -or [long]$row.tip8Frames){throw "Invalid TIP8 label $base"}
         $rmv=[int]$row.rmvMode
         Assert-Av2Rmv $p $rmv
-        $withoutRmv=$row.mode -replace '-rmv[1-4]$',''
+        $withoutRmv=$withoutTip8 -replace '-rmv[1-4]$',''
         if($rmv){
             $rx=[BitConverter]::ToUInt16($head,12)/16-2
             $ry=[BitConverter]::ToUInt16($head,14)/16-2
             $peer=@($allRows|Where-Object {$_.mode -eq $withoutRmv -and $_.round -eq $row.round})
-            if($row.mode -ne "$withoutRmv-rmv$rmv" -or $peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
+            if($withoutTip8 -ne "$withoutRmv-rmv$rmv" -or $peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
                $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits -or
                $rx -lt 1 -or $ry -lt 1 -or $rx%1 -or $ry%1 -or
                $p.refinemv_gpu.tiles -ne $rx*$ry*$p.refinemv_gpu.frames -or
@@ -97,7 +112,7 @@ $cases=foreach($directory in $Directories){
                (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutRmv.ivf").Hash -ne $row.sha256){
                 throw "Inconsistent refinement control $base"
             }
-        }elseif($withoutRmv -ne $row.mode -or [long]$row.rmvMatches){throw "Invalid refinement label $base"}
+        }elseif($withoutRmv -ne $withoutTip8 -or [long]$row.rmvMatches){throw "Invalid refinement label $base"}
         $rank=[int]$row.rankMode
         Assert-Av2Rank $p $rank
         if($rank){
@@ -391,7 +406,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

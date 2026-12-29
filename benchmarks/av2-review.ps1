@@ -54,6 +54,18 @@ function Assert-Av2Tx($Profile,[int]$Mode){
     }
     if(!$t.strict.calls -and !$t.matched.calls){throw 'No GPU transform recommendations consumed'}
 }
+function Assert-Av2Tip8($Profile,[int]$Mode){
+    $r=$Profile.tip8_gpu
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2){throw 'TIP8 mode mismatch'}
+    if(!$Mode){return}
+    foreach($key in 'mode','frames','tiles','queries','eligible','errors','changed','edges','early','moving','fractional','avoided'){
+        if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){throw 'Invalid TIP8 counters'}
+    }
+    if(!$r.frames -or $r.frames -gt $Profile.tip_moments.frames -or !$Profile.tip_rows.workers -or
+       !$r.eligible -or $r.errors -or $r.queries -gt $r.tiles -or $r.queries -ne $r.eligible+$r.edges+$r.changed -or
+       $r.early+$r.moving -gt $r.eligible -or $r.fractional -gt $r.eligible -or
+       $r.avoided -ne (($Mode%2)*$r.eligible)){throw 'TIP8 coverage or predictor mismatch'}
+}
 function Assert-Av2Rmv($Profile,[int]$Mode){
     $r=$Profile.refinemv_gpu
     if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2,3,4){throw 'Refinement mode mismatch'}

@@ -79,6 +79,16 @@ VKCF_ME void vkcf_tpl_sad_count(void*,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_tip_moments(void*);
 VKCF_ME unsigned vkcf_rd_distortion(void*);
 VKCF_ME void vkcf_rd_record(void*,unsigned,unsigned,unsigned,unsigned);
+typedef struct VkcfTip8 {
+    uint32_t *mv,*result;
+    const uint16_t* ref[2];
+    unsigned stride[2],w,h,mode,capacity;
+    unsigned queries,eligible,early,moving,fractional,off_grid,changed,errors;
+} VkcfTip8;
+VKCF_ME unsigned vkcf_tip8_policy(void*);
+VKCF_ME void vkcf_tip8_record(void*,const VkcfTip8*);
+VKCF_ME int vkcf_tip_predict(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
+                             const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned,unsigned,VkcfTip8*);
 VKCF_ME int vkcf_tip_extended(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
                               const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned,unsigned);
 VKCF_ME int vkcf_tip_map(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,

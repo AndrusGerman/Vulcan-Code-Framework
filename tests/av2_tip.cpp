@@ -188,6 +188,77 @@ static bool mosaicTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
     return !vkcf_me_close(s)&&ok;
 }
+static bool projectedTest(){
+    SetEnvironmentVariableA("VKCF_AV2_TIP","2");
+    SetEnvironmentVariableA("VKCF_AV2_TIP8","2");
+    SetEnvironmentVariableA("VKCF_AV2_ROWS","2");
+    auto s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_TIP8",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_ROWS",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_TIP",nullptr);
+    if(!s)return false;
+    constexpr int w=128,h=128,p=w+9,n=w*h/64;
+    std::array<uint8_t,w*h> data{};
+    std::array<uint32_t,2*n> field{},mv{};
+    std::array<uint32_t,n+1> result{};
+    std::array<uint16_t,p*h> src{},a{},b{};
+    VkcfTip8 t{};
+    t.mv=mv.data();t.result=result.data();t.capacity=n-1;
+    bool ok=vkcf_tip8_policy(s)==2&&vkcf_av2_field(s,data.data(),w,w,h,0,field.data(),field.size())==26;
+    auto run=[&]{
+        vkcf_tip_predict(s,w,h,src.data(),p,a.data(),p,b.data(),p,mv.data(),1,nullptr,0,0,0,&t);
+    };
+    result.fill(0xabcdu);
+    run();
+    ok&=!t.mode&&result[0]==0xabcdu;
+    t.capacity=n;
+    for(int pattern=0;pattern<4;pattern++){
+        for(int i=0;i<p*h;i++){
+            a[i]=pattern==0?0:((i*1231u)^(i>>1))&1023u;
+            b[i]=pattern==0?0:pattern==1?1023:((i*2731u)^(i>>3))&1023u;
+        }
+        if(pattern==3)for(int i=2*p+2;i<p*h;i++)b[i]=a[i-2*p-2];
+        for(int i=0;i<2*n;i++)mv[i]=pattern==2?
+            uint16_t(i*7%43-21)|(uint32_t(uint16_t(i*23%65-32))<<16):0;
+        mv[1]=0x80007fff;
+        run();
+        ok&=t.mode==2&&t.w==w&&t.h==h&&t.ref[0]==a.data()&&t.ref[1]==b.data()&&result.back()==0xabcdu;
+        for(int id=0;id<n;id++){
+            int tile[2][16][16]={};
+            bool valid=true;
+            for(int r=0;r<2;r++){
+                int dx=int16_t(mv[id*2+r]),dy=int16_t(mv[id*2+r]>>16);
+                int x=(id%(w/8))*8+(dx>>3),y=(id/(w/8))*8+(dy>>3);
+                if(x<4||y<4||x+12>w||y+12>h){valid=false;break;}
+                auto& ref=r?b:a;
+                for(int j=0;j<16;j++)for(int i=0;i<16;i++){
+                    int sum=0;
+                    for(int u=0;u<2;u++)for(int v=0;v<2;v++){
+                        int sx=x+std::clamp(i+u-4,-3,11),sy=y+std::clamp(j+v-4,-3,11);
+                        sum+=ref[sy*p+sx]*(u?(dx&7):8-(dx&7))*(v?(dy&7):8-(dy&7));
+                    }
+                    tile[r][j][i]=(sum+32)/64;
+                }
+            }
+            if(!valid){ok&=result[id]==UINT32_MAX;continue;}
+            auto score=[&](int k,int halo,int step){
+                int sum=0,dx=k%5-2,dy=k/5-2;
+                for(int y=4-halo;y<12+halo;y+=step)for(int x=4-halo;x<12+halo;x++)
+                    sum+=std::abs(tile[0][y+dy][x+dx]-tile[1][y-dy][x-dx]);
+                return sum/4;
+            };
+            int winner=12,best=score(12,2,2);
+            best-=best/8;
+            bool early=best<288;
+            if(!early)for(int k=0;k<25;k++){
+                int cost=score(k,2,2);
+                if(cost<best){best=cost;winner=k;}
+            }
+            ok&=result[id]==unsigned(winner+32*early+64*score(winner,0,1));
+        }
+    }
+    return !vkcf_me_close(s)&&ok;
+}
 static bool rmvTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_TIP","3");
     SetEnvironmentVariableA("VKCF_AV2_RECON","1");
@@ -520,6 +591,7 @@ int main(){
     if(!tplTest(1)||!tplTest(3)||!tplTest(5)||!tplTest(7)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
+    if(!projectedTest()){std::fprintf(stderr,"TIP8 projection failure\n");return 1;}
     if(!rmvTest(1)||!rmvTest(2)||!rmvTest(3)||!rmvTest(4)){std::fprintf(stderr,"GPU refineMV failed\n");return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}

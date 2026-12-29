@@ -31,6 +31,8 @@ glslc --target-env=vulkan1.1 -O -mfmt=c av2_tpl32.comp -o av2_tpl32.inc
 if($LASTEXITCODE){throw 'GLSL AV2 TPL 32x32'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_tip.comp -o av2_tip.inc
 if($LASTEXITCODE){throw 'GLSL AV2 TIP'}
+glslc --target-env=vulkan1.1 -O -mfmt=c av2_tip8.comp -o av2_tip8.inc
+if($LASTEXITCODE){throw 'GLSL AV2 TIP8'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_refinemv.comp -o av2_refinemv.inc
 if($LASTEXITCODE){throw 'GLSL AV2 refineMV'}
 glslc --target-env=vulkan1.1 -O -mfmt=c av2_joint.comp -o av2_joint.inc

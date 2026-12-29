@@ -955,3 +955,31 @@ Los vídeos de TPL7, RMV4 y RMV3 son idénticos por SHA-256. El control CPU y la
 El tiempo de GPU acumulado en TIP pasó de 301,80 a 421,13 ms entre TPL7 y RMV3. El uso medio del dispositivo fue 4,50 % con un pico de 65 % en las 102 muestras de TPL7 y 4,12 % con un pico de 35 % en las 110 de RMV3. Ambas alcanzaron 446 MiB de memoria en la telemetría. Se pudieron leer 32 de 92 muestras del control CPU, todas al 0 %.
 
 RMV3 tardó un 4,81 % más que TPL7 en esta ronda y permanece desactivado de serie. El criterio de 2× sostenido sigue pendiente. Antes de ampliar las tablas conviene cubrir la predicción de 8×8 de TIP con los vectores proyectados del fotograma y medir su uso real. Las tablas de 16×16 con movimiento nulo solo sirven a una pequeña parte de las consultas.
+
+
+## 2.85. Refinamiento de proyecciones TIP de 8×8
+
+La ruta de 10 bits calcula en Vulkan las 25 posiciones de búsqueda simétrica que usa SVT para las dos referencias reconstruidas de TIP. Cada grupo de 64 invocaciones interpola las dos ventanas a precisión de octavo de píxel y aplica la salida por coste central. Si hace falta, evalúa los 24 desplazamientos restantes en el orden de desempate de SVT. Guarda un entero de 32 bits por bloque con el índice ganador, el indicador de salida anticipada y el SAD de 8×8 requerido por el flujo óptico. El shader comparte referencias, vectores, envío y espera con el cálculo TIP ya existente.
+
+VKCF_AV2_TIP8 queda desactivado por defecto. Requiere la ruta de filas TIP. El sufijo -tip8x2 contrasta los dos vectores, la salida por coste central y el SAD con el resultado nativo de cada bloque compatible. El sufijo -tip8x1 sustituye la búsqueda y deja al codificador la construcción de la predicción ganadora cuando el flujo óptico necesita muestras. Los trabajadores consultan los datos solo mientras dura su tarea de filas. Verifican que se mantienen las referencias y los dos vectores después de completar el campo de movimiento. Cuando cambia la proyección, falta margen en los bordes o hay escalado, se conserva el cálculo nativo.
+
+La prueba av2_tip_test compara con un cálculo escalar 1024 regiones con filas no contiguas, desplazamientos positivos y negativos, bordes y distintas texturas. También rechaza una tabla de resultados demasiado pequeña. tests/av2_tip8.ps1 comprueba los contadores y benchmarks/av2-refinemv.ps1 -Tip8 compara los tres archivos y los perfiles de cobertura. El banco rechaza una ruta que cambie el vídeo del control híbrido de la misma ronda.
+
+
+### Resultados de la versión 2.85 en la RTX 5070 Laptop
+
+Una ronda de 96 imágenes de Shang-Chi en 3840×2160 HDR10, preset 5, CRF 132 y LP automático. Se mantuvo el modo de ahorro de energía. Las pruebas se ejecutaron en serie con CDEF en grupos de 15 filas. El tiempo incluye la lectura, la codificación y el vaciado del codificador. El VMAF se midió después de convertir a SDR de 1080p.
+
+| Ruta | Tiempo (s) | fps | Rendimiento frente a CPU | Bytes | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 86,867 | 1,105 | Referencia | 1 047 377 | 97,206 |
+| Híbrido TPL7 | 53,992 | 1,778 | +60,89 % | 1 073 228 | 96,644 |
+| Híbrido TPL7 con TIP8 | 54,522 | 1,761 | +59,32 % | 1 073 228 | 96,644 |
+
+El vídeo de TPL7, la auditoría y la ejecución de TIP8 tienen el mismo SHA-256. Tanto el control CPU como el vídeo híbrido coinciden con los archivos 4K de la versión 2.82 decodificados sin errores y verificados con señalización HDR10. El archivo híbrido ocupa un 2,47 % más que el de CPU y pierde 0,562 puntos VMAF.
+
+Vulkan preparó 6 868 800 grupos de 8×8 en 53 fotogramas. SVT consultó 5 702 400 bloques. Hubo 1 337 443 cambios de proyección o referencia y 88 924 descartes por límites o geometría. La CPU pudo omitir la búsqueda de 4 276 033 bloques (74,99 %), entre ellos 2 943 919 con desplazamiento fraccionario. En la auditoría no se encontró ninguna diferencia. Se resolvieron 3 381 714 bloques en el centro y 280 792 eligieron otro vector. Pasaron las 15 pruebas CTest, la validación de sincronización Khronos y las pruebas de contadores.
+
+El trabajo de TIP en GPU subió de 299 a 483 ms y el de construcción por filas de 1984 a 2182 ms. En TIP8 se registraron 106 muestras del dispositivo, con una media de 4,40 %, pico de 37 % y 446 MiB de memoria máxima registrada. En TPL7 fueron 104 muestras, 5,20 %, 42 % y 446 MiB. Del control CPU solo se leyeron 32 de 93 muestras, todas al 0 %.
+
+TIP8 tardó un 0,98 % más que TPL7 en esta ronda. Falta repetir la medición antes de atribuir una diferencia tan pequeña al algoritmo. Se mantiene desactivado de serie. Para alcanzar 2× en este fragmento haría falta bajar a 43,43 s. La evaluación sostenida requiere además dos rondas por escena y varias escenas. Queda por medir el coste de volver a interpolar al ganador para el flujo óptico y reducir el trabajo de la segunda pasada de decisión de modos, donde SVT generó más de nueve millones de propuestas inter e intra en imágenes inter.
