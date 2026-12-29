@@ -13,6 +13,13 @@ typedef void (*vkcf_sad_cpu)(uint8_t*,uint32_t,uint8_t*,uint32_t,uint32_t,uint32
 VKCF_ME void* vkcf_me_open(int mode, const char* report);
 VKCF_ME int vkcf_me_close(void*);
 VKCF_ME int vkcf_cdef_enabled(void*);
+typedef struct VkcfJoint {
+    uint64_t costs[8];
+    int y[8][8],uv[8][8];
+} VkcfJoint;
+VKCF_ME int vkcf_joint(void*,unsigned,unsigned,const uint64_t*,const uint64_t*,
+                       const int*,const int*,const int*,VkcfJoint*);
+VKCF_ME void vkcf_joint_compare(void*,unsigned);
 typedef struct VkcfCdefUv {
     const uint16_t *u,*u_src,*v,*v_src;
     unsigned mask;

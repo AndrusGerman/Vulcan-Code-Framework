@@ -37,7 +37,7 @@ $cases=foreach($directory in $Directories){
     if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Different frame counts'}
     $quality=@{}
     foreach($row in $rows){
-        $current="$($row.crf)/$($row.lp)"
+        $current="$($row.crf)/$($row.lp)/$([int]$row.jointMode)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -46,6 +46,8 @@ $cases=foreach($directory in $Directories){
         if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         if($p.failures -or $p.mismatches -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
+        if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
+           $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}
         if($row.mode -eq 'cpu'){
             if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
         }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}

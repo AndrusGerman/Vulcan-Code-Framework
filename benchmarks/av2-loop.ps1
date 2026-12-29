@@ -94,13 +94,20 @@ for($round=0;$round -lt $Rounds;$round++){
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne [int]$p.gdf.compute.calls -or
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
-               $t.cdef.samples -ne [int]$p.cdef_gpu.compute.calls -or $t.center.samples -ne [int]$p.center_gpu.compute.calls){
+               $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
             }
         }
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
+        $joint=$p.joint_gpu
+        if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_JOINT -in '1','2'){
+            if(!$joint.compute.calls -or $joint.differences -or $joint.mode -ne [int]$env:VKCF_AV2_JOINT -or
+               ($joint.mode -eq 2 -and $joint.checked -ne 8*$joint.compute.calls)){
+                throw "Missing joint CDEF decisions or audit mismatch $prefix"
+            }
+        }
         if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','precision-cdef','precision-luma','precision-yuv','flujo-yuv','ranking','ranking-flujo','anclas','anclas-flujo','afin','afin-flujo','afin-rapido','auditar-afin','dual','auditar-dual','dual-flujo','criba','auditar-criba','criba-flujo','centro','auditar-centro','medio','auditar-medio' -and (!$p.cdef_gpu.used -or $p.cdef_gpu.errors)){
             throw "Missing CDEF directions $prefix"
         }
@@ -254,7 +261,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -285,6 +292,7 @@ for($round=0;$round -lt $Rounds;$round++){
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
+            jointMode=[int]$joint.mode;jointCalls=[int]$joint.compute.calls;jointMs=$joint.compute.ms;jointPairs=$joint.pairs;jointBlocks=$joint.blocks;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;

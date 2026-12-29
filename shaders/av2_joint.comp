@@ -1,0 +1,73 @@
+#version 450
+// Whole-frame CDEF greedy search. One group per (option count, Y/UV pair).
+// 8 independent histories, 1..8 greedy additions then 4*N rotations.
+// No shaderInt64 requirement. The host verifies that per-block sums fit.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint mse[];};
+layout(set=0,binding=1,std430) buffer Output {uint result[];};
+layout(push_constant) uniform Params {uint start,blocks,ny,nuv,stepIndex,selectBest;} p;
+shared uvec2 totals[128];
+shared uint ids[128];
+shared uvec2 previous[8];
+
+uvec2 addCost(uvec2 a,uvec2 b){
+    uint low=a.x+b.x;
+    return uvec2(low,a.y+b.y+uint(low<a.x));
+}
+uvec2 columns(uint pair){
+    return uvec2(pair/p.nuv,p.ny+pair%p.nuv)*p.blocks+uvec2(p.start);
+}
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    uint slot=gl_WorkGroupID.y+p.stepIndex/5u;
+    uint n=slot+1u;
+    uint base=slot*10u;
+    uint tmp=80u+slot*256u;
+    uint step=p.stepIndex;
+    uint used=min(step,n-1u);
+    if(p.selectBest==0u){
+        uint pair=gl_WorkGroupID.x;
+        if(lane<used)previous[lane]=columns(result[base+lane+uint(step>=n)]);
+        barrier();
+        uvec2 pos=columns(pair);
+        uvec2 acc=uvec2(0);
+        for(uint b=lane;b<p.blocks;b+=128u){
+            uint cost=mse[pos.x+b]+mse[pos.y+b];
+            for(uint j=0u;j<used;++j){
+                uvec2 old=previous[j]+uvec2(b);
+                cost=min(cost,mse[old.x]+mse[old.y]);
+            }
+            acc=addCost(acc,uvec2(cost,0));
+        }
+        totals[lane]=acc;
+        barrier();
+        for(uint d=64u;d!=0u;d>>=1u){
+            if(lane<d)totals[lane]=addCost(totals[lane],totals[lane+d]);
+            barrier();
+        }
+        if(lane==0u){
+            result[tmp+pair*2u]=totals[0].x;
+            result[tmp+pair*2u+1u]=totals[0].y;
+        }
+    }else{
+        totals[lane]=lane<p.ny*p.nuv?uvec2(result[tmp+2u*lane],result[tmp+2u*lane+1u]):uvec2(0xffffffffu);
+        ids[lane]=lane;
+        barrier();
+        for(uint d=64u;d!=0u;d>>=1u){
+            if(lane<d){
+                uvec2 a=totals[lane],b=totals[lane+d];
+                if(b.y<a.y||(b.y==a.y&&(b.x<a.x||(b.x==a.x&&ids[lane+d]<ids[lane])))){
+                    totals[lane]=b;
+                    ids[lane]=ids[lane+d];
+                }
+            }
+            barrier();
+        }
+        if(lane==0u){
+            if(step>=n)for(uint j=0u;j<used;j++)result[base+j]=result[base+j+1u];
+            result[base+used]=ids[0];
+            result[base+8u]=totals[0].x;
+            result[base+9u]=totals[0].y;
+        }
+    }
+}
