@@ -210,8 +210,9 @@ struct Session {
     Counter momentMaps{0},momentTiles{0};
     const unsigned rmvMode=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_RMV",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_RMV",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
+    Counter rmvEarly{0},rmvProbes{0},rmvCentres{0},rmvForced{0};
     Counter rmvMaps{0},rmvTiles{0},rmvQueries{0},rmvAligned{0},rmvPairs{0},rmvMatches{0},rmvReversed{0},rmvErrors{0};
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
@@ -482,7 +483,9 @@ struct Session {
         if(rmvMode&&(mode==69||mode==71))j["refinemv_gpu"]={{"mode",rmvMode},{"frames",rmvMaps.load()},
             {"tiles",rmvTiles.load()},{"queries",rmvQueries.load()},{"aligned",rmvAligned.load()},
             {"pairs",rmvPairs.load()},{"matches",rmvMatches.load()},{"reversed",rmvReversed.load()},
-            {"errors",rmvErrors.load()},{"avoided",rmvMode==1?rmvMatches.load():0}};
+            {"early_tiles",rmvEarly.load()},{"probes",rmvProbes.load()},{"centres",rmvCentres.load()},
+            {"forced",rmvForced.load()},{"windows_avoided",rmvMode==3?2*rmvCentres.load():0},
+            {"errors",rmvErrors.load()},{"avoided",(rmvMode&1u)?rmvMatches.load():0}};
         if(momentsMode&& (mode==69||mode==71))j["tip_moments"]={{"mode",momentsMode},
             {"frames",momentMaps.load()},{"tiles",momentTiles.load()},{"bytes",momentTiles.load()*16}};
         if((mode>=62&&mode<=64)||(momentsMode&&(mode==69||mode==71)))j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
@@ -1142,13 +1145,16 @@ unsigned vkcf_rmv_policy(void* opaque){
 }
 void vkcf_rmv_record(void* opaque,const VkcfRmvView* v){
     auto s=static_cast<Session*>(opaque);
-    if(!s||!v||!v->queries)return;
-    s->rmvQueries+=v->queries;
+    if(!s||!v||(!v->queries&&!v->probes))return;
+    if(v->probes)s->rmvProbes+=v->probes;
+    if(v->centres)s->rmvCentres+=v->centres;
+    if(v->forced)s->rmvForced+=v->forced;
+    if(v->queries)s->rmvQueries+=v->queries;
     if(v->aligned)s->rmvAligned+=v->aligned;
     if(v->pairs)s->rmvPairs+=v->pairs;
     if(v->matched)s->rmvMatches+=v->matched;
     if(v->reversed)s->rmvReversed+=v->reversed;
-    if(v->mode==2&&v->matched)s->checks+=v->matched;
+    if(!(v->mode&1u)&&(v->matched||v->centres))s->checks+=v->matched+v->centres;
     if(v->errors){s->rmvErrors+=v->errors;s->errors+=v->errors;}
 }
 unsigned vkcf_tip_moments(void* opaque){
@@ -1209,7 +1215,7 @@ int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,uns
         cmd.dispatch(w/8,h/8,1);
         const bool rmv=moments&&s->rmvMode&&pitch>=3&&rows>=3&&words>=VKCF_RMV_INDEX(cells)-cells;
         if(rmv){
-            const uint32_t cfg[]={offset+pixels/2,w,h,8*blocks};
+            const uint32_t cfg[]={offset+pixels/2,w,h,8*blocks,s->rmvMode};
             cmd.bindPipeline(cp,*s->rmvPipe);
             cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(cfg),cfg);
             cmd.dispatch(pitch,rows,1);
@@ -1322,6 +1328,11 @@ int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,uns
                     auto ranking=target+VKCF_MOMENT_WORDS+16*cells;
                     std::memcpy(ranking,scores+8*blocks,cells*sizeof(uint32_t));
                     // Tile zero is always invalid. Use its word as a publication marker.
+                    if(s->rmvMode>=3){
+                        unsigned early=0;
+                        for(unsigned i=0;i<cells;i++)early+=(ranking[i]&0xffff0000u)==0x80000000u;
+                        s->rmvEarly+=early;
+                    }
                     ranking[0]=VKCF_RMV_TAG|s->rmvMode;
                     ++s->rmvMaps;s->rmvTiles+=(pitch-2)*(rows-2);
                 }

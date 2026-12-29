@@ -192,7 +192,8 @@ static bool rmvTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_TIP","3");
     SetEnvironmentVariableA("VKCF_AV2_RECON","1");
     SetEnvironmentVariableA("VKCF_AV2_MOMENTS","1");
-    SetEnvironmentVariableA("VKCF_AV2_RMV",mode==1?"1":"2");
+    const char value[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_RMV",value);
     void* s=vkcf_me_open(71,nullptr);
     SetEnvironmentVariableA("VKCF_AV2_MOMENTS",nullptr);
     SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
@@ -211,12 +212,17 @@ static bool rmvTest(unsigned mode){
     map.fill(0xdeadbeef);
     run(words-1);
     ok&=map[words-cells]==0xdeadbeef;
-    for(int pattern=0;pattern<5;pattern++){
+    for(int pattern=0;pattern<7;pattern++){
         for(unsigned i=0;i<p*h;i++){
             a[i]=pattern==0?0:pattern==1?1023:((i*2161u)^(i>>3))&1023u;
             b[i]=pattern<2?0:pattern==2?a[i]:((i*2387u)^(i>>6))&1023u;
         }
         if(pattern==4)a.swap(b);
+        if(pattern>=5){
+            // At (16,16) exercise both sides of the strict 800 boundary
+            // after 10-bit normalization and the integer centre discount.
+            a.fill(0);b.fill(18);b[16*p+16]+=pattern==5?52:56;
+        }
         if(pattern==3)for(unsigned i=2*p+2;i<p*h;i++)b[i]=a[i-2*p-2];
         run(words);
         const auto t=map.data()+words-cells;
@@ -225,6 +231,16 @@ static bool rmvTest(unsigned mode){
             if(!x&&!y)continue;
             unsigned word=t[y/16*(w/16)+x/16];
             if(!x||!y||x+16==w||y+16==h){ok&=word==UINT32_MAX;continue;}
+            if(mode>=3){
+                unsigned raw=0;
+                for(int j=y-2;j<y+18;j+=2)for(int i=x-2;i<x+18;i++)
+                    raw+=std::abs(int(a[j*p+i])-int(b[j*p+i]));
+                raw/=4;
+                if(raw-raw/8<800){
+                    ok&=word==(0x80000000u|raw);
+                    continue;
+                }
+            }
             for(unsigned rev=0;rev<2;rev++){
                 auto& u=rev?b:a;auto& v=rev?a:b;
                 unsigned best=UINT32_MAX,idx=0,k=0;
@@ -504,7 +520,7 @@ int main(){
     if(!tplTest(1)||!tplTest(3)||!tplTest(5)||!tplTest(7)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
-    if(!rmvTest(1)||!rmvTest(2)){std::fprintf(stderr,"GPU refineMV failed\n");return 1;}
+    if(!rmvTest(1)||!rmvTest(2)||!rmvTest(3)||!rmvTest(4)){std::fprintf(stderr,"GPU refineMV failed\n");return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}

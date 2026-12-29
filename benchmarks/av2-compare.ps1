@@ -82,7 +82,7 @@ $cases=foreach($directory in $Directories){
         Assert-Av2Storage $p ([int]$row.storageMapped)
         $rmv=[int]$row.rmvMode
         Assert-Av2Rmv $p $rmv
-        $withoutRmv=$row.mode -replace '-rmv[12]$',''
+        $withoutRmv=$row.mode -replace '-rmv[1-4]$',''
         if($rmv){
             $rx=[BitConverter]::ToUInt16($head,12)/16-2
             $ry=[BitConverter]::ToUInt16($head,14)/16-2
@@ -92,6 +92,8 @@ $cases=foreach($directory in $Directories){
                $rx -lt 1 -or $ry -lt 1 -or $rx%1 -or $ry%1 -or
                $p.refinemv_gpu.tiles -ne $rx*$ry*$p.refinemv_gpu.frames -or
                [long]$row.rmvMatches -ne $p.refinemv_gpu.matches -or
+               [long]$row.rmvCentres -ne [long]$p.refinemv_gpu.centres -or
+               [long]$row.rmvEarly -ne [long]$p.refinemv_gpu.early_tiles -or
                (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutRmv.ivf").Hash -ne $row.sha256){
                 throw "Inconsistent refinement control $base"
             }
@@ -389,7 +391,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].rmvMode -ne 2 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

@@ -49,7 +49,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorRmv=$env:VKCF_AV2_RMV
         $rmvMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rmv([12])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rmv([1-4])$'){
             $mode=$Matches[1]
             $rmvMode=[int]$Matches[2]
         }
@@ -699,6 +699,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
             rmvMode=$rmvMode;rmvMatches=[long]$p.refinemv_gpu.matches;
+            rmvCentres=[long]$p.refinemv_gpu.centres;rmvEarly=[long]$p.refinemv_gpu.early_tiles;
             txMode=$txMode;txFrames=[long]$p.tx_gpu.frames;scheme=$clockGuard.Scheme;
             rankMode=$rankMode;rankTiles=[long]$p.rank_gpu.tiles;
             reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
@@ -739,7 +740,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[12])$'){
+    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4])$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or

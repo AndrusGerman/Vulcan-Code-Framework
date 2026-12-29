@@ -45,9 +45,9 @@ foreach($row in @($base)+@($prior)){
 $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
-if($runMode -match '^(.+)-rmv1$'){
+if($runMode -match '^(.+)-rmv([13])$'){
     $runMode=$Matches[1]
-    if([int]$gpu.refinemv_gpu.mode -ne 1){throw 'Mismatched refinement policy'}
+    if([int]$gpu.refinemv_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched refinement policy'}
 }elseif($gpu.refinemv_gpu.mode){throw 'Missing or diagnostic refinement policy'}
 if($runMode -match '^(.+)-rank([13579]|11)$'){
     $runMode=$Matches[1]

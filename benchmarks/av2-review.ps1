@@ -56,7 +56,7 @@ function Assert-Av2Tx($Profile,[int]$Mode){
 }
 function Assert-Av2Rmv($Profile,[int]$Mode){
     $r=$Profile.refinemv_gpu
-    if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2){throw 'Refinement mode mismatch'}
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2,3,4){throw 'Refinement mode mismatch'}
     if(!$Mode){return}
     foreach($key in 'mode','frames','tiles','errors','queries','aligned','pairs','matches','reversed','avoided'){
         if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){
@@ -64,10 +64,24 @@ function Assert-Av2Rmv($Profile,[int]$Mode){
         }
     }
     if($r.frames -le 0 -or $r.frames -ne $Profile.tip_moments.frames -or $r.tiles -lt $r.frames -or
-       $r.errors -ne 0 -or $r.matches -le 0 -or $r.matches -gt $r.pairs -or
+       $r.errors -ne 0 -or ($Mode -lt 3 -and !$r.matches) -or $r.matches -gt $r.pairs -or
        $r.pairs -gt $r.aligned -or $r.aligned -gt $r.queries -or $r.reversed -lt 0 -or
-       $r.reversed -gt $r.matches -or $r.avoided -ne ([int]($Mode -eq 1)*$r.matches)){
+       $r.reversed -gt $r.matches -or $r.avoided -ne (($Mode%2)*$r.matches)){
         throw 'Refinement coverage or SAD mismatch'
+    }
+    if($Mode -ge 3){
+        foreach($key in 'early_tiles','probes','centres','forced','windows_avoided'){
+            if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){
+                throw 'Invalid central SAD counters'
+            }
+        }
+        if(!$r.early_tiles -or $r.early_tiles -gt $r.tiles -or !$r.centres -or
+           $r.centres+$r.forced -gt $r.probes -or
+           $r.windows_avoided -ne (2*($Mode%2)*$r.centres)){
+            throw 'Central SAD coverage mismatch'
+        }
+    }elseif($r.early_tiles -or $r.probes -or $r.centres -or $r.forced -or $r.windows_avoided){
+        throw 'Unexpected central SAD decisions'
     }
 }
 function Assert-Av2Rank($Profile,[int]$Mode){

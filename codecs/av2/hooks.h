@@ -60,6 +60,7 @@ typedef struct VkcfRmvView {
     const void* worker;
     unsigned nx,ny,mode;
     unsigned queries,aligned,pairs,matched,reversed,errors;
+    unsigned probes,centres,forced;
 } VkcfRmvView;
 VKCF_ME unsigned vkcf_rmv_policy(void*);
 VKCF_ME void vkcf_rmv_record(void*,const VkcfRmvView*);

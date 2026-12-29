@@ -4,9 +4,10 @@
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Input {uint src[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uint result[];};
-layout(push_constant) uniform Params {uint base,w,h,outBase;} p;
+layout(push_constant) uniform Params {uint base,w,h,outBase,policy;} p;
 shared int tile[2*24*24];
 shared uint partial[96];
+shared uint centre;
 
 void main(){
     uvec2 xy=gl_WorkGroupID.xy;
@@ -27,6 +28,27 @@ void main(){
         tile[2*k+1]=int(pair>>16);
     }
     barrier();
+    if(p.policy>=3u){
+        // The centre test uses the unextended 20x20 window, every other
+        // row, and the 10-bit shift before applying the centre preference.
+        if(lane<20u){
+            uint cost=0u;
+            for(uint k=50u+lane;k<530u;k+=48u)
+                cost+=uint(abs(tile[k]-tile[576u+k]));
+            partial[lane]=cost;
+        }
+        barrier();
+        if(lane==0u){
+            uint cost=0u;
+            for(uint k=0u;k<20u;k++)cost+=partial[k];
+            centre=cost>>2;
+        }
+        barrier();
+        if(centre-(centre>>3)<800u){
+            if(lane==0u)result[id]=0x80000000u|centre;
+            return;
+        }
+    }
     if(lane<96u){
         int candidate=int(lane/4u);
         if(candidate>=12)candidate++;
