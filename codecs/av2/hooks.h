@@ -74,11 +74,14 @@ VKCF_ME void vkcf_local_record(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_pair_stats(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_intra_stats(void*,unsigned);
 VKCF_ME void* vkcf_gdf_begin(void*,int,const int16_t*,const int16_t*,const int32_t*,const int8_t*,const int (*)[2]);
-VKCF_ME int vkcf_gdf_unit(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
+VKCF_ME int vkcf_gdf_unit(void*,unsigned,unsigned,const uint16_t*,unsigned,uint16_t*,unsigned,
         const uint16_t*,unsigned,uint16_t*const*,unsigned,const uint32_t*,unsigned,
         int64_t*,int64_t*,int64_t*,int64_t*,int64_t*);
 VKCF_ME void vkcf_gdf_check(void*,int64_t,const int64_t*);
 VKCF_ME void vkcf_gdf_flush(void*);
+VKCF_ME int vkcf_gdf_resident(void*);
+VKCF_ME int vkcf_gdf_apply(void*,unsigned,unsigned,unsigned,const int*,const int64_t*);
+VKCF_ME void vkcf_gdf_publish(void*);
 VKCF_ME void vkcf_gdf_end(void*);
 VKCF_ME void vkcf_me_search(void*,vkcf_sad_cpu,uint8_t*,uint32_t,uint8_t*,uint32_t,uint32_t,uint32_t,
                             uint64_t*,int16_t*,int16_t*,uint32_t,uint8_t,int16_t,int16_t);

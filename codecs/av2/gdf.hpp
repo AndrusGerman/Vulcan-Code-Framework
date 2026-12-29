@@ -12,17 +12,23 @@ struct Gdf {
     static constexpr unsigned capacity=2048,params=4608,words=(2+76*76/2+4096+15)&~15u;
     alignas(64) std::array<uint32_t,words> scratch{};
     static constexpr unsigned inBytes=(params+capacity*words)*4,outBytes=capacity*16*5*4;
+    static constexpr unsigned errorBytes=capacity*4096,applyBytes=capacity*4096*2;
     struct Score {
         std::array<int64_t*,5> sums;
         std::array<int64_t,5> expected{};
+        uint16_t* recon=nullptr;
+        unsigned stride=0,width=0,height=0;
     };
-    struct Params {uint32_t start,stride,levels;};
+    struct Params {uint32_t start,stride,levels,cacheBase,scale;};
     compute::Search& gpu;
     vk::UniquePipeline pipeline;
     std::array<Score,capacity> units;
-    unsigned count=0;
+    unsigned count=0,batches=0,saved=0,selected=0;
+    std::array<uint32_t,capacity> index{};
+    uint64_t selectedPixels=0;
     Params pc;
-    Gdf(compute::Search& engine,unsigned offset):gpu(engine),pc{offset/4,words,0}{
+    Gdf(compute::Search& engine,unsigned offset,bool cache=false):
+        gpu(engine),pc{offset/4,words,0,cache?(offset+inBytes)/4:0u,0}{
         static const uint32_t code[]=
 #include "av2_gdf.inc"
         ;
@@ -39,9 +45,10 @@ struct Gdf {
             dest[364+i]=28*coords[i][0]+coords[i][1];
         }
         std::copy_n(errors,intra?4096:1000,dest+384);
-        count=0;
+        count=batches=saved=selected=pc.scale=0;
+        selectedPixels=0;
     }
-    void pack(unsigned w,unsigned h,const uint16_t* guide,unsigned gs,const uint16_t* rec,unsigned rs,
+    void pack(unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
               const uint16_t* src,unsigned ss,uint16_t*const* lap,unsigned ls,const uint32_t* cls,unsigned cs,
               std::array<int64_t*,5> sums){
         if(count>=capacity||!w||!h||w>64||h>64||((w|h)&1)||gs<w+12||rs<w||ss<w||ls<w||cs<w/2)
@@ -64,7 +71,7 @@ struct Gdf {
             std::memcpy(recon+4096+y*64,src+y*ss,w*2);
         }
         std::memcpy(static_cast<uint32_t*>(gpu.input.ptr)+pc.start+params+count*words,dst,words*4);
-        units[count++]={sums,{}};
+        units[count++]={sums,{},rec,rs,w,h};
     }
     uint64_t execute(bool audit){
         auto& g=gpu;
@@ -86,8 +93,57 @@ struct Gdf {
             if(audit)diff+=costs!=units[u].expected;
             else for(unsigned j=0;j<5;j++)*units[u].sums[j]+=costs[j];
         }
+        ++batches;
+        saved=count;
         count=0;
         return diff;
+    }
+    bool apply(unsigned mode,unsigned scale,unsigned blocks,const int* flags,const int64_t* costs){
+        // Never read a partial cache or retain a pointer beyond this frame.
+        if(!pc.cacheBase||batches!=1||!saved||!blocks||!costs||selected||
+           (mode!=1&&mode!=2)||(mode==2&&!flags)||scale<1||scale>4)return false;
+        for(unsigned i=0;i<saved;i++){
+            auto& unit=units[i];
+            // SVT accumulates the contributions of multiple 64x64 units
+            // in the same block. The original accumulator identifies it.
+            auto block=unit.sums[0]-costs;
+            if(block<0||size_t(block)>=blocks)return false;
+            if(mode==2&&!flags[block])continue;
+            index[selected++]=i;
+            selectedPixels+=uint64_t(unit.width)*unit.height;
+        }
+        if(!selected)return false;
+        auto& g=gpu;
+        std::memcpy(static_cast<uint32_t*>(g.input.ptr)+pc.start,index.data(),selected*4);
+        pc.scale=scale;
+        g.device->resetCommandPool(*g.commands);
+        auto cmd=g.cb;
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        g.startTiming(compute::Search::Detail);
+        auto cs=vk::PipelineStageFlagBits::eComputeShader;
+        vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite);
+        cmd.pipelineBarrier(cs,cs,{},1,&read,0,nullptr,0,nullptr);
+        auto cp=vk::PipelineBindPoint::eCompute;
+        cmd.bindPipeline(cp,*pipeline);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+        cmd.dispatch(1,4,selected);
+        g.finish();
+        return true;
+    }
+    uint64_t publish(bool audit)const{
+        auto src=static_cast<const uint16_t*>(gpu.output.ptr);
+        uint64_t differences=0;
+        for(unsigned i=0;i<selected;i++,src+=4096){
+            auto& u=units[index[i]];
+            for(unsigned j=0;j<u.height;j++){
+                auto out=u.recon+j*u.stride;
+                if(audit){
+                    for(unsigned x=0;x<u.width;x++)differences+=out[x]!=src[64*j+x];
+                }else std::memcpy(out,src+64*j,u.width*2);
+            }
+        }
+        return differences;
     }
 };
 }

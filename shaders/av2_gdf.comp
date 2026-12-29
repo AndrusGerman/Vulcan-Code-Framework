@@ -2,9 +2,10 @@
 // Guided detail filter. Model coefficients and lookup table are supplied
 // by the linked encoder for this frame and its selected reference distance.
 layout(local_size_x=16,local_size_y=16) in;
-layout(set=0,binding=0,std430) readonly buffer Data { uint data[]; };
+layout(set=0,binding=0,std430) buffer Data { uint data[]; };
 layout(set=0,binding=1,std430) writeonly buffer Scores { uint scores[]; };
-layout(push_constant) uniform Params { uint start,stride,levels; } p;
+layout(push_constant) uniform Params { uint start,stride,levels,cacheBase,scale; } p;
+shared uint residual[256];
 shared uint diff[5][256];
 shared int guide[28*28];
 shared ivec4 edges[64];
@@ -18,6 +19,26 @@ int roundSigned(int v,int shift){
 void main(){
     uint unit=gl_WorkGroupID.z;
     uint lane=gl_LocalInvocationIndex;
+    if(p.scale!=0u){
+        // One invocation applies the selected model to four luma samples.
+        // The second pass reads the packed errors retained by the first.
+        uint srcUnit=data[p.start+unit];
+        uint block=p.start+4608+srcUnit*p.stride;
+        uint x=4*gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
+        if(x>=data[block]||y>=data[block+1])return;
+        uint pos=16*y+(x>>2);
+        uint errors=data[p.cacheBase+srcUnit*1024+pos];
+        uint samples=(block+2)*2+76*76+pos*4;
+        uvec4 corrected;
+        for(int k=0;k<4;k++){
+            int e=bitfieldExtract(int(errors),8*k,8);
+            corrected[k]=uint(clamp(read16(samples+k)+roundSigned(int(p.scale)*e,2),0,1023));
+        }
+        uint off=2*(unit*1024+pos);
+        scores[off]=corrected.x|(corrected.y<<16);
+        scores[off+1]=corrected.z|(corrected.w<<16);
+        return;
+    }
     uint x=gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
     uint block=p.start+4608+unit*p.stride;
     uint width=data[block],height=data[block+1];
@@ -45,6 +66,7 @@ void main(){
     }
     barrier();
     uint s[5]=uint[5](0,0,0,0,0);
+    uint packedError=0;
     if(x<width&&y<height){
         ivec4 lap=edges[(local.y/2)*8+local.x/2];
         uint c=(lap.x>lap.y?0u:1u)|(lap.z>lap.w?0u:2u);
@@ -71,14 +93,19 @@ void main(){
             idx=idx*int(p.levels)+clamp(roundSigned(v*r,15)+r,0,int(p.levels)-1);
         }
         int err=int(data[p.start+384+idx]);
+        packedError=uint(err)&255u;
         int a=read16(reco+coord),b=read16(reco+4096+coord);
         for(int m=0;m<=4;m++){
             int v=clamp(a+roundSigned(m*err,2),0,1023)-b;
             s[m]=uint(v*v);
         }
     }
+    if(p.cacheBase!=0u)residual[lane]=packedError;
     for(int m=0;m<5;m++)diff[m][lane]=s[m];
     barrier();
+    if(p.cacheBase!=0u&&(x&3u)==0u)
+        data[p.cacheBase+unit*1024+coord/4]=residual[lane]|(residual[lane+1]<<8)|
+            (residual[lane+2]<<16)|(residual[lane+3]<<24);
     for(uint step=128;step>0;step>>=1){
         if(lane<step)for(int m=0;m<5;m++)diff[m][lane]+=diff[m][lane+step];
         barrier();

@@ -101,7 +101,7 @@ for($round=0;$round -lt $Rounds;$round++){
         if($env:VKCF_AV2_TIMELINE -eq '1' -and $p.field){
             $t=$p.queue_timing
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
-               $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne [int]$p.gdf.compute.calls -or
+               $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne ([int]$p.gdf.compute.calls+[int]$p.gdf_reuse.compute.calls) -or
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
                $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
@@ -110,6 +110,16 @@ for($round=0;$round -lt $Rounds;$round++){
         $line=Select-String -LiteralPath "$prefix.log" -Pattern 'SVT-AV2 \| (\d+) frames'
         if(!$line -or $p.failures -or $p.mismatches){throw "Profile $prefix"}
         $frames=[int]$line.Matches[0].Groups[1].Value
+        $reused=$p.gdf_reuse
+        if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_GDF_REUSE -in '1','2'){
+            if(!$reused -or $reused.mode -ne [int]$env:VKCF_AV2_GDF_REUSE -or $reused.differences -or
+               $reused.compute.calls -ne $reused.publish.calls -or $reused.compute.calls -gt $p.gdf.compute.calls -or
+               $reused.pixels -gt $p.gdf.pixels -or $reused.units -gt $p.gdf.units -or
+               ($reused.mode -eq 2 -and $reused.checked -ne $reused.pixels) -or
+               ($reused.mode -eq 1 -and $reused.checked)){
+                throw "Inconsistent GDF reconstruction $prefix"
+            }
+        }
         $localGpu=$p.local_gpu
         if($mode -in 'dual','dual-flujo' -and $localMode){
             $auditLocal=$localMode -in 2,4
@@ -282,7 +292,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -320,6 +330,8 @@ for($round=0;$round -lt $Rounds;$round++){
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
+            gdfReuse=[int]$reused.mode;applyCalls=$reused.compute.calls;applyPixels=$reused.pixels;
+            applyChecked=$reused.checked;applyMs=$reused.compute.ms;publishMs=$reused.publish.ms;
             deviceSamples=$validSamples;deviceMissing=$invalidSamples;
             deviceGpuAvg=$avg;deviceGpuPeak=$peak;deviceMiBPeak=$mem;sha256=$hash;video="$prefix.ivf"}
         $rows|Export-Csv "$dir/times.csv"

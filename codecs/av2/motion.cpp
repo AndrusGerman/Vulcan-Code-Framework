@@ -98,7 +98,14 @@ struct Session {
     std::unique_ptr<compute::Search> gpu;
     std::unique_ptr<av2::Gdf> gdf;
     Counter gdfFrames{0},gdfUnits{0},gdfPixels{0},gdfChecks{0},gdfErrors{0},gdfNs{0};
-    Profile gdfExec,tfExec,cdefExec;
+    Profile gdfExec,tfExec,cdefExec,gdfApply,gdfPublish;
+    const unsigned gdfReuse=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_GDF_REUSE",v,2)!=1)return 0u;
+        return v[0]=='1'?1u:v[0]=='2'?2u:0u;
+    }();
+    bool cacheGdf()const{return gdfReuse&&(mode==69||mode==71);}
+    Counter appliedUnits{0},appliedPixels{0},gdfCompared{0},gdfMismatch{0};
     Profile centerExec,centerPack;
     Counter halfFour{0},halfEight{0},halfDiag{0},halfPixels{0},halfErrors{0};
     std::unique_ptr<av2::ReconWindow> recon;
@@ -150,7 +157,8 @@ struct Session {
     // GDF and temporal filtering reuse sequential scratch. PA references
     // survive both kernels and must start beyond the larger allocation.
     unsigned scratchBytes(unsigned w,unsigned h)const{
-        return filter()?std::max(av2::Gdf::inBytes,av2::Temporal::inputBytes(w,h)):av2::Gdf::inBytes;
+        const unsigned need=av2::Gdf::inBytes+(cacheGdf()?av2::Gdf::errorBytes:0u);
+        return filter()?std::max(need,av2::Temporal::inputBytes(w,h)):need;
     }
     bool submit(compute::Region& job){
         auto start=vkcf_me_clock();
@@ -210,6 +218,9 @@ struct Session {
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
             {"luma_trials",lumaTrials.load()},{"luma_scores",lumaUsed.load()},{"luma_errors",lumaErrors.load()}};
+        if(gdf&&cacheGdf())j["gdf_reuse"]={{"mode",gdfReuse},{"compute",gdfApply.dump()},{"publish",gdfPublish.dump()},
+            {"units",appliedUnits.load()},{"pixels",appliedPixels.load()},{"checked",gdfCompared.load()},
+            {"differences",gdfMismatch.load()},{"cache_bytes",av2::Gdf::errorBytes}};
         if(gdf)j["gdf"]={{"frames",gdfFrames.load()},{"units",gdfUnits.load()},{"pixels",gdfPixels.load()},
             {"checked",gdfChecks.load()},{"differences",gdfErrors.load()},{"compute",gdfExec.dump()},
             {"packing_ms",gdfNs.load()/1e6},{"device_local",gdf->gpu.input.local}};
@@ -845,6 +856,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             s->temporal.reset();
             s->open.reset();
             unsigned extra=fused?s->scratchBytes(w,h):0,minOut=fused?av2::Gdf::outBytes:0;
+            if(s->cacheGdf())minOut=std::max(minOut,av2::Gdf::applyBytes);
             if(s->combinedCdef())minOut=std::max(minOut,(s->mode>=52?124u:44u)*(w/8)*(h/8));
             if(s->filter()){
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
@@ -957,7 +969,7 @@ void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* 
             auto t=vkcf_me_clock();
             if(s->mode>=11){
                 if(!s->field)return nullptr;
-                s->gdf=std::make_unique<av2::Gdf>(s->field->engine,2*s->field->plane);
+                s->gdf=std::make_unique<av2::Gdf>(s->field->engine,2*s->field->plane,s->cacheGdf());
             }else{
                 s->gpu=std::make_unique<compute::Search>(true,av2::Gdf::inBytes,av2::Gdf::outBytes);
                 s->gdf=std::make_unique<av2::Gdf>(*s->gpu,0);
@@ -982,7 +994,7 @@ void vkcf_gdf_flush(void* opaque){
         if(s->mode==10){s->checks+=n;s->gdfChecks+=n;s->gdfErrors+=diff;s->errors+=diff;}
     }catch(...){++s->failures;}
 }
-int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,const uint16_t* rec,unsigned rs,
+int vkcf_gdf_unit(void* opaque,unsigned w,unsigned h,const uint16_t* guide,unsigned gs,uint16_t* rec,unsigned rs,
                   const uint16_t* src,unsigned ss,uint16_t*const* lap,unsigned ls,const uint32_t* cls,unsigned cs,
                   int64_t* orig,int64_t* a,int64_t* b,int64_t* c,int64_t* d){
     auto s=static_cast<Session*>(opaque);
@@ -1001,6 +1013,33 @@ void vkcf_gdf_check(void* opaque,int64_t orig,const int64_t* flg){
     auto s=static_cast<Session*>(opaque);
     if(s&&s->mode==10&&!s->failures&&s->gdf->count)
         s->gdf->units[s->gdf->count-1].expected={orig,flg[0],flg[1],flg[2],flg[3]};
+}
+int vkcf_gdf_resident(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->cacheGdf()&&!s->failures;
+}
+int vkcf_gdf_apply(void* opaque,unsigned mode,unsigned scale,unsigned n,const int* flags,const int64_t* costs){
+    auto s=static_cast<Session*>(opaque);
+    if(!vkcf_gdf_resident(s))return 0;
+    try{
+        auto t=vkcf_me_clock();
+        if(!s->gdf->apply(mode,scale,n,flags,costs))return 0;
+        s->gdfApply.add(t);
+        s->appliedUnits+=s->gdf->selected;
+        s->appliedPixels+=s->gdf->selectedPixels;
+        return int(s->gdfReuse);
+    }catch(...){++s->failures;return 0;}
+}
+void vkcf_gdf_publish(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    auto t=vkcf_me_clock();
+    auto errors=s->gdf->publish(s->gdfReuse==2);
+    if(s->gdfReuse==2){
+        s->gdfCompared+=s->gdf->selectedPixels;
+        s->checks+=s->gdf->selectedPixels;
+        s->gdfMismatch+=errors;s->errors+=errors;
+    }
+    s->gdfPublish.add(t);
 }
 void vkcf_gdf_end(void* opaque){
     if(opaque){vkcf_gdf_flush(opaque);static_cast<Session*>(opaque)->fieldLock.unlock();}

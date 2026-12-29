@@ -16,6 +16,7 @@ $seen=@{}
 $binary=$null
 $params=$null
 $localSetting=$null
+$gdfSetting=$null
 $cases=foreach($directory in $Directories){
     $dir=(Resolve-Path -LiteralPath $directory).Path
     Assert-Av2Timing $dir
@@ -55,6 +56,11 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid local profile $base"
             }
             $localSetting=[int]$row.localMode
+            if([int]$row.gdfReuse -ne [int]$p.gdf_reuse.mode -or $p.gdf_reuse.differences -or
+               $p.gdf_reuse.mode -eq 2 -or ($null -ne $gdfSetting -and $gdfSetting -ne [int]$row.gdfReuse)){
+                throw "Invalid GDF reconstruction profile $base"
+            }
+            $gdfSetting=[int]$row.gdfReuse
         }
         if($row.mode -eq 'cpu'){
             if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
