@@ -2628,3 +2628,33 @@ En probe333-action24 se verificaron otros 121.380 árboles de 238 imágenes inte
 | Segunda escena | 32×64 | 213.872 | 4.720 | 26.688 | 84.240 |
 
 Con las propuestas verticales se perdieron coincidencias frente a los cuadrados de 32 en todas las capas de ambas muestras. En la capa base, las horizontales también perdieron 1.836 coincidencias en acción y 608 en la segunda escena. En las capas 2 a 4 las horizontales ganaron en ambas. La siguiente comparación puede aislar el efecto de conservar solo horizontales fuera de la capa base. El recuento mide coincidencias con el análisis de SVT. El efecto en bitrate y calidad exige codificar.
+
+## 3.34 · Orientación horizontal y protección de las referencias
+
+A partir de los costes de root23, root25 usa 64×32 cuando ganan las parejas horizontales. Conserva los cuadrados de 32×32 si ganan las verticales o hay empate. root27 genera directamente el árbol de cuadrados de root5 en la capa base, sin evaluar las parejas en esa capa. root29 mantiene ambas reglas y reserva el análisis inicial nativo para los superbloques de capas 1 a 3 si más de una cuarta parte de sus nodos de 64×64 son difíciles. La GPU ya indica el número de esos nodos por cada árbol de 128×128 a partir del error temporal y espacial. Se reutiliza el mismo mapa y se comprueban las restricciones de orientación antes de aplicarlo en SVT.
+
+Pasaron las pruebas de coherencia con SwiftShader, las capas de validación de sincronización, CTest de actividad y fase y los ensayos de perfiles, que rechazaron 730 casos alterados y 15 histogramas incorrectos. En la auditoría probe334-root30 sobre la RTX 5070 Laptop, los 121.380 árboles de las 238 imágenes inter coincidieron con el cálculo escalar. La salida coincidió por SHA-256 con margin7. El lote más largo duró 24,54 ms. De 7.365 superbloques de referencia, el criterio habría conservado el análisis nativo en 996. De ellos, 349 pertenecen a la capa 1, 366 a la 2 y 281 a la 3.
+
+### Segunda escena 4K
+
+loop334-scene240, una ronda de 240 fotogramas 3840×2160 HDR10 por variante, preset 5, CRF 132, LP 0 y API de fotogramas con arranque y vaciado incluidos. VMAF con mapeo tonal a SDR 1080p y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 150,488 s | — | 1.801.234 | — | 96,534 | 53,638 dB |
+| root5 | 78,427 s | +91,88 % | 1.983.037 | 10,09 % | 95,513 | 52,816 dB |
+| root25 | 75,990 s | +98,04 % | 1.979.542 | 9,90 % | 95,497 | 52,778 dB |
+| root27 | 73,331 s | +105,22 % | 1.977.614 | 9,79 % | 95,479 | 52,797 dB |
+| root29 | 83,523 s | +80,18 % | 1.949.704 | 8,24 % | 95,518 | 52,818 dB |
+
+root27 sustituyó 28.560 búsquedas de las 33.150 de PD0. Hubo 24.772 hojas horizontales y 161.788 hojas de 32×32 en los árboles de referencia. Registró 6,86 % de actividad global media en la RTX, un pico del 52 % y 528 MiB máximos. Las 6.136 entregas a la cola sumaron 4,54 s de GPU. El tamaño superó el límite del 5 % en 86.319 bytes y se perdieron 1,0557 puntos VMAF. En la capa 5, de 112 imágenes, la pérdida media fue de 1,26 puntos y 81 imágenes perdieron al menos uno.
+
+root29 sustituyó 27.564 búsquedas. Respecto de root27, gastó 10,19 s más, con 27.910 bytes de ahorro y 0,039 puntos VMAF recuperados. Las búsquedas PD0 de CPU pasaron de 3,89 a 9,30 s acumulados entre hilos. El coste acumulado en PD1 subió de 124,51 a 130,52 s. El tamaño todavía supera el límite en 58.409 bytes y la pérdida media de VMAF fue de 1,0167 puntos. La revisión de superbloques completos con CPU no resolvió el problema.
+
+El decodificador AVM confirmó 240 imágenes en cada una de las cinco salidas, sin errores. Se conservaron 10 bits, rango limitado, CICP 9/16/9 y el MDCV de HDR10 esperado.
+
+### Repetibilidad del control rápido
+
+Se verificaron las huellas de CPU y de root5 en loop329, loop331, loop332, loop333 y loop334 sobre scene240. Cada ruta produjo el mismo vídeo en las cinco mediciones. El tiempo acumulado fue de 766,757 s en CPU y 375,826 s en root5, una relación de 2,0402×. Entre rondas se observaron 2,056×, 2,096×, 2,019×, 2,119× y 1,919×. Esta comparación entre versiones de una misma muestra es exploratoria. Falta cumplir simultáneamente velocidad, tamaño y calidad en todas las repeticiones sobre las dos escenas.
+
+La orientación aislada no explica la mayor parte del exceso. El siguiente experimento debería estimar cuánto aportan las referencias intermedias a la calidad de los fotogramas que dependen de ellas. En root27 las capas 1 a 4 sumaron 177.178 bytes adicionales frente a CPU, mientras la última capa perdió más calidad pese a emplear 23.426 bytes más.

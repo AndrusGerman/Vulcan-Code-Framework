@@ -299,13 +299,15 @@ int main(){
             previousRayCount=excluded;
             std::printf("Ray policy %u checked %u excluded %u\n",policy,rayCols*rayRows,excluded);
         }
-        for(unsigned policy:{6u,8u,10u,12u,14u,16u,18u,20u,22u,24u}){
+        for(unsigned policy:{6u,8u,10u,12u,14u,16u,18u,20u,22u,24u,26u,28u,30u}){
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
             false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true,false,0,nullptr,policy);
         const unsigned firstRoot=tc+15*nt,cols128=(tw+127)/128,rows128=(th+127)/128;
         for(unsigned k=0;k<out.size();k++)if((k<firstRoot||k>=firstRoot+cols128*rows128)&&out[k]!=baseline[k])return 101;
         for(unsigned y=0;y<rows128;y++)for(unsigned x=0;x<cols128;x++)
             if(out[firstRoot+y*cols128+x]!=OpenMe::seedTree(tm,refs,tw,th,x,y,false,true,(policy-6)/2))return 102;
+        if(policy>=26)for(unsigned j=0;j<cols128*rows128;j++)
+            if(out[firstRoot+j]&0xf0000u)return 103;
         std::printf("Spatial roots checked %u mode %u\n",cols128*rows128,policy);
         }
         out=baseline;

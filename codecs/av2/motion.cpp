@@ -443,7 +443,8 @@ struct Session {
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_ROOT",v,3);
         if(n==1&&v[0]>='1'&&v[0]<='9')return unsigned(v[0]-'0');
         if(n!=2||v[1]<'0'||v[1]>'9')return 0u;
-        return v[0]=='1'?10u+unsigned(v[1]-'0'):v[0]=='2'&&v[1]<='4'?20u+unsigned(v[1]-'0'):0u;
+        if(v[0]=='3'&&v[1]=='0')return 30u;
+        return v[0]=='1'?10u+unsigned(v[1]-'0'):v[0]=='2'?20u+unsigned(v[1]-'0'):0u;
     }();
     unsigned rootPolicy()const{
         return rootMode&&margin()==7&&rank()==17&&!rayMode&&!originMode&&!scoutMode&&!reviewMode?rootMode:0;
@@ -2238,6 +2239,9 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
         const unsigned rays=temporalLayer==0&&cells>15*((w+63)/64)*((h+63)/64)?s->rays():0;
         if(rays&&(!map||capacity<VKCF_RAY_WORDS((w+15)/16,(h+15)/16)))throw std::length_error("AV2 rays");
         const bool roots=s->rootPolicy()&&cells>15*((w+63)/64)*((h+63)/64)+((w+127)/128)*((h+127)/128);
+        // On the base temporal layer use the square tree directly,
+        // without evaluating pairs or submitting another command.
+        const unsigned rootMap=roots?(s->rootPolicy()>=27&&!temporalLayer?5u:s->rootPolicy()):0u;
         auto* rv=rays?map+VKCF_DIP_START(cells)+1:nullptr;
         if(rv)rv[-1]=0;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
@@ -2245,7 +2249,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv,roots?s->rootPolicy():0u);
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv,rootMap);
         if(rv){
             ++s->rayFrames;
             const unsigned cols=(w+31)/32,rows=(h+31)/32;
@@ -2282,7 +2286,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                         unsigned bad=0;
                         for(unsigned y=0;y<sy;y++)for(unsigned x=0;x<sx;x++)
                             bad+=map[15*tiles+y*sx+x]!=av2::OpenMe::seedTree(*table,planes,w,h,x,y,false,true,
-                                s->rootPolicy()<=6?0u:(s->rootPolicy()-5u)/2u);
+                                rootMap<=6?0u:(rootMap-5u)/2u);
                         s->seedChecked+=sx*sy;s->checks+=sx*sy;s->seedErrors+=bad;s->errors+=bad;
                         if(bad)throw std::runtime_error("AV2 root mismatch");
                     }

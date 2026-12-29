@@ -832,7 +832,7 @@ struct OpenMe {
                         const unsigned gap=profile==7?256:profile==8?96:0;
                         const unsigned limit=profile==7?512:profile==8?1536:3072;
                         if(costs[0]<=limit&&costs[0]+gap<costs[1])extra|=1u<<(12+k);
-                        if(costs[1]<=limit&&costs[1]+gap<costs[0])extra|=1u<<(16+k);
+                        if(profile<10&&costs[1]<=limit&&costs[1]+gap<costs[0])extra|=1u<<(16+k);
                     }else if(split&&detail>=2){
                         if(profile!=5&&combined>=12288)extra|=1u<<(12+k);
                         if(profile!=4&&peak>4608)extra|=1u<<(16+k);
@@ -924,7 +924,7 @@ struct OpenMe {
         if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
-        if(rootMap&&(rootMap>24||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
+        if(rootMap&&(rootMap>30||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 root map capacity or policy");
         if(rays&&(!rayVotes||!margin||!fan||dipVotes||rays>6||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 ray map capacity or policy");

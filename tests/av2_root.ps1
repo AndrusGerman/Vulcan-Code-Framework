@@ -3,12 +3,12 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2_seed.ps1"
 $base='dual-flujo-rank17-contest5-angle1-key3-stop13-warp0'
 Assert-Av2Seed @{} 0 -Spatial
-foreach($label in "$base-root25","$base-root00","$base-root07","$base-margin9","$base-phase12","$base-root1-origin1","$base-margin7-root2","other-root1"){
+foreach($label in "$base-root31","$base-root00","$base-root07","$base-margin9","$base-phase12","$base-root1-origin1","$base-margin7-root2","other-root1"){
     try{Get-Av2BranchMode $label|Out-Null}catch{continue}
     throw "Accepted $label"
 }
 $bad=0
-foreach($mode in 1..24){
+foreach($mode in 1..30){
     $label="$base-root$mode"
     $sel=Get-Av2BranchMode $label
     $peer=Get-Av2RequiredPeer $label
@@ -26,7 +26,13 @@ foreach($mode in 1..24){
         if($mode -ge 19){
             foreach($item in $s.layers){$item.leaves64x32=0;$item.leaves32x64=0}
             $l.leaves32=0
-            $l.leaves32x64=2
+            if($mode -ge 27){
+                $l.leaves32=4
+                $s.layers[4]=$l.Clone()
+                $s.layers[4].leaves32=0
+                $s.layers[4].leaves64x32=2
+            }elseif($mode -ge 25){$l.leaves64x32=2}
+            else{$l.leaves32x64=2}
         }elseif($mode -ge 13){
             foreach($item in $s.layers){$item.expand64=0;$item.shrink64=0}
             $l.expand64=[int]($mode -notin 15,16)
@@ -55,9 +61,28 @@ foreach($mode in 1..24){
             pair {$l.leaves32x64=1;$l.leaves64x32=1}
             mixed {$l.leaves32x64=1.25}
             negativePair {$l.leaves64x32=-2}
-            extraPair {$l.leaves64x32=2}
+            extraPair {$l.leaves64x32=4}
             coverage {$l.expand64=2}
             fractional {$l.shrink64=0.75}
+        }
+        if($case -eq 'ok' -and $mode -ge 25){
+            $check=$p|ConvertTo-Json -Depth 10|ConvertFrom-Json
+            $which=if($mode -ge 27){4}else{0}
+            $check.root_gpu.layers[$which].leaves64x32=0
+            $check.root_gpu.layers[$which].leaves32x64=2
+            $rejected=$false
+            try{Assert-Av2Seed $check $mode -Spatial}catch{$rejected=$true}
+            if(!$rejected){throw 'Accepted a vertical pair'}
+            $bad++
+            if($mode -ge 27){
+                $check=$p|ConvertTo-Json -Depth 10|ConvertFrom-Json
+                $check.root_gpu.layers[0].leaves32=0
+                $check.root_gpu.layers[0].leaves64x32=2
+                $rejected=$false
+                try{Assert-Av2Seed $check $mode -Spatial}catch{$rejected=$true}
+                if(!$rejected){throw 'Accepted a base-layer pair'}
+                $bad++
+            }
         }
         try{Assert-Av2Seed $p $policy -Spatial}catch{
             if($case -eq 'ok'){throw}

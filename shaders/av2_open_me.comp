@@ -1046,7 +1046,9 @@ void seedTrees(){
                 uint gap=p.txMode==7u?256u:p.txMode==8u?96u:0u;
                 if(min(rowCost,colCost)<=limit && max(rowCost,colCost)>min(rowCost,colCost)+gap){
                     expand=uint(rowCost<colCost);
-                    shrink=uint(colCost<rowCost);
+                    // Profiles 10+ retain the four squares when the
+                    // winning orientation would split vertically.
+                    shrink=uint(p.txMode<10u && colCost<rowCost);
                 }
             }else if(p.txMode>=4u){
                 // Keep the original proposal and signal selected sibling

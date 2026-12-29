@@ -27,6 +27,7 @@ Update-Source $p '        if((word&~0x71fu)!=0xd4000000u || ((word&16u)&&(word&1
         const unsigned fields=mode>=13?0xff71fu:0x71fu;
         const unsigned up=(word>>12)&15u,down=(word>>16)&15u;
         if((word&~fields)!=0xd4000000u || ((word&16u)&&(word&15u)) || ((word>>8)&7u)>4 ||
+           (mode>=25 && down) || (mode>=27 && !p->temporal_layer_index && up) ||
            (mode>=19 && (up&down)) || ((up|down)&~word) || ((mode==13||mode==14)&&down) || ((mode==15||mode==16)&&up))return false;
 '@
 Update-Source $p '    seed->accepted=1;
@@ -60,6 +61,10 @@ Update-Source $p '    if(difficult>(mode>=3 && p->temporal_layer_index>=2?side/1
     const unsigned limit=root?(mode<=2?0u:mode<=4?(side/128)*(side/128):16u):
                               (mode>=3 && p->temporal_layer_index>=2?side/128:0u);
     if(difficult>limit)return false;
+    // In intermediate reference layers, defer a whole SB to native PD0
+    // if over a quarter of its 64x64 nodes were flagged as difficult.
+    if(mode>=29 && p->temporal_layer_index>0 && p->temporal_layer_index<4 &&
+       difficult>(side/128)*(side/128))return false;
 '@
 Update-Source $p 'static bool vkcf_seed_try(PictureParentControlSet* p,ModeDecisionContext* ctx,unsigned side,VkcfSeed* seed){' @'
 // Sample the same upper-left 4x4 unit of each 16x16 cell as the
