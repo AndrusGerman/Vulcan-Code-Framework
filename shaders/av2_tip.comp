@@ -4,11 +4,14 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 costs[];};
-layout(push_constant) uniform Params {uint start,w,h,mv,transform,moments;} p;
+layout(push_constant) uniform Params {uint start,w,h,mv,transform,moments,intraGate;} p;
 shared uvec4 partial[64];
 // Sum horizontal and vertical pair contrasts within this block. This fits
 // in 16 bits after reduction, as does each of the four 10-bit SAD values.
 shared uint edges[64];
+// Spatial proxies use the source just above and to the left of each 8x8.
+// These are screening costs, never bitstream predictors or RD distortion.
+shared uvec2 spatial[64];
 // In each 8x8 workgroup, four independent 4x4 Walsh transforms for
 // unshifted past, future and equal blend. All lanes take the same barriers.
 shared ivec3 residual[64];
@@ -33,6 +36,12 @@ void main(){
     int a=projected(p.start+p.w*p.h/2,xy,data[p.mv+2*id]);
     int b=projected(p.start+p.w*p.h,xy,data[p.mv+2*id+1]);
     uint i=gl_LocalInvocationIndex;
+    if(p.intraGate!=0u){
+        ivec2 edge=(xy&ivec2(-8))-ivec2(1);
+        int horizontal=int(pixel(p.start,ivec2(edge.x,xy.y)));
+        int vertical=int(pixel(p.start,ivec2(xy.x,edge.y)));
+        spatial[i]=uvec2(abs(src-horizontal),abs(src-vertical));
+    }
     partial[i]=uvec4(abs(src-a),abs(src-b),abs(src-((a+b+1)>>1)),abs(a-b));
     ivec2 adjacent=xy^((((i^(i>>3))&1u)==0u)?ivec2(1,0):ivec2(0,1));
     edges[i]=uint(abs(src-int(pixel(p.start,adjacent))));
@@ -61,6 +70,7 @@ void main(){
     for(uint n=32;n!=0;n>>=1){
         if(i<n){
             partial[i]+=partial[i+n];edges[i]+=edges[i+n];
+            if(p.intraGate!=0u)spatial[i]+=spatial[i+n];
             if(p.moments!=0u)stats[i]+=stats[i+n];
             if(p.transform!=0u)residual[i]+=residual[i+n];
         }
@@ -80,6 +90,16 @@ void main(){
             uint limit=p.transform==1u?360u:720u;
             for(uint r=0;r<3;r++)if(satd[r]<=limit)flags|=8u<<r;
             c.xyz|=satd<<16;
+        }
+        if(p.intraGate!=0u){
+            uint space=min(spatial[0].x,spatial[0].y);
+            // Require a margin against both directions. Large disagreement
+            // between the projected pictures protects disocclusions.
+            uint grade=0u;
+            if(blend<=768u+texture && c.w<=4096u && blend<=space+64u)grade=1u;
+            if(blend<=512u+texture/2u && c.w<=2048u && 4u*blend+64u<=3u*space)grade=2u;
+            if(blend<=320u+texture/4u && c.w<=1024u && 2u*blend+64u<=space)grade=3u;
+            flags|=grade<<6;
         }
         c.w|=flags<<16;
         costs[id]=c;

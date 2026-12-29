@@ -178,6 +178,8 @@ VKCF_ME unsigned vkcf_gate_rank(void*,const uint32_t*,unsigned,unsigned,unsigned
 VKCF_ME void vkcf_key_angles(void*,const VkcfMePlane*,unsigned,unsigned,uint32_t*,unsigned);
 VKCF_ME unsigned vkcf_angle_policy(void*);
 VKCF_ME void vkcf_angle_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
+VKCF_ME unsigned vkcf_intra_gate_policy(void*);
+VKCF_ME void vkcf_intra_gate_record(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_contest_policy(void*);
 VKCF_ME void vkcf_contest_search(void*,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_contest_record(void*,unsigned,unsigned,unsigned,uint64_t);

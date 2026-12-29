@@ -2057,3 +2057,42 @@ El rendimiento agregado fue de 1,668 fps en CPU y 3,129 fps en la ruta híbrida.
 El comparador ahora mantiene separado el identificador del plan de energía de la política de particionado. Se comprobó el análisis de ambas escenas con el mismo plan Silent y el rechazo de una copia de prueba con otra identidad de energía. El banco reutiliza el plazo de espera restante si la memoria cae al arrancar la telemetría. Reinicia las muestras antes de medir la conversión. En el último intento de repetir la primera escena, tras 155 s quedaron 3 678 MiB de memoria comprometible y 8 537 MiB de RAM libre frente a los 5 200 y 9 300 MiB previstos para la serie. El codificador no arrancó en ese intento.
 
 El coste acumulado de decisión de modos fue de 147,20 s de trabajadores en la primera pasada híbrida de la segunda escena. PD1 acumuló 89,28 s de trabajadores mientras que el filtro GDF ya bajó a 2,15 s desde los 21,56 s del control. La siguiente prioridad es aprovechar las predicciones inter en PD1 y reducir trabajo de selección de modos. El uso global medio de GPU fue de 6,73 % y 7,08 % en las pasadas híbridas. La migración y la validación de 2× siguen pendientes.
+
+## 3.16 — Selección intra con predicciones temporales de Vulkan
+
+El selector experimental añade dos SAD espaciales al mismo grupo de trabajo 8×8 de `av2_tip.comp`. Usa el borde superior y el izquierdo del original como aproximación, con coordenadas saturadas en el borde. Compara la mejor predicción temporal entre pasado, futuro y promedio con la mejor espacial, la textura local y el desacuerdo entre referencias. El resultado de dos bits viaja en la palabra de costes existente. Cuatro resultados ocupan los bits 20 a 27 de cada celda de 16×16 del mapa de reconstrucción. No cambia el tamaño de las transferencias ni el número de envíos. Las referencias y la decisión final de tasa y distorsión siguen bajo control de SVT.
+
+El valor predeterminado sigue siendo 0. El banco admite el sufijo `-intraN` sobre `-rank17-contest5-angle1-key3-stop13-warp0`, en dual-flujo con TIP 3, recon 1 y moments 1. La variable equivalente es `VKCF_AV2_INTRA_GATE`. Los modos 1, 3 y 5 permiten omitir la clase intra y MRL en PD1 únicamente si siguen disponibles candidatos inter. Se excluyen bloques de croma independiente, segmentación sin pérdida, raíces de región y bloques sin cobertura. Los modos 2, 4 y 6 auditan las mismas reglas sin descartar nada. Comprueban con C++ las puntuaciones de la GPU, cuentan ganadores intra y exigen una referencia sin selector con idéntica huella SHA-256.
+
+| Modos | Condición para omitir intra |
+| --- | --- |
+| 1 y 2 | Todos los 8×8 con confianza máxima en capas rápidas |
+| 3 y 4 | Al menos 75 % con grado 2 o 3, ninguno con 0 |
+| 5 y 6 | Al menos 50 % con grado 2 o 3 y 25 % con 3, o las reglas anteriores. Solo la capa más alta admite hasta 1/8 con grado 0 en bloques de al menos 16×16. La capa 1 exige todos con grado 3 cuando no es rápida. |
+
+Las cifras de candidatos describen las entradas disponibles de clase 0 antes del filtrado interno de SVT. La temporización de la auditoría acumula tiempo de trabajadores. La comprobación compara los ganadores originales con la propuesta local. Para detectar cambios en las decisiones posteriores se vuelve a codificar con la política activa, se decodifica y se evalúa la calidad. El comparador rechaza como prueba de rendimiento cualquier auditoría o serie activa sin descartes efectivos.
+
+### Cobertura
+
+La prueba sintética de 128×128 con SwiftShader y validación de sincronización cubre predicciones fraccionarias, paso de fila irregular, límites de capacidad, un patrón de discrepancia en un cuadrante y un centinela después del búfer. El clip 4K de 16 imágenes con la primera revisión conservó la huella `F36B23B04BF2313FE656F05369004D1D21C0FBEE009E66649164514A6E36E474`. Ninguna de esas imágenes activó los momentos temporales, por lo que la prueba de cobertura se rechazó. El banco exige mapas no vacíos, recuentos completos y cero discrepancias. Las pruebas de PowerShell incluyen 90 informes inválidos del selector.
+
+La primera revisión excluía bloques menores de 16×16. En `loop316-tipHD96`, 96 imágenes 1920×1088, LP 0, la RTX y C++ coincidieron en 1 925 760 celdas de 59 imágenes. Solo se encontraron dos bloques adicionales con 36 candidatos y ningún ganador intra. Las tres salidas híbridas coincidieron por SHA-256. CPU tardó 26,675 s, el híbrido original 18,181 s, la auditoría 20,247 s y la política activa 19,543 s. El híbrido perdió 2,084 puntos VMAF SDR y agregó 3,80 % de bytes frente a CPU en esta escena. Se descartó esa revisión como mejora de rendimiento. Se amplió la elegibilidad a bloques alineados de 8 píxeles con al menos un voto positivo en cada celda de los bloques estrechos.
+
+### Validación 4K de la revisión ampliada
+
+La corrida LP 0 de 96 imágenes se canceló en la admisión de memoria antes de iniciar CPU. Para evaluar el selector se hizo una ronda independiente en `loop316b-tip96` con `tip96.mkv`, 3840×2160, LP 3 en todas las rutas, preset 5, CRF 132, API de fotogramas, GOP normal, GDF por planos y caché de varianza desactivada. Se exigieron al menos 4 900 MiB de memoria comprometible y 8 200 MiB de RAM libre antes de cada proceso. El mínimo observado de RAM libre fue de 2 480 MiB.
+
+| Ruta | Tiempo | fps | Variación frente a CPU | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 71,686 s | 1,339 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan de control | 42,988 s | 2,233 | +66,76 % | 1 092 824 | 96,675 | 52,428 dB |
+| Vulkan con auditoría 6 | 49,860 s | 1,925 | diagnóstico | 1 092 824 | 96,675 | 52,428 dB |
+| Vulkan con descarte 5 | 42,790 s | 2,243 | +67,53 % | 1 092 824 | 96,675 | 52,428 dB |
+
+La auditoría comprobó 7 128 000 grupos de 8×8 en 55 imágenes y contó 3 110 596, 2 863 176, 672 021 y 482 207 grupos en los grados 0 a 3. Cero diferencias. Solo quedaban 22 bloques elegibles en PD1 después de aplicar las reglas ya existentes. En 15 de grado 1 y 7 de grado 2 había 396 candidatos de clase 0 y ningún ganador intra. El trabajo medido para los candidatos omitidos sumó 0,264 ms de trabajadores. La diferencia de 0,198 s entre híbridos es mucho mayor que ese coste. Una sola pasada no acredita una ganancia del selector, que permanece desactivado por defecto.
+
+La huella CPU fue `2D77477E665EDF7CFFA715D6DF54B5C08F5EB7FE365B865AF184E0F1905A1055` y las tres híbridas coincidieron en `C8B1FD5C0CC855C4C2A6F255C745A4B258CAF99B0BE3C5848E79C1E33521BA94`. AVM verificó cada salida distinta con 96 imágenes, cero errores, CICP 9/16/9, rango limitado, profundidad de 10 bits y el MDCV esperado. El tamaño aumentó un 4,29 % y el VMAF de la copia SDR cayó 0,551 puntos. No se midió VMAF HDR nativo.
+
+NVIDIA informó una media global de uso de 5,08 % con el selector activo, un máximo del 39 % y hasta 553 MiB ocupados en todo el dispositivo. Las 84 muestras de esa pasada fueron válidas. En CPU se excluyeron 5 de 129 filas con error del monitor. El control híbrido sin selector tuvo una media global de 5,45 % y un máximo del 42 %. Las cifras no representan uso exclusivo del proceso.
+
+La tanda no se acepta para 2× por el paralelismo limitado, la duración inferior a 60 s por ruta híbrida, la falta de repeticiones y la velocidad observada. En el control híbrido, la decisión de modos se ejecutó durante 22,93 s, de los cuales 10,58 s sin otras etapas instrumentadas. PD1 acumuló 54,01 s de trabajadores. La política contest ya retiraba los candidatos intra de 33 250 bloques. La capa temporal 0 concentró 773 696 de 970 368 candidatos direccionales intra en imágenes inter, de los que la regla angular existente excluyó 292 814. Conviene priorizar los candidatos restantes de la capa base y medir la pérdida de ganadores antes de ampliar el descarte.

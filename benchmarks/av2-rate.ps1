@@ -56,6 +56,13 @@ if($runMode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9-final[1
     $direct=1
 }
 Assert-Av2Direct $gpu $direct
+$intraGate=0
+if($runMode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-intra([1-6])$'){
+    $runMode=$Matches[1]
+    $intraGate=[int]$Matches[2]
+}
+if($intraGate -in 2,4,6){throw 'Intra audit is diagnostic only'}
+Assert-Av2IntraGate $gpu $intraGate
 $warpCache=-1
 if($runMode -match '^(.+-rank17-contest5-angle1-key[13]-stop(?:9|1[13]))-warp([013])$'){
     $runMode=$Matches[1]
@@ -193,6 +200,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
     VKCF_AV2_CDEF_DIRECT=$direct
     VKCF_AV2_FINAL=$finalMode
+    VKCF_AV2_INTRA_GATE=$intraGate
     VKCF_AV2_WARP_CACHE=if($warpCache -ge 0){"$warpCache"}else{''}
     VKCF_AV2_STOP=$stopMode
     VKCF_AV2_SEED=$seedMode
@@ -259,6 +267,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2Final $p $finalMode
     Assert-Av2GdfPlanes $p $settings.VKCF_AV2_GDF_PLANES
     Assert-Av2Stop $p $stopMode $warpCache
+    Assert-Av2IntraGate $p $intraGate
     Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode
     Assert-Av2KeyAngle $p $keyAngleMode

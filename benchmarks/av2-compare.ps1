@@ -69,6 +69,7 @@ $cases=foreach($directory in $Directories){
     }
     $geometry=$null
     $quality=@{}
+    $gateUsed=$true
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
         $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
@@ -120,6 +121,23 @@ $cases=foreach($directory in $Directories){
             if($control.Count -ne 1 -or $control[0].sha256 -ne $row.sha256 -or
                (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutDirect.ivf").Hash -ne $row.sha256){
                 throw "CDEF view changed bitstream $base"
+            }
+        }
+        $intraGate=0
+        if($withoutDirect -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-intra([1-6])$'){
+            $withoutDirect=$Matches[1]
+            $intraGate=[int]$Matches[2]
+        }
+        if(($null -ne $row.intraGate -and $row.intraGate -notmatch '^[0-6]$') -or [int]$row.intraGate -ne $intraGate){
+            throw "Bad intra gate metadata $base"
+        }
+        Assert-Av2IntraGate $p $intraGate
+        if($intraGate -and !(($p.intra_gate.bins|Measure-Object blocks -Sum).Sum)){$gateUsed=$false}
+        if($intraGate -in 2,4,6){
+            $control=@($allRows|Where-Object {$_.mode -eq $withoutDirect -and $_.round -eq $row.round})
+            if($control.Count -ne 1 -or $control[0].sha256 -ne $row.sha256 -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutDirect.ivf").Hash -ne $row.sha256){
+                throw "Intra audit changed output $base"
             }
         }
         $cache=if($null -eq $row.warpCache){-1}elseif($row.warpCache -match '^(-1|[0-4])$'){[int]$row.warpCache}else{throw "Bad cache metadata $base"}
@@ -620,7 +638,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped;frameStorage=[int]$cpu[0].frameStorage;miLayout=[int]$cpu[0].miLayout;workerStorage=[int]$cpu[0].workerStorage
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=$gateUsed -and [int]$gpu[0].intraGate -notin 2,4,6 -and [int]$gpu[0].warpCache -notin 2,4 -and [int]$gpu[0].finalMode -notin 2,4,6,8 -and [int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8,10,12,14 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

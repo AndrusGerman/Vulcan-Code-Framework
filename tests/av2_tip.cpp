@@ -330,12 +330,16 @@ static bool rmvTest(unsigned mode){
     }
     return !vkcf_me_close(s)&&ok;
 }
-static bool momentTest(unsigned mode){
+static bool momentTest(unsigned mode,bool gate=false){
+    const char* settings[][2]={{"VKCF_AV2_STOP","13"},{"VKCF_AV2_RANK","17"},{"VKCF_AV2_CONTEST","5"},
+        {"VKCF_AV2_ANGLE","1"},{"VKCF_AV2_KEY_ANGLE","3"},{"VKCF_AV2_WARP_CACHE","0"},{"VKCF_AV2_INTRA_GATE","6"}};
+    if(gate)for(auto& setting:settings)SetEnvironmentVariableA(setting[0],setting[1]);
     SetEnvironmentVariableA("VKCF_AV2_TIP","3");
     SetEnvironmentVariableA("VKCF_AV2_RECON","1");
     SetEnvironmentVariableA("VKCF_AV2_MOMENTS",mode==1?"1":"2");
     void* s=vkcf_me_open(71,nullptr);
     SetEnvironmentVariableA("VKCF_AV2_MOMENTS",nullptr);
+    if(gate)for(auto& setting:settings)SetEnvironmentVariableA(setting[0],nullptr);
     SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
     if(!s)return false;
     constexpr unsigned w=128,h=128,p=w+5,cells=w*h/256,words=1+17*cells+VKCF_MOMENT_WORDS;
@@ -350,7 +354,7 @@ static bool momentTest(unsigned mode){
         b[i]=i<8*p?1023:0;
     }
     for(unsigned i=0;i<mv.size();i++)mv[i]=i*413351u;
-    bool ok=vkcf_tip_moments(s)==mode&&vkcf_av2_field(s,data.data(),w,w,h,0,field.data(),field.size())==26;
+    bool ok=vkcf_intra_gate_policy(s)==(gate?6u:0u)&&vkcf_tip_moments(s)==mode&&vkcf_av2_field(s,data.data(),w,w,h,0,field.data(),field.size())==26;
     auto run=[&](unsigned n){
         vkcf_tip_extended(s,w,h,src.data(),p,a.data(),p,b.data(),p,mv.data(),1,map.data(),w/16,h/16,n);
     };
@@ -371,6 +375,18 @@ static bool momentTest(unsigned mode){
         }
         const unsigned pos=1+cells+VKCF_MOMENT_WORDS+4*(y/8*(w/8)+x/8)+2*r;
         ok&=map[pos]==uint32_t(sum)&&map[pos+1]==uint32_t(sse);
+    }
+    if(gate){
+        mv.fill(0);
+        for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+            const auto k=y*p+x;
+            src[k]=a[k]=b[k]=((x^y)&1)?1023:0;
+            // Bottom left of each cell always disagrees with the temporal pair.
+            if((y&8)&&!(x&8))b[k]=1023-src[k];
+        }
+        run(words);
+        for(unsigned i=0;i<cells;i++)ok&=((map[i+1]>>20)&255u)==0xcfu;
+        ok&=map.back()==0xdeadbeef;
     }
     return !vkcf_me_close(s)&&ok;
 }
@@ -593,7 +609,7 @@ int main(){
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!projectedTest()){std::fprintf(stderr,"TIP8 projection failure\n");return 1;}
     if(!rmvTest(1)||!rmvTest(2)||!rmvTest(3)||!rmvTest(4)){std::fprintf(stderr,"GPU refineMV failed\n");return 1;}
-    if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
+    if(!momentTest(1)||!momentTest(2)||!momentTest(1,true)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}

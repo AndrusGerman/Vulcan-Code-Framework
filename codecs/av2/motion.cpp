@@ -492,7 +492,17 @@ struct Session {
         return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned contest()const{return mode==71||mode==69?contestMode:0u;}
-    struct Contest {Counter blocks{0},generated{0},intra{0},ns{0};} contestBins[3]{};
+    struct Contest {Counter blocks{0},generated{0},intra{0},ns{0};} contestBins[3]{},gateBins[3]{};
+    const unsigned intraGateMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_INTRA_GATE",v,2)==1&&v[0]>='1'&&v[0]<='6'?
+            unsigned(v[0]-'0'):0u;
+    }();
+    unsigned intraGate()const{
+        return intraGateMode && mode==71 && cacheSelected() && cacheOverride==0 && stopPolicy()==13 &&
+            keyAngle()==3 && momentsMode==1 && tipMode==3 && reconMode==1 ? intraGateMode:0u;
+    }
+    Counter gateMaps{0},gateTiles{0},gateChecks{0},gateErrors{0},gateLevels[4]{};
     struct MotionGrade {Counter blocks{0},pme{0},subpel{0},highest{0};} motionGrades[3]{};
     uint64_t contestFrames=0,contestTiles=0,contestChecked=0,contestErrors=0;
     const unsigned txMode=[](){
@@ -776,6 +786,14 @@ struct Session {
             for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(intraGate()){
+            auto& r=j["intra_gate"];
+            r={{"mode",intraGate()},{"frames",gateMaps.load()},{"tiles",gateTiles.load()},
+               {"checked",gateChecks.load()},{"errors",gateErrors.load()}};
+            for(auto& n:gateLevels)r["grades"].push_back(n.load());
+            for(auto& b:gateBins)r["bins"].push_back({{"blocks",b.blocks.load()},{"candidates",b.generated.load()},
+                {"intra_winners",b.intra.load()},{"worker_ms",b.ns.load()/1e6}});
         }
         if(contest()){
             auto& r=j["contest_gpu"];
@@ -1610,7 +1628,10 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
         const unsigned cells=blocks/4;
         const unsigned moments=map&&pitch==w/16&&rows==h/16&&w==16*pitch&&h==16*rows&&
             words>=1u+VKCF_MOMENT_WORDS+17u*cells?vkcf_tip_moments(s):0u;
-        const uint32_t args[]={offset,w,h,motion,transform,moments};
+        const unsigned intraGate=moments?s->intraGate():0u;
+        const bool gateAudit=intraGate&&!(intraGate&1u);
+        unsigned gradeCount[4]={};
+        const uint32_t args[]={offset,w,h,motion,transform,moments,intraGate};
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
         cmd.dispatch(w/8,h/8,1);
         // The existing upload already includes both references and the
@@ -1638,7 +1659,10 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
         uint64_t single=0,gain=0,disagree=0,differences=0;
         for(unsigned i=0;i<blocks;i++){
             const auto raw=scores+4*i;
-            const unsigned flags=raw[3]>>16;
+            const unsigned grade=raw[3]>>22;
+            if(grade>(intraGate?3u:0u)){s->failed(__func__,__LINE__);return 0;}
+            if(intraGate)++gradeCount[grade];
+            const unsigned flags=(raw[3]>>16)&63u;
             const unsigned cost[]={raw[0]&65535u,raw[1]&65535u,raw[2]&65535u,raw[3]&65535u};
             if(flags>(transform?63u:7u)){s->failed(__func__,__LINE__);return 0;}
             if(reuse){
@@ -1652,12 +1676,12 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
                     if(!bit)cell=0;
                     const unsigned packed=unsigned(predicted)|((flags&4u)<<2)|
                         ((flags&8u)<<5)|((flags&16u)<<8)|((flags&32u)<<11);
-                    cell|=packed<<bit;
+                    cell|=(packed<<bit)|(grade<<(20+2*bit));
                 }
             }
             if(*std::max_element(cost,cost+4)>64*1023){s->failed(__func__,__LINE__);return 0;}
-            if(audit){
-                unsigned cpu[4]={},edges=0;
+            if(audit||gateAudit){
+                unsigned cpu[4]={},edges=0,horizontalCost=0,verticalCost=0;
                 int samples[3][64];
                 for(int dy=0;dy<8;dy++)for(int dx=0;dx<8;dx++){
                     int x=(i%(w/8))*8+dx,y=(i/(w/8))*8+dy;
@@ -1678,6 +1702,11 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
                         samples[0][dy*8+dx]=sample-u;
                         samples[1][dy*8+dx]=sample-v;
                         samples[2][dy*8+dx]=sample-(u+v+1)/2;
+                    }
+                    if(gateAudit){
+                        const int left=std::max(0,x-dx-1),top=std::max(0,y-dy-1);
+                        horizontalCost+=std::abs(sample-int(src[size_t(y)*ss+left]));
+                        verticalCost+=std::abs(sample-int(src[size_t(top)*ss+x]));
                     }
                     bool horizontal=(dx&1)==(dy&1);
                     edges+=std::abs(sample-int(src[size_t(y^int(!horizontal))*ss+(x^int(horizontal))]));
@@ -1710,12 +1739,28 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
                         if(satd<=(transform==1?360u:720u))mask|=8u<<r;
                     }
                 }
+                if(gateAudit){
+                    const unsigned temporal=std::min(best,cpu[2]);
+                    const unsigned spatial=std::min(horizontalCost,verticalCost);
+                    const unsigned expected=
+                        cpu[3]<=1024&&temporal<=320+edges/4&&temporal*2+64<=spatial?3:
+                        cpu[3]<=2048&&temporal<=512+edges/2&&temporal*4+64<=spatial*3?2:
+                        cpu[3]<=4096&&temporal<=768+edges&&temporal<=spatial+64?1:0;
+                    incorrect|=grade!=expected;
+                }
                 differences+=incorrect||!std::equal(cpu,cpu+4,cost)||mask!=flags;
             }
             unsigned best=std::min(cost[0],cost[1]);
             single+=best;
             gain+=best-std::min(best,cost[2]);
             disagree+=cost[3];
+        }
+        if(intraGate){
+            ++s->gateMaps;s->gateTiles+=blocks;
+            for(unsigned i=0;i<4;i++)s->gateLevels[i]+=gradeCount[i];
+            if(gateAudit){
+                s->gateChecks+=blocks;s->gateErrors+=differences;s->checks+=blocks;s->errors+=differences;
+            }
         }
         s->tipExec.add(begin);
         s->tipBlocks+=blocks;s->tipGain+=gain;s->tipSingle+=single;s->tipDelta+=disagree;
@@ -2496,6 +2541,16 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_intra_gate_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->intraGate():0u;
+}
+void vkcf_intra_gate_record(void* opaque,unsigned grade,unsigned candidates,unsigned intra,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!grade||grade>3)return;
+    auto& b=s->gateBins[grade-1];
+    ++b.blocks;b.generated+=candidates;b.intra+=intra;b.ns+=ns;
 }
 unsigned vkcf_contest_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

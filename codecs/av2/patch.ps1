@@ -100,3 +100,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/branch-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/warp-profile-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/warp-reuse-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/intra-gate-patch.ps1" -AV2 $AV2

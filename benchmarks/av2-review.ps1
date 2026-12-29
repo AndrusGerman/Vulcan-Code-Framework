@@ -281,7 +281,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|intra[246]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -467,6 +467,42 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
         throw 'Invalid warp reuse coverage'
     }
 }
+function Assert-Av2IntraGate($Profile,[ValidateRange(0,6)][int]$Mode){
+    $g=$Profile.intra_gate
+    if(!$Mode){
+        if($null -ne $g){throw 'Unexpected intra gate'}
+        return
+    }
+    $audit=$Mode%2 -eq 0
+    foreach($field in 'mode','frames','tiles','checked','errors'){
+        if("$($g.$field)" -notmatch '^\d+$'){throw 'Missing or invalid intra gate counter'}
+    }
+    if($Profile.mode -ne 71 -or $Profile.stop_gpu.mode -ne 13 -or
+       $null -eq $Profile.stop_gpu.cache_override -or $Profile.stop_gpu.cache_override -ne 0 -or
+       $g.mode -ne $Mode -or $g.frames -le 0 -or $g.frames -ne $Profile.tip_moments.frames -or
+       $g.tiles -le 0 -or $g.tiles -ne $Profile.tip_moments.tiles -or $g.tiles -ne $Profile.tip_gpu.blocks -or
+       $g.checked -ne [int]$audit*$g.tiles -or $g.errors -ne 0 -or
+       $g.grades.Count -ne 4 -or $g.bins.Count -ne 3){throw 'Invalid intra gate coverage'}
+    $sum=0L
+    foreach($n in $g.grades){
+        if("$n" -notmatch '^\d+$'){throw 'Invalid intra grade'}
+        $sum+=[long]$n
+    }
+    if($sum -ne $g.tiles){throw 'Inconsistent intra grades'}
+    $minimum=if($Mode -le 2){3}elseif($Mode -le 4){2}else{1}
+    for($i=0;$i -lt 3;$i++){
+        $b=$g.bins[$i]
+        foreach($k in 'blocks','candidates','intra_winners'){
+            if("$($b.$k)" -notmatch '^\d+$'){throw 'Invalid intra counter'}
+        }
+        if($b.candidates -lt $b.blocks -or $b.intra_winners -gt $b.blocks -or
+           $null -eq $b.worker_ms -or $b.worker_ms -lt 0 -or ![double]::IsFinite([double]$b.worker_ms) -or
+           (!$b.blocks -and ($b.candidates -or $b.worker_ms)) -or
+           (!$audit -and ($b.intra_winners -or $b.worker_ms)) -or
+           ($i+1 -lt $minimum -and $b.blocks)){throw 'Invalid intra gate decisions'}
+    }
+}
+
 function Assert-Av2WarpCache($s,[int]$Mode,[ValidateRange(-1,4)][int]$Cache){
     $policy=0
     if($Cache -ge 0){
