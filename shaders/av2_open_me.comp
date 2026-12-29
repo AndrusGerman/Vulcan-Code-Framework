@@ -197,10 +197,36 @@ void directions(uvec2 tile,uint dest){
 // Estimate whether refining the full-pel vector is useful on PA luma.
 // Sixteen lanes cooperate per reference. Only a bitmask crosses to the CPU.
 // This proxy does not replace AV2 interpolation in the final prediction.
+// A translation accounts for the mean of 16 motion vectors. The two
+// centered coordinates {-3,-1,1,3} are orthogonal with squared norm 80.
+// Project the remaining motion onto the four affine slopes. Random
+// disagreement between vectors alone is weak evidence for a warp.
+shared uint fitVote[7];
+int norm2(ivec2 v){return v.x*v.x+v.y*v.y;}
+uint lowAffineGain(uint pos,bool rapid){
+    ivec2 mean=ivec2(0),sx=ivec2(0),sy=ivec2(0);
+    int energy=0;
+    uint split=0u;
+    for(uint k=0;k<16u;k++){
+        uint word=outData[pos+5u+k];
+        ivec2 v=ivec2(bitfieldExtract(int(word),20,6),bitfieldExtract(int(word),26,6));
+        ivec2 xy=morton(k)*2-ivec2(3);
+        mean+=v;sx+=xy.x*v;sy+=xy.y*v;
+        energy+=norm2(v);split+=word&0xfffffu;
+    }
+    int total=5*(16*energy-norm2(mean));
+    int explained=norm2(sx)+norm2(sy);
+    uint original=outData[pos]&0xfffffu;
+    if(split>original || original>(rapid?196608u:98304u))return 0u;
+    if(100u*(original-split)>(rapid?55u:30u)*original+51200u)return 0u;
+    return uint(total>=0 && explained<=total &&
+                (total<=(rapid?2560:640) || explained*100<=(rapid?45:22)*total));
+}
 shared uint phaseSad[7*9];
 void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
     if(lane<63)phaseSad[lane]=0;
+    if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
     barrier();
     uint r=lane/16;
     if(r<p.refs){
@@ -282,7 +308,7 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
                     mask|=128u;
                 if(cost<=(broad?32768u:16384u) && gain*100<=(broad?6u:2u)*cost+12800u)
                     mask|=32768u;
-                if(p.tree==10){
+                if(p.tree==10 || p.tree>=18u){
                     // Reference-specific decisions. Require spatial coherence
                     // separately for both predictors of a compound candidate.
                     uint marks=0x80000000u;
@@ -297,6 +323,7 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
                         if(coherentFit || sub>cost+cost/4u+2048u)marks|=1u<<a;
                         if(firm || sub>cost+cost/2u+4096u)marks|=1u<<(8u+a);
                         if(coherentFit)marks|=1u<<(16u+a);
+                        if(p.tree>=18u)marks|=fitVote[a]<<(23u+a);
                     }
                     outData[dest+8u*gl_NumWorkGroups.x*gl_NumWorkGroups.y]=marks;
                 }
@@ -315,7 +342,7 @@ void makePairs(){
         // edge tiles invalid before publishing the table to SVT.
         uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
         uint tileId=tile.y*gl_NumWorkGroups.x+tile.x;
-        if(p.tree==10 && lane==0)outData[dest+8u*tiles]=0u;
+        if((p.tree==10 || p.tree>=18u) && lane==0)outData[dest+8u*tiles]=0u;
         if(lane==0)for(uint a=(tile.x>=nx||tile.y>=ny)?0u:p.refs;a<7;a++)
             outData[dest+tiles+6*tileId+a]=0xffffffffu;
     }
@@ -400,7 +427,7 @@ void budget(){
 }
 void main(){
     if(p.tree==13u||p.tree==14u||p.tree==17u){budget();return;}
-    if(p.tree>=4 && p.tree<=10){makePairs();return;}
+    if((p.tree>=4 && p.tree<=10)||p.tree>=18u){makePairs();return;}
     if(p.tree!=0){makeTree();return;}
     uint lane=gl_LocalInvocationIndex;
     ivec2 origin=ivec2(gl_WorkGroupID.xy)*64;

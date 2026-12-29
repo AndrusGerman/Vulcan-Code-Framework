@@ -20,19 +20,28 @@ static bool vkcf_omit_warp_ref(PictureControlSet* pcs,ModeDecisionContext* ctx,
     const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
     if(w<16 || h<16 || x+w>p->enhanced_pic->width || y+h>p->enhanced_pic->height)return false;
     const uint32_t bits=route==2?(((1u<<a)|(1u<<b))<<16):1u<<(a+(p->is_highest_layer?0:8));
-    for(unsigned j=y/64;j<=(y+h-1)/64;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++)
-        if((hints[j*pitch+i]&bits)!=bits)return false;
+    unsigned extra=0;
+    for(unsigned j=y/64;j<=(y+h-1)/64;j++)for(unsigned i=x/64;i<=(x+w-1)/64;i++){
+        const unsigned word=hints[j*pitch+i];
+        if((word&bits)==bits)continue;
+        // The three old masks remain intact. Require agreement of both
+        // references for a compound that failed the ordinary test.
+        const unsigned fit=(word>>23)&127u;
+        const unsigned need=(1u<<a)|(route==2?1u<<b:0u);
+        if((fit&need)!=need)return false;
+        extra=4;
+    }
     if(route==2){
         const MB_MODE_INFO* m=&ctx->fast_cand_array[count-1].mbmi;
         if(!has_second_ref(m) || m->motion_mode!=SIMPLE_TRANSLATION || m->skip_mode)return false;
-        return vkcf_warp_ref_skip(pcs->scs->static_config.vkcf_session,route,w*h);
+        return vkcf_warp_ref_skip(pcs->scs->static_config.vkcf_session,route+extra,w*h);
     }
     for(unsigned k=0;k<count;k++){
         const MB_MODE_INFO* m=&ctx->fast_cand_array[k].mbmi;
         if((unsigned)m->ref_frame[0]==a && m->ref_frame[1]==NONE_FRAME &&
            (m->mode==NEWMV || m->mode==NEARMV) && m->motion_mode==SIMPLE_TRANSLATION &&
            !m->skip_mode && !m->bawp_flag[0] && !m->refinemv_flag)
-            return vkcf_warp_ref_skip(pcs->scs->static_config.vkcf_session,route,w*h);
+            return vkcf_warp_ref_skip(pcs->scs->static_config.vkcf_session,route+extra,w*h);
     }
     return false;
 }

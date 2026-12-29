@@ -89,6 +89,31 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    static bool lowAffineGain(const uint32_t* rec,bool rapid){
+        // Independent scalar check. Recover the raster vector field, then
+        // measure the centered energy explicitly instead of squaring totals.
+        int64_t total=0,explained=0;
+        unsigned split=0;
+        for(unsigned i=0;i<16;i++)split+=MotionTable::cost(rec[5+i]);
+        const unsigned parent=MotionTable::cost(*rec);
+        if(split>parent||parent>(rapid?196608u:98304u)||
+           100u*(parent-split)>(rapid?55u:30u)*parent+51200u)return false;
+        for(unsigned axis=0;axis<2;axis++){
+            int values[16],mean=0;
+            int64_t xSlope=0,ySlope=0;
+            for(int y=0;y<4;y++)for(int x=0;x<4;x++){
+                const unsigned k=(x&1)+2*(y&1)+4*(x>>1)+8*(y>>1);
+                int v=int16_t(MotionTable::vectorBits(rec[5+k])>>(16*axis));
+                values[4*y+x]=v;
+                mean+=v;
+                xSlope+=v*(2*x-3);ySlope+=v*(2*y-3);
+            }
+            for(int v:values)total+=5LL*(16*v-mean)*(16*v-mean);
+            explained+=xSlope*xSlope+ySlope*ySlope;
+        }
+        total/=16;
+        return explained<=total&&(total<=(rapid?2560:640)||100*explained<=(rapid?45:22)*total);
+    }
     static unsigned localVote(const MotionTable& table,const VkcfMePlane& pic,unsigned x,unsigned y,bool rapid){
         const auto block=table.block(x/4,y/4);
         if(!block)return 0;
@@ -306,7 +331,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -367,6 +392,7 @@ struct OpenMe {
                 // Both readers depend on the original search barrier. The
                 // disjoint output slices need no dependency on each other.
                 pc.tree=vectors?(warp?warp:7u):probe?6:angular?5:4;
+                if(pc.tree==10 && fit)pc.tree=fit>=3?19u:18u;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
                 if(rate){

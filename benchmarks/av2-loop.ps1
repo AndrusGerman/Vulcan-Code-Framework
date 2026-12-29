@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorFit=$env:VKCF_AV2_FIT
+        $fitMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-fit([1-4])$'){
+            $mode=$Matches[1]
+            $fitMode=[int]$Matches[2]
+        }
         $priorMoments=$env:VKCF_AV2_MOMENTS
         $momentsMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-local[13])?-tip[13]-recon[1357](?:-[a-z0-9]+)*)-moments([12])$'){
@@ -109,6 +115,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_FIT="$fitMode"
             $env:VKCF_AV2_MOMENTS="$momentsMode"
             $env:VKCF_AV2_MOSAIC="$mosaicMode"
             $env:VKCF_AV2_LR="$lrMode"
@@ -124,6 +131,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_FIT=$priorFit
             $env:VKCF_AV2_MOMENTS=$priorMoments
             $env:VKCF_AV2_MOSAIC=$priorMosaic
             $env:VKCF_AV2_LR=$priorLr
@@ -182,6 +190,15 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $fit=$p.fit_gpu
+        $extraWarp=[long]$fit.stack+[long]$fit.refined+[long]$fit.compound
+        if([int]$fit.mode -ne $fitMode -or ($fitMode -and (
+           !$fit.regions -or $fit.regions -ne $p.open_me.anchors -or $fit.differences -or
+           $fit.votes -gt $fit.regions -or $extraWarp -gt $p.warp.ref_skipped -or
+           ($fitMode -in 2,4 -and ($fit.checked -ne $fit.regions -or $extraWarp)) -or
+           ($fitMode -in 1,3 -and $fit.checked)))){
+            throw "Invalid Vulkan affine fit $prefix"
         }
         $mom=$p.tip_moments
         $screen=$p.screen
@@ -458,6 +475,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            fitMode=$fitMode;fitRegions=$fit.regions;fitVotes=$fit.votes;fitExtra=$extraWarp;
             momentsMode=$momentsMode;momentsMaps=$mom.frames;momentsTiles=$mom.tiles;
             mosaicMode=$mosaicMode;mosaicUsed=$mx.used;mosaicChecked=$mx.checked;
             lrMode=$lrMode;lrProbes=$lr.compute.calls;lrTiles=$lr.tiles;lrSkipped=$lr.skipped;lrProbeMs=$lr.compute.ms;
@@ -485,6 +503,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-fit[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "Fit audit changed output for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-moments[12]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

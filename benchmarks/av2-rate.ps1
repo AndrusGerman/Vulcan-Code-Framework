@@ -38,6 +38,10 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
+if($runMode -match '^(.+)-fit([13])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.fit_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched affine fit'}
+}elseif($gpu.fit_gpu.mode){throw 'Missing affine fit mode'}
 if($runMode -match '^(.+)-moments1$'){
     $runMode=$Matches[1]
     if($gpu.tip_moments.mode -ne 1){throw 'Mismatched temporal variance policy'}
@@ -72,6 +76,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_FIT=[int]$gpu.fit_gpu.mode
     VKCF_AV2_MOMENTS=[int]$gpu.tip_moments.mode
     VKCF_AV2_MOSAIC=[int]$gpu.mosaic_gpu.mode
     VKCF_AV2_LR=[int]$gpu.lr_gpu.mode
@@ -107,6 +112,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
+       [int]$p.fit_gpu.mode -ne $settings.VKCF_AV2_FIT -or $p.fit_gpu.differences -or
        [int]$p.tip_moments.mode -ne $settings.VKCF_AV2_MOMENTS -or
        ($settings.VKCF_AV2_MOMENTS -and (!$p.screen.queries -or $p.screen.errors)) -or
        [int]$p.mosaic_gpu.mode -ne $settings.VKCF_AV2_MOSAIC -or $p.mosaic_gpu.differences -or

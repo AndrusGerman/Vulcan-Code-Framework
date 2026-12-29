@@ -224,6 +224,13 @@ struct Session {
         return unsigned(v[0]-'0');
     }();
     Counter localCells{0},localChecked{0},localErrors{0},localStable{0},localInter{0},localClear{0};
+    const unsigned fitMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_FIT",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    unsigned fit()const{return mode==69||mode==71?fitMode:0u;}
+    Counter fitTotal{0},fitSelected{0},fitWrong{0},fitChecked{0},fitExtra[3]{};
     const unsigned mosaicMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_MOSAIC",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -340,6 +347,9 @@ struct Session {
             {"disagree",lrDisagree.load()},{"sse",lrSse.load()},{"gain",lrGain.load()},{"local_gain",lrLocalGain.load()}};
         if(rowPool)j["tip_rows"]={{"workers",rowPool->size()},{"audit",rowAudit},{"time",rowTime.dump()},
             {"rows",rowCount.load()},{"samples",rowSamples.load()},{"differences",rowFailures.load()}};
+        if(fit())j["fit_gpu"]={{"mode",fit()},{"regions",fitTotal.load()},{"votes",fitSelected.load()},
+            {"checked",fitChecked.load()},{"differences",fitWrong.load()},{"stack",fitExtra[0].load()},
+            {"refined",fitExtra[1].load()},{"compound",fitExtra[2].load()}};
         if(mosaic())j["mosaic_gpu"]={{"mode",mosaicMode},{"checked",mosaicTiles.load()},{"differences",mosaicWrong.load()},
             {"considered",mosaicTried.load()},{"proposed",mosaicAccepted.load()},{"low_layer",mosaicLow.load()},
             {"weak_regions",mosaicWeak.load()},{"used",(mosaicMode&1u)?mosaicAccepted.load():0}};
@@ -458,7 +468,9 @@ int vkcf_center_enabled(void* opaque){
 }
 int vkcf_warp_ref_skip(void* opaque,unsigned route,unsigned pixels){
     auto s=static_cast<Session*>(opaque);
-    if(!s||s->mode<69||s->mode>71||route>=3)return 0;
+    if(!s||s->mode<69||s->mode>71)return 0;
+    if(route>=4 && route<=6 && (s->fit()&1u)){route-=4;++s->fitExtra[route];}
+    if(route>=3)return 0;
     ++s->refSuggested;++s->refRoute[route];
     if(s->mode==70)return 0;
     ++s->refSkipped;s->refPixels+=pixels;
@@ -1117,7 +1129,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic(),s->fit());
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -1168,6 +1180,28 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                 s->warpTiles+=pitch*rows;
                 const bool dual=s->mode>=69&&9*pitch*rows<=cells;
                 if(dual)s->refTiles+=pitch*rows;
+                if(dual&&s->fit()){
+                    const bool audit=!(s->fit()&1u);
+                    unsigned errors=0,selected=0;
+                    for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<pitch;x++){
+                        auto& word=map[8*pitch*rows+y*pitch+x];
+                        unsigned mask=(word>>23)&127u;
+                        for(unsigned b=mask;b;b&=b-1)++selected;
+                        auto block=table->block(x,y);
+                        if(!block){errors+=mask!=0;continue;}
+                        if(audit){
+                            unsigned refMask=0;
+                            for(unsigned r=0;r<table->refs;r++)
+                                refMask|=unsigned(av2::OpenMe::lowAffineGain(block+85*r,s->fit()>=3))<<r;
+                            errors+=refMask!=mask;
+                            word&=~(127u<<23);
+                        }else errors+=(mask>>table->refs)!=0;
+                    }
+                    const unsigned regions=table->nx*table->ny*table->refs;
+                    s->fitTotal+=regions;s->fitSelected+=selected;
+                    if(audit){s->fitChecked+=regions;s->checks+=regions;}
+                    s->fitWrong+=errors;s->errors+=errors;
+                }
                 if(s->mode==67||s->mode==70){
                     unsigned wrong=0,badRefs=0;
                     const bool broad=s->mode==70;

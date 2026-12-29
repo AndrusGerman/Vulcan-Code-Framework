@@ -81,13 +81,21 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutMoments=$Mode -replace '-moments[12]$',''
+            $withoutFit=$Mode -replace '-fit[1-4]$',''
+            $fit=[int]$row.fitMode
+            $extraWarp=[long]$p.fit_gpu.stack+[long]$p.fit_gpu.refined+[long]$p.fit_gpu.compound
+            if($fit -ne [int]$p.fit_gpu.mode -or $fit -notin 0,1,3 -or
+               ($fit -and ($Mode -ne "$withoutFit-fit$fit" -or $p.fit_gpu.differences -or !$extraWarp -or
+                $extraWarp -ne [int]$row.fitExtra -or $p.fit_gpu.checked -or
+                $p.fit_gpu.regions -ne [int]$row.fitRegions -or $p.fit_gpu.votes -ne [int]$row.fitVotes)) -or
+               (!$fit -and $withoutFit -ne $Mode)){throw "Invalid affine fit $base"}
+            $withoutMoments=$withoutFit -replace '-moments[12]$',''
             $mom=[int]$row.momentsMode
             if($mom -ne [int]$p.tip_moments.mode -or $mom -notin 0,1 -or
-               ($mom -and ($Mode -ne "$withoutMoments-moments1" -or $p.screen.errors -or !$p.screen.skipped_pixels -or
+               ($mom -and ($withoutFit -ne "$withoutMoments-moments1" -or $p.screen.errors -or !$p.screen.skipped_pixels -or
                 $p.screen.checked -or $p.screen.queries -ne [int]$row.screen_queries -or
                 $p.tip_moments.tiles -ne [int]$row.momentsTiles -or $p.tip_moments.frames -ne [int]$row.momentsMaps)) -or
-               (!$mom -and $withoutMoments -ne $Mode)){throw "Invalid temporal variance $base"}
+               (!$mom -and $withoutMoments -ne $withoutFit)){throw "Invalid temporal variance $base"}
             $withoutMosaic=$withoutMoments -replace '-mosaic[1-4]$',''
             $mx=[int]$row.mosaicMode
             if($mx -ne [int]$p.mosaic_gpu.mode -or $mx -notin 0,1,3 -or $p.mosaic_gpu.differences -or
