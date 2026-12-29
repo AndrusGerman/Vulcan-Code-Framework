@@ -291,6 +291,32 @@ function Assert-Av2Stop($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'No shortlist stop opportunities'}
 }
+function Assert-Av2Direct($Profile,[ValidateRange(0,1)][int]$Mode,[switch]$ExpectFallback){
+    $view=$Profile.cdef_view
+    if(!$Mode){
+        if($null -ne $view){throw 'Unexpected CDEF view'}
+        return
+    }
+    $calls=[long]$Profile.cdef_gpu.compute.calls
+    $blocks=[long]$Profile.cdef_gpu.blocks
+    if(!$calls -or !$blocks -or $blocks%$calls -or !$view -or !$Profile.cdef_gpu.streamed){
+        throw 'Missing fixed-resolution CDEF stream'
+    }
+    foreach($key in 'frames','fallback','applied','host_copy_bytes_saved'){
+        if($null -eq $view.$key -or [long]$view.$key -lt 0){throw "Invalid CDEF view field $key"}
+    }
+    if($ExpectFallback){
+        if(!$view.fallback -or $view.fallback -gt $calls -or $view.frames -or $view.applied -or $view.host_copy_bytes_saved){
+            throw 'Expected CDEF fallback only'
+        }
+        return
+    }
+    if(!$view.frames -or $view.frames+$view.fallback -gt $calls -or $view.applied -gt $view.frames -or
+       [long]$view.host_copy_bytes_saved -ne (2*[long]$view.frames+$view.applied)*3*64*($blocks/$calls)){
+        throw 'Inconsistent CDEF host copy accounting'
+    }
+}
+
 function Assert-Av2Seed($Profile,[ValidateRange(0,6)][int]$Mode){
     $s=$Profile.seed_gpu
     if(!$Mode){

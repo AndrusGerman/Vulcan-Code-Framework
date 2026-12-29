@@ -250,6 +250,11 @@ struct Session {
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_DIAGNOSTIC",v,2)==1&&v[0]=='1';
     }();
+    const bool directCdef=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_DIRECT",v,2)==1 && v[0]=='1';
+    }();
+    Counter viewFrames{0},viewFallback{0},viewApply{0},viewBytes{0};
     const unsigned isolateCdef=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_CDEF_ISOLATE",v,2)==1&&v[0]>='1'&&v[0]<='3'?
@@ -743,6 +748,8 @@ struct Session {
             {"rounds",jointRounds.load()},{"exhaustive_rounds",av2::Joint::exhaustive*jointExec.count.load()},
             {"pair_evaluations",jointEvaluations.load()},{"exhaustive_pairs",av2::Joint::exhaustive*jointPairs.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
+        if(directCdef&&(mode==69||mode==71))j["cdef_view"]={{"frames",viewFrames.load()},
+            {"fallback",viewFallback.load()},{"applied",viewApply.load()},{"host_copy_bytes_saved",viewBytes.load()}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"compact",cdefMap->compact},{"dense_bytes",cdefMap->denseBytes},
             {"columns_y",cdefMap->columnsY},{"columns_uv",cdefMap->columnsUV},
@@ -1653,6 +1660,17 @@ int vkcf_cdef_enabled(void* opaque){
     if(s->cdefIsolation()&1u){++s->nativeMapQueries;return 0;}
     return s->mode>=50?3:s->mode>=47?2:1;
 }
+int vkcf_cdef_direct(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s && s->directCdef && (s->mode==69||s->mode==71);
+}
+void vkcf_cdef_saved(void* opaque,unsigned w,unsigned h,int phase){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    if(!phase){++s->viewFallback;return;}
+    if(phase==1)++s->viewFrames;else ++s->viewApply;
+    s->viewBytes+=(phase==1?6ull:3ull)*w*h;
+}
 unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,unsigned w,unsigned h,uint32_t* map,
                             const uint16_t* original,unsigned candidates,int damping,const VkcfCdefUv* uv){
     auto s=static_cast<Session*>(opaque);
@@ -1666,6 +1684,10 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         const unsigned mask=candidates?(candidates&1023u):1023u;
         const bool uvMode=s->mode>=50;
         const bool chroma=uvMode&&trial&&uv&&uv->u&&uv->v&&uv->u_src&&uv->v_src;
+        const unsigned ys=chroma&&uv->source_stride?uv->source_stride:stride;
+        const unsigned cs=chroma&&uv->uv_stride?uv->uv_stride:stride/2;
+        const unsigned os=chroma&&uv->uv_source_stride?uv->uv_source_stride:stride/2;
+        if(ys<w || (chroma&&(cs<w/2||os<w/2)))return 0;
         // Always include the unfiltered cost for chroma-lossless blocks.
         const unsigned uvMask=chroma&&uv->mask?(uv->mask&1023u)|1u:1023u;
         if(s->combinedCdef()){
@@ -1691,15 +1713,17 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         const unsigned offset=s->cdefStage?0u:2*s->field->plane;
         auto dst=s->cdefMap->source(g,offset,(chroma?6u:trial?4u:2u)*w*h);
         if(trial){
-            if(w==stride)std::memcpy(dst+w*h,original,2*w*h);
-            else for(unsigned y=0;y<h;y++)std::memcpy(dst+w*h+y*w,original+y*stride,2*w);
+            if(w==ys)std::memcpy(dst+w*h,original,2*w*h);
+            else for(unsigned y=0;y<h;y++)std::memcpy(dst+w*h+y*w,original+size_t(y)*ys,2*w);
         }
         if(chroma){
             const uint16_t* planes[]={uv->u,uv->u_src,uv->v,uv->v_src};
             auto pos=dst+2*w*h;
-            for(auto plane:planes){
-                if(w==stride)std::memcpy(pos,plane,w*h/2);
-                else for(unsigned y=0;y<h/2;y++)std::memcpy(pos+y*w/2,plane+y*stride/2,w);
+            for(unsigned i=0;i<4;++i){
+                const auto plane=planes[i];
+                const unsigned pitch=i%2?os:cs;
+                if(w/2==pitch)std::memcpy(pos,plane,w*h/2);
+                else for(unsigned y=0;y<h/2;y++)std::memcpy(pos+y*w/2,plane+size_t(y)*pitch,w);
                 pos+=w*h/4;
             }
         }

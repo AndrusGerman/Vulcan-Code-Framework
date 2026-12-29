@@ -92,3 +92,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/early-ref-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/stop-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/seed-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/direct-cdef-patch.ps1" -AV2 $AV2

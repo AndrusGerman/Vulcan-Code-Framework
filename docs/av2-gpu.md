@@ -1570,3 +1570,35 @@ La RTX registró 146 muestras válidas en key3, con media del 6,68 %, máximo de
 AVM verificó los tres IVF de principio a fin. Cada uno devolvió 240 cuadros, cero errores y dos registros de masterización idénticos a los de la fuente, con CICP 9/16/9, rango limitado y profundidad de 10 bits. La comprobación inicial esperaba un único registro como en tip96. Se corrigió la expectativa a los dos que tiene el control de 240 cuadros y se mantuvo la verificación de cada valor mediante `benchmarks/av2-color.cpp`.
 
 Se conserva key3 sin árboles adicionales como referencia experimental. Ninguna variante cumple el conjunto de requisitos. Queda pendiente demostrar al menos 2× en todas las rondas en distintas escenas, con una pérdida de VMAF inferior a un punto y un tamaño hasta un 5 % mayor. Las cifras no justifican iniciar la conversión completa.
+
+## 3.05 · Acceso directo a los planos de CDEF
+
+La opción de sesión `VKCF_AV2_CDEF_DIRECT=1` permite al filtro CDEF leer directamente los planos de SVT cuando procesa las pruebas de luma y croma en Vulkan. Se limita a los modos 69 y 71 con YUV 4:2:0 de 10 bits, anchura alineada a 16 muestras, paso suficiente por plano y CCSO inactivo. La preparación copia cada fila desde la imagen original o reconstruida a la memoria de subida con su propio paso. Los segmentos de búsqueda consultan la misma imagen inmutable. Tras la barrera del último segmento, el filtro escribe en la reconstrucción de SVT. Se conserva la transferencia por bandas y el mapa compacto de resultados.
+
+SVT solo libera memoria propia. En la ruta directa la primera reserva contiene el mapa y las cinco restantes quedan vacías. Las vistas de los píxeles duran hasta que termina el filtro de esa imagen. El contador `cdef_view.host_copy_bytes_saved` expresa el volumen útil de copias evitadas en RAM, sin duplicar lectura y escritura. Cada preparación ahorra seis bytes por píxel de luma y la aplicación otros tres. Los fotogramas sin pruebas de croma quedan fuera del contador. El dato no estima el tráfico PCIe ni el consumo de VRAM.
+
+El banco admite el sufijo `-direct1` tras `-rank17-contest5-angle1-key3` o `-key1`. Requiere el perfil sin sufijo en la misma ronda y comprueba el SHA-256 de los archivos, el número de envíos y la contabilidad de bytes. La ruta queda desactivada por defecto.
+
+### Comprobaciones
+
+- En 642 × 362 el ancho interno sin alineación de 16 mantuvo las copias. Cuatro preparaciones de croma usaron el camino de reserva. El primer ensayo identificó correctamente que no se estaba acelerando nada. Se repitió con `-DirectAudit -ExpectFallback -StreamBands -FusedBatch 1 -Compact` y los dos archivos dieron el mismo SHA-256.
+- En 16 imágenes UHD con LP 3 y la API de fotogramas, SwiftShader y la RTX produjeron exactamente el archivo de control anterior. El verificador AVM confirmó 10 bits, BT.2020, PQ, rango limitado, MDCV y 16 imágenes sin errores. Se evitaron 298 598 400 bytes en RAM y todavía se subieron 265 420 800 bytes de CDEF.
+- La prueba física completó 420 lotes, 360 de mapa CDEF y 8 búsquedas conjuntas. El mayor intervalo de GPU fue de 10,38 ms. Con seis filas de bloques, fusión de un grupo y transferencia compacta por bandas, los máximos de subida y lectura fueron 1 136 640 y 184 320 bytes por envío. No se observaron errores de validación ni de sincronización en esta prueba.
+
+### Primera comparación en 4K
+
+Se midieron tres pasadas consecutivas de tip96 en modo Silent, una por ruta, con 96 imágenes UHD, preset 5, LP 0, CRF 132, la misma fuente y el mismo FFmpeg. El tiempo incluye el arranque. Las dos variantes Vulkan siguen trabajando con la CPU.
+
+| Ruta | Segundos | FPS | Velocidad frente a SIMD | Bytes | PSNR 4K | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 86,907 | 1,105 | 1,000× | 1 047 909 | 53,035 | 97,226 |
+| Vulkan key3 | 66,371 | 1,446 | 1,309× | 1 091 870 | 52,424 | 96,652 |
+| Vulkan key3 directo | 62,415 | 1,538 | 1,392× | 1 091 870 | 52,424 | 96,652 |
+
+VMAF se calcula en 1080p tras el mapeo de tonos. Ambos flujos híbridos coincidieron byte por byte, también con la referencia guardada. AVM decodificó los 96 fotogramas de cada salida híbrida sin errores y verificó CICP 9/16/9, 10 bits y un registro MDCV por salida. El coste frente a CPU fue de 0,573 VMAF y un 4,195 % más de tamaño.
+
+De las 48 preparaciones de CDEF, 41 hicieron pruebas de croma. Se usaron 38 vistas y tres reservas. En las 38 aplicaciones directas se evitaron en total 2 836 684 800 bytes en RAM. Los trabajadores de preparación bajaron de 2359 a 1809 ms. La aplicación pasó de 1375 a 1425 ms. El tiempo de pared dedicado a selección de modos aún fue de 36,24 s. No se puede atribuir toda la diferencia de 3,96 s entre ejecuciones a las copias.
+
+Se registraron 128 muestras de GPU en key3 y 121 en directo. Las medias del dispositivo fueron 5,41 % y 4,69 %, con picos del 42 % y 508 MiB en ambos casos. La cobertura de telemetría de la CPU fue del 36,46 %. Los intervalos medidos en GPU sumaron 2607 y 2403 ms. El mínimo de RAM libre fue 2897 y 2518 MiB respectivamente. La variante directa esperó 27,32 s antes de la medición para recuperar margen de memoria.
+
+Con 1,392× en esta escena ya se incumple la meta de 2× en todas las escenas. Una ronda no demuestra estabilidad. La ruta permanece experimental.

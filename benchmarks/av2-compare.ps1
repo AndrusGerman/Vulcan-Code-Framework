@@ -99,12 +99,26 @@ $cases=foreach($directory in $Directories){
             throw "Frame API profile mismatch $base"
         }
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $direct=[int]$row.directMode
+        Assert-Av2Direct $p $direct
+        $withoutDirect=$row.mode -replace '-direct1$',''
+        if(($direct -and ($row.mode -ne "$withoutDirect-direct1" -or
+                $withoutDirect -notmatch '-rank17-contest5-angle1-key[13]$')) -or
+           (!$direct -and $row.mode -ne $withoutDirect) -or
+           [long]$row.directBytes -ne [long]$p.cdef_view.host_copy_bytes_saved){throw "Bad CDEF view $base"}
+        if($direct){
+            $control=@($allRows|Where-Object {$_.mode -eq $withoutDirect -and $_.round -eq $row.round})
+            if($control.Count -ne 1 -or $control[0].sha256 -ne $row.sha256 -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutDirect.ivf").Hash -ne $row.sha256){
+                throw "CDEF view changed bitstream $base"
+            }
+        }
         $stopMode=[int]$row.stopMode
         Assert-Av2Stop $p $stopMode
-        $withoutStop=$row.mode -replace '-stop[1-4]$',''
-        if(($stopMode -and ($row.mode -ne "$withoutStop-stop$stopMode" -or
+        $withoutStop=$withoutDirect -replace '-stop[1-4]$',''
+        if(($stopMode -and ($withoutDirect -ne "$withoutStop-stop$stopMode" -or
            $withoutStop -notmatch '-rank17-contest5-angle1-key[13]$')) -or
-           (!$stopMode -and $withoutStop -ne $row.mode) -or [long]$row.stopQuadrants -ne [long]$p.stop_gpu.quadrants){
+           (!$stopMode -and $withoutStop -ne $withoutDirect) -or [long]$row.stopQuadrants -ne [long]$p.stop_gpu.quadrants){
             throw "Invalid stop label $base"
         }
         if($stopMode -in 2,4){

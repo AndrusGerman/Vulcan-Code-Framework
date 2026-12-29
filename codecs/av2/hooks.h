@@ -96,9 +96,12 @@ VKCF_ME int vkcf_tip_map(void*,unsigned,unsigned,const uint16_t*,unsigned,const 
 VKCF_ME void vkcf_recon_used(void*,unsigned);
 VKCF_ME int vkcf_tip_probe(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
                            const uint16_t*,unsigned,const uint32_t*,unsigned);
+VKCF_ME int vkcf_cdef_direct(void*);
+VKCF_ME void vkcf_cdef_saved(void*,unsigned,unsigned,int);
 typedef struct VkcfCdefUv {
     const uint16_t *u,*u_src,*v,*v_src;
     unsigned mask;
+    unsigned source_stride, uv_stride, uv_source_stride;
 } VkcfCdefUv;
 VKCF_ME unsigned vkcf_cdef_dispatch(void*,const uint16_t*,unsigned,unsigned,unsigned,uint32_t*,const uint16_t*,unsigned,int,const VkcfCdefUv*);
 VKCF_ME void vkcf_cdef_cost(void*,unsigned,unsigned);

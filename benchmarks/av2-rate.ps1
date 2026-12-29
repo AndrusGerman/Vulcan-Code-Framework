@@ -50,6 +50,12 @@ $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
+$direct=0
+if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-direct1$'){
+    $runMode=$Matches[1]
+    $direct=1
+}
+Assert-Av2Direct $gpu $direct
 $stopMode=0
 if($runMode -match '^(.+-rank17-contest5-angle1-key[13])-stop([13])$'){
     $runMode=$Matches[1]
@@ -173,6 +179,7 @@ $settings=[ordered]@{
     VKCF_AV2_CDEF_COMPACT=[int]$gpu.cdef_gpu.compact
     VKCF_AV2_CDEF_STAGE=([int]$gpu.cdef_gpu.staged+[int]$gpu.cdef_gpu.streamed)
     VKCF_AV2_CDEF_FUSED=[int]$gpu.cdef_gpu.fused_batch
+    VKCF_AV2_CDEF_DIRECT=$direct
     VKCF_AV2_STOP=$stopMode
     VKCF_AV2_SEED=$seedMode
     VKCF_AV2_EARLY_REF=$earlyMode
@@ -227,6 +234,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     Assert-Av2Frames $p $frameApi $cpu.frames
+    Assert-Av2Direct $p $direct
     Assert-Av2Stop $p $stopMode
     Assert-Av2Seed $p $seedMode
     Assert-Av2Early $p $earlyMode

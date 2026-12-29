@@ -13,6 +13,8 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$MotionAudit,
       [switch]$KeyAudit,
       [switch]$EarlyAudit,
+      [switch]$DirectAudit,
+      [switch]$ExpectFallback,
       [switch]$SeedAudit,
       [switch]$StopAudit,
       [switch]$AngleAudit,
@@ -22,7 +24,9 @@ $ErrorActionPreference='Stop'
 $transfer=if($StreamBands){2}else{[int][bool]$Stage}
 if($StreamBands -and !$FusedBatch){throw 'Streamed CDEF requires a fused batch'}
 if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
-if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit+[int][bool]$EarlyAudit+[int][bool]$StopAudit+[int][bool]$SeedAudit) -gt 1){throw 'Select one motion audit at a time'}
+if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit+[int][bool]$EarlyAudit+[int][bool]$StopAudit+[int][bool]$SeedAudit+[int][bool]$DirectAudit) -gt 1){throw 'Select one motion audit at a time'}
+if($ExpectFallback -and !$DirectAudit){throw 'Fallback check needs direct audit'}
+if($DirectAudit -and !$StreamBands){throw 'Direct audit needs streamed CDEF'}
 $icd=(Resolve-Path -LiteralPath $Driver).Path
 $src=(Resolve-Path -LiteralPath $Source).Path
 $dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -49,6 +53,7 @@ $settings=@{
     VKCF_AV2_TIMELINE='1'
     VKCF_AV2_CONTEST='7'
     VKCF_AV2_STOP='0'
+    VKCF_AV2_CDEF_DIRECT='0'
     VKCF_AV2_SEED='0'
     VKCF_AV2_EARLY_REF='0'
     VKCF_AV2_KEY_ANGLE=if($EarlyAudit -or $StopAudit -or $SeedAudit){'3'}else{'0'}
@@ -77,10 +82,11 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
+    $runs=if($DirectAudit){0,1}elseif($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
     foreach($run in $runs){
-        $case=if($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit -or $SeedAudit){3}else{$run}
+        $case=if($DirectAudit){0}elseif($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit -or $SeedAudit){3}else{$run}
         if($StopAudit){$env:VKCF_AV2_STOP="$run"}
+        if($DirectAudit){$env:VKCF_AV2_CDEF_DIRECT="$run"}
         if($SeedAudit){$env:VKCF_AV2_SEED="$run"}
         if($EarlyAudit){$env:VKCF_AV2_EARLY_REF="$run"}
         if($KeyAudit){$env:VKCF_AV2_KEY_ANGLE="$run"}
@@ -88,7 +94,7 @@ try{
         if($WarpAudit){$env:VKCF_AV2_RANK="$run"}
         $policy=if($MotionAudit){$run}elseif($WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit -or $SeedAudit){5}else{7}
         $env:VKCF_AV2_CONTEST="$policy"
-        $prefix=if($SeedAudit){"$dir/seed$run"}elseif($StopAudit){"$dir/stop$run"}elseif($EarlyAudit){"$dir/early$run"}elseif($KeyAudit){"$dir/key$run"}elseif($AngleAudit){"$dir/angle$run"}elseif($MotionAudit){"$dir/contest$run"}elseif($WarpAudit){"$dir/rank$run"}else{"$dir/route$case"}
+        $prefix=if($DirectAudit){"$dir/direct$run"}elseif($SeedAudit){"$dir/seed$run"}elseif($StopAudit){"$dir/stop$run"}elseif($EarlyAudit){"$dir/early$run"}elseif($KeyAudit){"$dir/key$run"}elseif($AngleAudit){"$dir/angle$run"}elseif($MotionAudit){"$dir/contest$run"}elseif($WarpAudit){"$dir/rank$run"}else{"$dir/route$case"}
         $env:VKCF_AV2_CDEF_ISOLATE="$case"
         & "$bin/vkcf.exe" --codec av2 $src "$prefix.ivf" --segundos $Seconds --modo dual-flujo --lp 3 --preset 5 --crf 132 --perfil --av2-frames *> "$prefix.log"
         if($LASTEXITCODE -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error') -or
@@ -175,6 +181,7 @@ try{
             continue
         }
         if($MotionAudit){continue}
+        if($DirectAudit){Assert-Av2Direct $p $run -ExpectFallback:$ExpectFallback}
         if($reference -and $hash -ne $reference){throw "CDEF changed video in $case"}
         $reference=$hash
         [pscustomobject]@{route=$case;device=$p.gpu;mapSubmits=$map;jointSubmits=$joint;sha256=$hash}
