@@ -280,6 +280,17 @@ int main(){
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++)
             if(((out[tc+14*nt+y*tx+x]>>(8*q))&255u)!=OpenMe::fanVote(tm,refs[0],x,y,q))return 93;
         std::printf("Spatial margin plus fan quadrants=%u\n",4*nt);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+            false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,false,false,true,true);
+        for(unsigned k=0;k<out.size();k++)if((k<tc+14*nt||k>=tc+15*nt)&&out[k]!=spatialOnly[k])return 94;
+        auto grades=out.data()+tc+14*nt;
+        const auto checked=txMe.scoutChecks;
+        txMe.auditPrecision(tm,refs,out.data()+tc,tw,th,true,nullptr,true,grades);
+        if(txMe.scoutErrors||txMe.scoutChecks-checked!=nt)return 95;
+        unsigned kinds=0;
+        for(unsigned k=0;k<nt;k++)for(unsigned i=0;i<7;i++)kinds|=1u<<((grades[k]>>(4*i))&15u);
+        std::printf("Scout grades=%u tiles=%u\n",kinds,nt);
+        if(!(kinds&1)||!(kinds&14)||!(kinds&112))return 96;
         std::printf("Quota map tiles=%u codes=%u\n",nt,levels);
     }
     // Check all eight directions, including the clipped corner and partial

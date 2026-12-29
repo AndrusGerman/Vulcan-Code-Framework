@@ -538,6 +538,14 @@ struct Session {
     }
     uint64_t marginFrames=0,marginQuads=0,marginChecks=0,marginErrors=0;
     Contest marginBins[8][7]{};
+    const unsigned scoutMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_SCOUT",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned scout()const{return scoutMode && margin()==7 && rank()==17?scoutMode:0u;}
+    struct Scout { Counter calls{},selected{},integer{},fractional{},changed{},winners{},altered{},ns{}; };
+    Scout scouts[8][7]{};
+    uint64_t scoutFrames=0,scoutTiles=0;
     const unsigned phaseMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_PHASE",v,2)==1&&v[0]>='1'&&v[0]<='8'?
@@ -836,6 +844,16 @@ struct Session {
             for(auto& l:angleReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(scout()&&open){
+            auto& r=j["scout_gpu"];
+            r={{"mode",scout()},{"frames",scoutFrames},{"tiles",scoutTiles},
+               {"checked",open->scoutChecks},{"errors",open->scoutErrors}};
+            for(unsigned l=0;l<8;l++)for(auto& b:scouts[l])
+                r["layers"][l].push_back({{"calls",b.calls.load()},{"selected",b.selected.load()},
+                    {"integer",b.integer.load()},{"fractional",b.fractional.load()},
+                    {"changed",b.changed.load()},{"winners",b.winners.load()},
+                    {"changed_winners",b.altered.load()},{"worker_ms",b.ns.load()/1e6}});
         }
         if(margin()){
             auto& r=j["margin_gpu"];
@@ -2163,7 +2181,7 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0);
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -2226,6 +2244,15 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                         const auto checked=kernel.responseChecks,bad=kernel.responseErrors;
                         kernel.auditPrecision(*table,planes,map,w,h,true,map+11*tiles);
                         s->checks+=kernel.responseChecks-checked;s->errors+=kernel.responseErrors-bad;
+                    }
+                }
+                if(temporalLayer>0 && s->scout() && cells>15*tiles){
+                    ++s->scoutFrames;s->scoutTiles+=tiles;
+                    if(!(s->scout()&1u)){
+                        auto& k=*s->open;
+                        const auto prev=k.scoutChecks,bad=k.scoutErrors;
+                        k.auditPrecision(*table,planes,map,w,h,true,nullptr,true,map+14*tiles);
+                        s->checks+=k.scoutChecks-prev;s->errors+=k.scoutErrors-bad;
                     }
                 }
                 if(s->margin()){
@@ -2728,6 +2755,22 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_scout_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->scout():0u;
+}
+void vkcf_scout_record(void* opaque,unsigned layer,unsigned grade,unsigned flags,unsigned won,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    if(!s->scoutMode||!layer||layer>=8||!grade||grade>6||flags>=16||won>1||
+       ((s->scoutMode&1u)&&ns)){++s->errors;return;}
+    auto& b=s->scouts[layer][grade];
+    ++b.calls;
+    if(!(flags&1))return;
+    ++b.selected;
+    b.integer+=(flags>>1)&1;b.fractional+=(flags>>2)&1;
+    b.changed+=flags>>3;b.winners+=won;b.altered+=won*(flags>>3);b.ns+=ns;
 }
 unsigned vkcf_margin_policy(void* opaque){
     auto* s=static_cast<Session*>(opaque);

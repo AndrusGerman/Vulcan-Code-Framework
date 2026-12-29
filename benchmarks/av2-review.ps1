@@ -280,6 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
+    if($Mode -match '^(.+)-scout[246]$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -468,13 +469,14 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase)([1-8])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout)([1-8])$'){
         if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
+        if($r.scout){$r.margin=7}
     }
-    if($r.base -match '-(?:intra|fan|quota|margin|phase)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
 }
 function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
@@ -516,6 +518,45 @@ function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
         $used+=$b.votes
     }
     if(!$used){throw 'No GPU phase consumed'}
+}
+function Assert-Av2Scout($Profile,[ValidateRange(0,6)][int]$Mode){
+    $s=$Profile.scout_gpu
+    if(!$Mode){
+        if($null -ne $s){throw 'Unexpected reference refinement map'}
+        return
+    }
+    foreach($key in 'mode','frames','tiles','checked','errors'){
+        $v=$s.$key
+        if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid scout field $key"}
+    }
+    $audit=$Mode%2 -eq 0
+    if($Profile.margin_gpu.mode -ne 7 -or $Profile.fan_gpu.mode -ne 5 -or $s.mode -ne $Mode -or
+       !$s.frames -or !$s.tiles -or $s.frames+$Profile.fan_gpu.frames -ne $Profile.margin_gpu.frames -or
+       4L*$s.tiles+$Profile.fan_gpu.quadrants -ne $Profile.margin_gpu.quadrants -or
+       $s.checked -ne [int]$audit*$s.tiles -or $s.errors -or $s.layers.Count -ne 8){throw 'Scout coverage'}
+    $cuts=0L
+    $width=[int][Math]::Floor(($Mode-1)/2)
+    for($l=0;$l -lt 8;$l++){
+        if($s.layers[$l].Count -ne 7){throw 'Scout bins'}
+        for($g=0;$g -le 6;$g++){
+            $b=$s.layers[$l][$g]
+            foreach($key in 'calls','selected','integer','fractional','changed','winners','changed_winners'){
+                $n=$b.$key
+                if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid scout counter $key"}
+            }
+            $eligible=if($g -gt 3){$g -ge 6-$width -and $l -ge 3-$width}else{$g -ge 3-$width}
+            if(((!$l -or !$g) -and $b.calls) -or $b.selected -gt $b.calls -or
+               (!$eligible -and $b.selected) -or ($eligible -and ($width -or $g -gt 3) -and $b.selected -ne $b.calls) -or
+               $b.integer -gt $b.selected -or $b.fractional -gt $b.selected -or
+               $b.changed -gt $b.selected -or $b.winners -gt $b.selected -or
+               $b.changed_winners -gt [Math]::Min([long]$b.changed,[long]$b.winners) -or
+               $b.changed+$b.winners-$b.changed_winners -gt $b.selected -or
+               $b.worker_ms -isnot [ValueType] -or $b.worker_ms -is [bool] -or ![double]::IsFinite($b.worker_ms) -or
+               $b.worker_ms -lt 0 -or ((!$audit -or !$b.selected) -and $b.worker_ms)){throw "Scout outcomes $l/$g"}
+            $cuts+=$b.integer+$b.fractional
+        }
+    }
+    if(!$cuts){throw 'No refinements selected'}
 }
 function Assert-Av2Margin($Profile,[ValidateRange(0,8)][int]$Mode){
     $m=$Profile.margin_gpu

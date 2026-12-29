@@ -765,6 +765,33 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
             if((rec>>20)==0 && (rec&0xfffffu)<=8192 && full<=512 && full-best<=8+full/32)
                 mask|=1u<<(24+a);
         }
+        // Non-base pictures can reuse the base angular output. Score the
+        // whole translation against both competing references and the four
+        // child translations, then check the nine fractional phases.
+        if((p.txMode&67108864u)!=0u){
+            uint bestSad=0xfffffu,word=0u;
+            for(uint i=0u;i<p.refs;i++)bestSad=min(bestSad,outData[start+i*85u]&0xfffffu);
+            for(uint i=0u;i<p.refs;i++){
+                uint pos=start+i*85u,err=outData[pos]&0xfffffu,sub=0u;
+                for(uint q=1u;q<=4u;q++)sub+=outData[pos+q]&0xfffffu;
+                uint peak=0u;
+                for(uint k=0u;k<9u;k++)peak=max(peak,phaseSad[9u*i+k]);
+                uint gain=err-min(sub,err),score=scores[i],span=peak-score;
+                uint grade=0u;
+                if(minimum<=2048u && bestSad<=32768u &&
+                   score>minimum+minimum/8u+32u && err>bestSad+bestSad/8u+512u){
+                    grade=1u;
+                    if(score>minimum+minimum/3u+64u && err>bestSad+bestSad/3u+1024u)grade=2u;
+                    if(score>minimum*2u+128u && err>bestSad*2u+2048u)grade=3u;
+                }else if(score<=1536u && span<=192u && gain<=err/4u+512u){
+                    grade=4u;
+                    if(score<=768u && span<=80u && gain<=err/8u+256u)grade=5u;
+                    if(score<=384u && span<=24u && gain<=err/16u+128u)grade=6u;
+                }
+                word|=grade<<(4u*i);
+            }
+            outData[dest+14u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=word;
+        }
         if(minimum<=1280){
             mask|=0x80000000u;
             if(minimum<=512)mask|=1u<<23;
@@ -840,7 +867,7 @@ void makePairs(){
     }
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
-            if((p.txMode&37748736u)==37748736u&&!blend)outData[dest+14u*stride+1u]=0u;
+            if(((p.txMode&37748736u)==37748736u||(p.txMode&67108864u)!=0u)&&!blend)outData[dest+14u*stride+1u]=0u;
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
             if((p.txMode&(4096u|262144u|4194304u|8388608u|16777216u|33554432u))!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;

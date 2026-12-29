@@ -1,5 +1,6 @@
 #include "../codecs/av2/phase-pick.h"
 #include "../codecs/av2/spatial-margin.h"
+#include "../codecs/av2/scout.h"
 #include <array>
 #include <cstdio>
 #define REQUIRE(x) do { if(!(x)) {std::fprintf(stderr,"phase-pick failure at line %d\n",__LINE__);return 1;} } while(0)
@@ -75,5 +76,15 @@ int main(){
     REQUIRE(reverse(4000,UINT64_MAX)==0);
     m[45]=0x00ff0000u;
     REQUIRE(!reverse(4096,0,64));
+    m.fill(0);m[56]=6;m[57]=5;m[4]=m[11]=packed(0,0);
+    auto scout=[&](int dx,unsigned ref=0,unsigned cap=128){
+        return vkcf_scout_grade(m.data(),cap,8,8,0,0,128,64,ref,dx,0);
+    };
+    REQUIRE(scout(8)==5 && !scout(9) && !scout(0,7) && !scout(0,0,127));
+    m[57]=3;REQUIRE(!scout(0));m[56]=2;REQUIRE(scout(64)==2);
+    m[11]=UINT32_MAX;REQUIRE(!scout(0));
+    REQUIRE(!vkcf_scout_select(1,3,1,0)&&vkcf_scout_select(2,3,1,2));
+    REQUIRE(!vkcf_scout_select(3,4,3,2)&&vkcf_scout_select(4,5,2,2));
+    REQUIRE(!vkcf_scout_select(5,5,0,0)&&vkcf_scout_select(6,4,1,0));
     return 0;
 }

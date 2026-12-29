@@ -2377,3 +2377,34 @@ En loop324-scene240 se midió una ronda adicional, con la misma segunda escena y
 En direct2, seis reservas de 62.840.832 bytes en total se reutilizaron 678 veces, equivalentes a 7.101.014.016 bytes de reservas repetidas. El acceso directo CDEF evitó 7.041.945.600 bytes de copias acumuladas, con 96 imágenes directas y 7 que requirieron la ruta convencional. Son totales de trabajo a lo largo del clip, independientes de la capacidad de VRAM. La preparación de DLF bajó un 34,4 % y la de CDEF un 8,9 %. La velocidad total fue un 2,37 % inferior a margin7 en esta ronda. Se conserva el cambio como opción.
 
 Los dos híbridos hicieron 6.183 envíos y alcanzaron un máximo registrado de 541 MiB en el dispositivo. Las medias de actividad global de GPU fueron 6,18 % y 5,72 % respectivamente. Los archivos de ambas rutas híbridas coinciden exactamente con la salida HDR10 de la segunda escena de 3.23. Se mantiene margin7 como referencia experimental. La siguiente investigación debe reducir el trabajo de la selección de modos en la segunda escena y conservar el margen de calidad.
+
+## 3.25 · Selección de referencias antes del refinamiento
+
+La pasada Vulkan de movimiento compara cada referencia con la mejor alternativa de la región, con las cuatro traslaciones hijas y con nueve posiciones de medio píxel. Devuelve por referencia un valor de cuatro bits en la sección 14 de las imágenes inter que no son de capa base. La capa base conserva su máscara de direcciones. En 4K se transfieren 8.160 bytes adicionales por imagen participante dentro del envío existente. No cambia el perfil por defecto.
+
+El nuevo selector se aplica a bloques de PD1 de más de 1.024 píxeles. Exige acuerdo entre todas las regiones de 64×64 que intersectan el bloque. Cuando el error cambia poco con el desplazamiento también se exige cercanía entre el vector de SVT y la propuesta de GPU. Las referencias seleccionadas conservan un candidato con coste medido. Se evita la búsqueda entera adicional cuando corresponde y se limita la búsqueda fraccionaria. SVT mantiene sus reglas de precisión, redondeo, ajuste a la fase del predictor y coste de señalización.
+
+Los perfiles scout1, scout3 y scout5 amplían progresivamente la cobertura. Las variantes pares auditan el resultado sin aplicar el recorte. Todos heredan margin7. La comparación de auditoría requiere una salida margin7 con la misma huella. Los contadores de trabajo entero y fraccionario se solapan cuando una misma referencia usa ambas etapas.
+
+### Corrección en 4K
+
+En probe325-scout6, el cálculo escalar independiente coincidió con la RTX 5070 en las 465.120 regiones de 228 imágenes. La salida coincidió por SHA-256 con el control margin7. El lote máximo midió 31,04 ms. De las 149.545 propuestas de la auditoría amplia, 66.080 correspondían a referencias presentes en la predicción ganadora para las que el refinamiento completo cambió el vector inicial. Ese recuento indica riesgo y no permite saber por sí solo si habría cambiado la decisión final.
+
+Pasaron el ensayo escalar, la comparación de 180 regiones con SwiftShader bajo validación de sincronización, la auditoría con las capas de Vulkan en la RTX y las pruebas de informes, incluidos 120 perfiles alterados del selector.
+
+### Prueba de velocidad en la segunda escena
+
+loop325-scene240, una ronda exploratoria de 240 cuadros 3840×2160 HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. VMAF tras mapeo de tonos a SDR 1080p. PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Tamaño | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 159,557 s | — | 1.801.234 B | 96,534 | 53,638 dB |
+| margin7 | 90,204 s | +76,88 % | 1.879.621 B | 95,556 | 52,866 dB |
+| scout1 | 93,128 s | +71,33 % | 1.878.983 B | 95,550 | 52,859 dB |
+| scout5 | 91,678 s | +74,04 % | 1.894.915 B | 95,546 | 52,817 dB |
+
+scout1 seleccionó 22.424 referencias y scout5 seleccionó 149.250. El perfil amplio evitó 71.344 refinamientos enteros y limitó 113.726 búsquedas fraccionarias. La suma de trabajo en PD1 descendió de 132,50 a 127,69 segundos de trabajadores. El tiempo de ejecución aumentó 1,47 segundos, con una imagen más procesada por CDEF y 48 envíos adicionales en el conjunto de la conversión. La actividad media del dispositivo pasó de 6,40 % a 6,76 %, con picos de 46 % y 48 % respectivamente.
+
+La pérdida de scout5 fue de 0,989 puntos de VMAF y el tamaño creció un 5,20 %, por encima del 5 % admitido. scout1 perdió 0,985 puntos y creció un 4,32 %. Ninguna variante mejora el rendimiento total de margin7. Se conserva 3.23 como referencia experimental. La validación global de 2× sigue pendiente.
+
+AVM decodificó los 240 fotogramas de cada una de las cuatro salidas sin errores y verificó CICP 9/16/9, rango limitado, profundidad de 10 bits y la información de masterización esperada en todos los casos.
