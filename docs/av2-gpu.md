@@ -1860,3 +1860,50 @@ AVM decodificó ambas salidas híbridas completas sin errores, con CICP 9/16/9, 
 En 95 imágenes inter la variante amplia aplicó 7 644 atajos de 73 295 oportunidades y retiró 10 605 candidatos intermedios. El tiempo con selección de modos activa pasó de 23,85 a 27,67 s, y su tiempo sin solapamiento con otras etapas registradas pasó de 11,57 a 13,54 s. El tiempo GPU registrado bajó de 2,23 a 2,10 s. El uso medio y máximo de la tarjeta completa fue del 6,14 % y 48 % con stop9 (954 MiB máximos), y del 9,16 % y 50 % con final3 (1 054 MiB máximos).
 
 **Resultado orientativo.** El codificador CPU informó cero regiones GPU pero el uso medio global de la tarjeta fue del 9,73 %, por encima del 5 % permitido. Faltan repeticiones, las pasadas híbridas duraron menos de 60 s y ninguna alcanzó 2×. Los 45,008 s de stop9 aún exceden en 4,585 s la mitad del tiempo CPU. No se atribuye a la nueva regla una mejora frente a la serie de 3.10. Se conserva stop9 como referencia híbrida y final3 queda experimental. La siguiente medición debe centrarse en los costes de predicción anteriores al refinamiento y en evitar generar predicciones repetidas. La conversión de Shang-Chi sigue pendiente.
+
+## 3.12 · Reutilizar el voto de Vulkan antes de subdividir un bloque
+
+El análisis de movimiento ya detecta referencias competitivas para las que usar vectores independientes de 16 × 16 mejora poco el SAD de 32 × 32. Se reutiliza esa máscara en la búsqueda recursiva de particiones de SVT sin nuevos envíos ni transferencias respecto del ensayo de 3.11. En lugar de retirar candidatos de MDS1 se intenta evitar toda la búsqueda de las subdivisiones opcionales de un bloque. La opción sigue desactivada por defecto.
+
+La decisión se toma después de las comprobaciones de SVT para abrir la primera rama opcional. Se exige una alternativa inter sin dividir, ya reconstruida y con coste RD válido en PD1. Se conservan las particiones obligatorias, las raíces de región, el orden que prueba rectángulos antes del bloque entero, las regiones intra, el árbol de croma, los segmentos sin pérdidas, TIP y los bordes parciales. La búsqueda de regiones intra de SDP posterior sigue activa.
+
+| Sufijos tras `-key3-stop9` | Criterio |
+| --- | --- |
+| `-final5` y auditoría `-final6` | Máscara estricta para todas las referencias del ganador en cada cuadrante, sin coeficientes, capa 2 en adelante o superior del GOP |
+| `-final7` y auditoría `-final8` | Máscara amplia, una referencia común del ganador en todos los cuadrantes, capa 1 en adelante o superior del GOP. Con coeficientes se exige capa 2 en adelante o superior del GOP |
+
+Cada lado debe medir entre 16 y 128 píxeles. Las auditorías conservan la evaluación original y miden en cuántas ocasiones SVT prefirió dividir, antes de SDP. El tiempo y el área de los nodos incluyen descendientes y pueden solaparse. No son tiempo de pared ahorrado ni píxeles únicos. `Assert-Av2Final` separa las unidades de los modos 1 a 4 y de los modos 5 a 8. Las pruebas rechazaron 184 perfiles incoherentes. La comparación de trabajo usa `benchmarks/av2-work.ps1 -Final` con un control stop9.
+
+### Auditoría y activación en 16 imágenes 4K HDR10
+
+SwiftShader con validación de sincronización, LP 3, preset 5, CRF 132 y CDEF directo. La auditoría amplia comprobó 122 400 cuadrantes de 15 imágenes inter con el cálculo de C++ y cero diferencias. Se conservó el SHA-256 del control, con el mismo número de evaluaciones. De 3 897 nodos considerados hubo 1 212 propuestas y en 589 SVT eligió subdividir (48,60 %). Las propuestas abarcaron 1 570 304 píxeles acumulados y 317,98 ms inclusivos entre trabajadores.
+
+| Medida | stop9 | stop9-final7 |
+| --- | ---: | ---: |
+| Nodos cerrados por la nueva regla | 0 | 462 |
+| Evaluaciones rápidas en PD1 inter | 2 100 492 | 2 038 365 |
+| Bloques de PD1 inter | 49 734 | 47 132 |
+| Evaluaciones finales | 56 631 | 53 614 |
+| Bytes de vídeo | 297 607 | 299 168 |
+| PSNR 4K | 50,701 dB | 50,686 dB |
+| VMAF SDR 1080p | 97,888 | 97,857 |
+
+Los 462 nodos cerrados abarcaron 900 864 píxeles acumulados. La trayectoria activa cambió y se consultaron 3 138 nodos. Se redujeron las evaluaciones finales un 5,33 % y los píxeles de predicción rápida en 40 532 992. De las 3 017 evaluaciones finales evitadas, 2 909 correspondieron a los dos grupos de tamaño hasta 32 × 32. La categoría de referencias simples con movimiento deformable u otros modelos complejos aumentó en 652 evaluaciones y 11 885 696 píxeles. Sigue siendo un objetivo para el perfilado.
+
+La RTX 5070 Laptop completó 420 de 420 lotes con un máximo de 12,98 ms por lote, 360 envíos de mapas de CDEF y 8 de selección conjunta. La salida coincidió por SHA-256 con SwiftShader (`ACC6BA97C6E7BEDDAFFC27734F4AA3F09DD4D73C8AA3D106EF40F7995692BA76`). AVM verificó los 16 cuadros, profundidad de 10 bits, CICP 9/16/9, rango limitado y MDCV esperado sin errores.
+
+### Comparación en la RTX con 96 imágenes
+
+En `loop312-96` se usó `tip96.mkv`, 3840 × 2160, preset 5, CRF 132, LP 0, API de fotogramas, GOP normal, CDEF por bandas y el mismo plan de energía. En el inicio no había suficiente margen para la serie de 240 imágenes con los umbrales previstos de 6 600 MiB libres de memoria comprometible y 10 600 MiB de RAM disponible. La serie de 96 pasó sus controles previos y de reloj. El control SIMD tuvo un 0 % de actividad de la tarjeta con cobertura completa de la telemetría.
+
+| Ruta | Tiempo | fps | Ventaja en fps | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 71,908 s | 1,335 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan stop9 | 42,583 s | 2,254 | +68,87 % | 1 092 716 | 96,684 | 52,425 dB |
+| Vulkan stop9-final7 | 49,220 s | 1,950 | +46,10 % | 1 093 620 | 96,673 | 52,414 dB |
+
+En 95 imágenes inter, final7 cerró 2 931 de 11 606 nodos consultados, con un área acumulada de 5 197 312 píxeles. La selección de modos ocupó 25,88 s frente a 22,23 s en stop9. Sin solapamiento con otras etapas registradas fueron 13,57 s frente a 10,69 s. La ejecución GPU medida pasó de 2,16 a 2,36 s. El uso global de la RTX fue del 4,98 % de media y 37 % máximo con stop9 (681 MiB de pico), y del 4,90 % y 40 % con final7 (666 MiB de pico). La comparación entre variantes corresponde a una ronda y puede incluir variaciones de carga. Los recuentos de trabajo de la prueba corta no se pueden extrapolar al GOP de 96 imágenes.
+
+La ruta stop9 añadió el 4,28 % de bytes y perdió 0,542 puntos VMAF frente a SIMD. Final7 añadió el 4,36 % y perdió 0,553 puntos. VMAF evalúa una copia convertida a SDR 1080p. AVM verificó los 96 fotogramas de ambos archivos híbridos con 10 bits, CICP 9/16/9, rango limitado y el MDCV esperado, sin errores. El vídeo CPU conserva la huella de 3.01 y stop9 la de 3.10.
+
+**Se conserva stop9 como referencia.** La prueba no demuestra una mejora sostenida del doble. Faltan 6,63 s en la mejor ruta para alcanzar los 35,95 s requeridos, además de repeticiones y pasadas de 60 s o más en distintas escenas. La regla nueva queda como opción experimental y Shang-Chi sigue sin convertirse.

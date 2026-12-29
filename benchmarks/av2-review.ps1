@@ -242,7 +242,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|final[24]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -374,7 +374,7 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
-function Assert-Av2Final($Profile,[ValidateRange(0,4)][int]$Mode){
+function Assert-Av2Final($Profile,[ValidateRange(0,8)][int]$Mode){
     $f=$Profile.final_gpu
     if(!$Mode){
         if($null -ne $f){throw 'Unexpected final refinement policy'}
@@ -391,12 +391,18 @@ function Assert-Av2Final($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     $votes=0L
     foreach($l in $f.layers){
-        foreach($key in 'eligible','votes','removed','changed'){
+        $work=if($Mode -gt 4){'node_pixels'}else{'removed'}
+        if(($Mode -gt 4 -and $null -ne $l.removed) -or ($Mode -le 4 -and $null -ne $l.node_pixels)){
+            throw 'Wrong units for AV2 final policy'
+        }
+        foreach($key in 'eligible','votes',$work,'changed'){
             if(($l.$key -isnot [int] -and $l.$key -isnot [long]) -or $l.$key -lt 0){throw "Invalid final layer $key"}
         }
         $ms=$l.worker_ms
         if($ms -isnot [ValueType] -or $ms -is [bool] -or ![double]::IsFinite($ms) -or $ms -lt 0 -or
-           $l.votes -gt $l.eligible -or $l.removed -lt $l.votes -or $l.removed -gt 512L*$l.votes -or
+           $l.votes -gt $l.eligible -or
+           ($Mode -le 4 -and ($l.removed -lt $l.votes -or $l.removed -gt 512L*$l.votes)) -or
+           ($Mode -gt 4 -and ($l.node_pixels -lt 256L*$l.votes -or $l.node_pixels -gt 16384L*$l.votes -or $l.node_pixels%256)) -or
            $l.changed -gt $l.votes -or (!$l.votes -and $ms) -or ($Mode%2 -and ($ms -or $l.changed)) -or
            (!($Mode%2) -and $l.votes -and !$ms)){throw 'Invalid final refinement counts'}
         $votes+=$l.votes

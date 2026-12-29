@@ -15,6 +15,7 @@ Update-Source $path '    if(detail)md_ticks[2]=vkcf_me_clock();' @'
        ctx->cand_buff_indices[ctx->mds0_best_class_it][0]==ctx->mds0_best_idx &&
        !svt_av2_is_lossless_segment(pcs,ctx->blk_ptr->segment_id)){
         finish_mode=vkcf_finish_policy(detail_owner);
+        if(finish_mode>=5)finish_mode=0;
         if(finish_mode){
             const PictureParentControlSet* p=pcs->ppcs;
             const unsigned fast=finish_mode>=3;

@@ -441,9 +441,10 @@ struct Session {
     unsigned stopPolicy()const{return rank()==17&&!tx()&&contest()==5&&!early()?stopMode:0u;}
     const unsigned finishMode=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_FINAL",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_FINAL",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
     }();
     unsigned finishPolicy()const{return stopPolicy()==9&&keyAngle()==3&&!reviewMode?finishMode:0u;}
+    unsigned finishKernel()const{return finishPolicy()>4?finishPolicy()-4:finishPolicy();}
     struct FinalLayer {Counter eligible{0},votes{0},removed{0},changed{0},ns{0};} finalLayers[8]{};
     uint64_t finalChecked=0,finalErrors=0;
     struct StopClass {
@@ -710,7 +711,7 @@ struct Session {
             t={{"mode",finishPolicy()},{"frames",contestFrames},{"quadrants",4*contestTiles},
                {"checked",finalChecked},{"errors",finalErrors}};
             for(auto& l:finalLayers)t["layers"].push_back({{"eligible",l.eligible.load()},
-                {"votes",l.votes.load()},{"removed",l.removed.load()},{"changed",l.changed.load()},
+                {"votes",l.votes.load()},{finishPolicy()>4?"node_pixels":"removed",l.removed.load()},{"changed",l.changed.load()},
                 {"worker_ms",l.ns.load()/1e6}});
         }
         if(stopPolicy()){
@@ -1937,7 +1938,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishPolicy());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1965,7 +1966,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                 if(s->finishPolicy()&&!(s->finishPolicy()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
-                        const unsigned expected=av2::OpenMe::finishMask(table->block(x,y),n,s->finishPolicy()>=3);
+                        const unsigned expected=av2::OpenMe::finishMask(table->block(x,y),n,s->finishKernel()>=3);
                         const unsigned diff=map[11*tiles+y*nx+x]^expected;
                         for(unsigned k=0;k<4;k++)bad+=((diff>>(8*k))&255u)!=0;
                     }
@@ -2505,7 +2506,7 @@ void vkcf_finish_record(void* opaque,unsigned layer,unsigned vote,unsigned count
     }
     auto& b=s->finalLayers[layer];
     ++b.eligible;
-    if(vote){++b.votes;b.removed+=count-1;b.changed+=changed;b.ns+=ns;}
+    if(vote){++b.votes;b.removed+=s->finishPolicy()>4?count:count-1;b.changed+=changed;b.ns+=ns;}
 }
 unsigned vkcf_stop_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

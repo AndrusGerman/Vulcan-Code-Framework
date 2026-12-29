@@ -97,3 +97,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/mi-layout-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/worker-storage-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/finish-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/branch-patch.ps1" -AV2 $AV2

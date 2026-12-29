@@ -43,7 +43,7 @@ foreach($file in @($Baseline)+$Candidates){
     Assert-Av2Final $p $finalMode
     if($Final){
         if($policy -ne 9 -or $p.key_angle_gpu.mode -ne 3 -or $seed){throw 'Finalist comparison requires key3 and stop9'}
-        $audit=$finalMode -in 2,4
+        $audit=$finalMode -in 2,4,6,8
     }elseif($finalMode){throw 'Use -Final with a stop9 control'}
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
@@ -74,8 +74,12 @@ foreach($file in @($Baseline)+$Candidates){
             $layers=$p.final_gpu.layers
             $entry.eligible=Get-WorkCount $layers eligible
             $entry.votes=Get-WorkCount $layers votes
-            $entry.removed=Get-WorkCount $layers removed
-            if($entry.eligible -gt $entry.blocks){throw 'Too many block decisions'}
+            if($finalMode -gt 4){
+                $entry.nodePixels=Get-WorkCount $layers node_pixels
+            }else{
+                $entry.removed=Get-WorkCount $layers removed
+                if($entry.eligible -gt $entry.blocks){throw 'Too many block decisions'}
+            }
             if($audit){
                 $entry.changed=Get-WorkCount $layers changed
                 $entry.workerMs=($layers|Measure-Object worker_ms -Sum).Sum
