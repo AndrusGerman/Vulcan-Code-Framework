@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorPlan=$env:VKCF_AV2_PLAN
+        $planMode=0
+        if($mode -match '^(dual(?:-flujo)?-local[13](?:-[a-z0-9]+)*)-plan([1-4])$'){
+            $mode=$Matches[1]
+            $planMode=[int]$Matches[2]
+        }
         $priorRd=$env:VKCF_AV2_RD
         $rdMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rd([12])$'){
@@ -121,6 +127,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_PLAN="$planMode"
             $env:VKCF_AV2_RD="$rdMode"
             $env:VKCF_AV2_FIT="$fitMode"
             $env:VKCF_AV2_MOMENTS="$momentsMode"
@@ -138,6 +145,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_PLAN=$priorPlan
             $env:VKCF_AV2_RD=$priorRd
             $env:VKCF_AV2_FIT=$priorFit
             $env:VKCF_AV2_MOMENTS=$priorMoments
@@ -198,6 +206,14 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $plan=$p.plan_gpu
+        $planBlocks=[long]$plan.guided+[long]$plan.limited+[long]$plan.strict
+        if([int]$plan.mode -ne $planMode -or ($planMode -and (
+           !$plan.tiles -or !$planBlocks -or !$plan.pixels -or $plan.differences -or
+           ($planMode -in 2,4 -and $plan.checked -ne $plan.tiles) -or
+           ($planMode -in 1,3 -and $plan.checked)))){
+            throw "Invalid Vulkan effort plan $label"
         }
         $rd=$p.rd_distortion
         if([int]$rd.mode -ne $rdMode -or ($rdMode -and (
@@ -490,6 +506,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            planMode=$planMode;planBlocks=$planBlocks;planPixels=$plan.pixels;
             rdMode=$rdMode;rdGpu=$rd.gpu_predictions;rdEmpty=$rd.empty_residuals;rdSaved=$rd.skipped_luma_pixels;
             fitMode=$fitMode;fitRegions=$fit.regions;fitVotes=$fit.votes;fitExtra=$extraWarp;
             momentsMode=$momentsMode;momentsMaps=$mom.frames;momentsTiles=$mom.tiles;
@@ -519,6 +536,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-plan[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "Plan audit changed output for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-rd[12]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

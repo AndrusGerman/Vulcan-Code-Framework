@@ -85,6 +85,11 @@ Update-Source $path '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
     const unsigned recon_vote=pcs->ppcs->vkcf_level==56 && vkcf_fast_layer && ctx->pd_pass==PD_PASS_1 &&
         !skip_me && pcs->slice_type!=I_SLICE && !intra_region_blk && pc_tree->tree_type!=CHROMA_PART ?
         vkcf_recon_vote(pcs->ppcs,ctx):0;
+    const unsigned plan_rank=pcs->ppcs->vkcf_level==56 && vkcf_fast_layer && ctx->pd_pass==PD_PASS_1 &&
+        !skip_me && pcs->slice_type!=I_SLICE && !intra_region_blk && pc_tree->tree_type!=CHROMA_PART ?
+        vkcf_plan_pd1(pcs->scs->static_config.vkcf_session,pcs->ppcs->vkcf_map,pcs->ppcs->vkcf_pitch,
+                      pcs->ppcs->vkcf_h,ctx->blk_org_x,ctx->blk_org_y,ctx->blk_geom->bwidth,
+                      ctx->blk_geom->bheight,pcs->ppcs->temporal_layer_index,pcs->ppcs->is_highest_layer):0;
     if(recon_vote){
         void* session=pcs->scs->static_config.vkcf_session;
         vkcf_recon_used(session,0);
@@ -92,11 +97,13 @@ Update-Source $path '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
         if(requested&~vkcf_vector_class)vkcf_recon_used(session,1);
         vkcf_vector_class|=requested;
     }
+    if(plan_rank)vkcf_vector_class|=plan_rank==3?3u:1u;
     if (pcs->slice_type != I_SLICE && !skip_me) {
 '@
 Update-Source $path '    bool vkcf_inter_only=false;' @'
     const unsigned local_vote=(pcs->slice_type!=I_SLICE && !intra_region_blk ?
-        vkcf_local_vote(owner_vkcf,ctx):0) | (recon_vote?(49u|((recon_vote&6u)?64u:0u)|((recon_vote&2u)?128u:0u)):0u);
+        vkcf_local_vote(owner_vkcf,ctx):0) |
+        (plan_rank?(17u|(plan_rank>=2?96u:0u)|(plan_rank==3?128u:0u)):0u) | (recon_vote?(49u|((recon_vote&6u)?64u:0u)|((recon_vote&2u)?128u:0u)):0u);
     const bool local_inter=(local_vote&16u) && vkcf_fast_layer;
     bool vkcf_inter_only=false;
 '@

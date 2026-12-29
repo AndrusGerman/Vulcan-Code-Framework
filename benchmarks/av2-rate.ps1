@@ -38,6 +38,10 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
+if($runMode -match '^(.+)-plan([13])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.plan_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched Vulkan effort plan'}
+}elseif($gpu.plan_gpu.mode){throw 'Missing Vulkan effort plan'}
 if($runMode -match '^(.+)-rd1$'){
     $runMode=$Matches[1]
     if([int]$gpu.rd_distortion.mode -ne 1){throw 'Mismatched RD reuse'}
@@ -80,6 +84,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_PLAN=[int]$gpu.plan_gpu.mode
     VKCF_AV2_RD=[int]$gpu.rd_distortion.mode
     VKCF_AV2_FIT=[int]$gpu.fit_gpu.mode
     VKCF_AV2_MOMENTS=[int]$gpu.tip_moments.mode
@@ -117,6 +122,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
+       [int]$p.plan_gpu.mode -ne $settings.VKCF_AV2_PLAN -or $p.plan_gpu.differences -or
        [int]$p.rd_distortion.mode -ne $settings.VKCF_AV2_RD -or $p.rd_distortion.differences -or
        [int]$p.fit_gpu.mode -ne $settings.VKCF_AV2_FIT -or $p.fit_gpu.differences -or
        [int]$p.tip_moments.mode -ne $settings.VKCF_AV2_MOMENTS -or

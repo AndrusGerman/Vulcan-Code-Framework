@@ -89,6 +89,26 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    static unsigned effortRank(const uint32_t* block,unsigned refs,unsigned word,bool rapid){
+        const unsigned stable=word&31u,inter=(word>>5)&31u,clear=(word>>10)&31u;
+        unsigned parent=0xfffffu,peak=0,total=0;
+        for(unsigned a=0;a<refs;a++)parent=std::min(parent,MotionTable::cost(block[85*a]));
+        for(unsigned i=5;i<=20;i++){
+            unsigned child=0xfffffu;
+            for(unsigned a=0;a<refs;a++)child=std::min(child,MotionTable::cost(block[85*a+i]));
+            total+=child;peak=std::max(peak,child);
+        }
+        if(parent<total)return 0;
+        const unsigned gain=parent-total;
+        if(rapid){
+            if(stable<10||inter<5||peak>4608||parent>36864||gain>10240)return 0;
+            if(parent<=18432&&peak<=2560&&inter>=11&&clear>=5&&gain<=4608)return 3;
+            return 1+unsigned(parent<=28672&&stable>=13&&inter>=8&&gain<=7168);
+        }
+        if(stable<14||inter<10||peak>3072||parent>22528||gain>5120)return 0;
+        if(parent<=10240&&peak<=1536&&inter>=15&&clear>=10&&gain<=2048)return 3;
+        return 1+unsigned(parent<=16384&&stable>=15&&inter>=12&&gain<=3584);
+    }
     static bool lowAffineGain(const uint32_t* rec,bool rapid){
         // Independent scalar check. Recover the raster vector field, then
         // measure the centered energy explicitly instead of squaring totals.

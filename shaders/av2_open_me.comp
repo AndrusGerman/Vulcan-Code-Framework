@@ -52,6 +52,21 @@ uint spatialCost(ivec2 origin){
     }
     return 16*min(dist.x,min(dist.y,dist.z));
 }
+// Rank the optional MD effort from the full 64x64 prediction and the
+// measured benefit of giving its 16 children independent motion vectors.
+// Return zero for uncovered edges and conflicting or textured regions.
+uint effortRank(uint parent,uint split,uint peak,uint counts,bool rapid){
+    uint stable=counts&31u,inter=(counts>>5)&31u,clear=(counts>>10)&31u;
+    if(parent<split || stable<(rapid?10u:14u) || inter<(rapid?5u:10u) ||
+       peak>(rapid?4608u:3072u) || parent>(rapid?36864u:22528u))return 0u;
+    uint gap=parent-split;
+    if(gap>(rapid?10240u:5120u))return 0u;
+    if(parent<=(rapid?18432u:10240u) && peak<=(rapid?2560u:1536u) &&
+       inter>=(rapid?11u:15u) && clear>=(rapid?5u:10u) && gap<=(rapid?4608u:2048u))return 3u;
+    if(parent<=(rapid?28672u:16384u) && stable>=(rapid?13u:15u) &&
+       inter>=(rapid?8u:12u) && gap<=(rapid?7168u:3584u))return 2u;
+    return 1u;
+}
 void makeTree(){
     uint i=gl_LocalInvocationIndex;
     uint nx=p.w/64,ny=p.h/64,pitch=(p.w+15)/16;
@@ -142,7 +157,13 @@ void makeTree(){
     if(p.tree>=15u && c==0u){
         uint stride=(p.w+63)/64,tiles=stride*((p.h+63)/64);
         uint base=nx*ny*p.refs*85+pitch*((p.h+15)/16)+9u*tiles+1u;
-        outData[base+coord.y*stride+coord.x]=valid?0xc5000000u|coverage[q]:0u;
+        uint word=0u;
+        if(valid){
+            uint normal=effortRank(tileCost[q],children[q],worst[q],coverage[q],false);
+            uint rapid=effortRank(tileCost[q],children[q],worst[q],coverage[q],true);
+            word=0xc5000000u|coverage[q]|(normal<<15)|(rapid<<17);
+        }
+        outData[base+coord.y*stride+coord.x]=word;
     }
     uint size=16;
     if(valid){

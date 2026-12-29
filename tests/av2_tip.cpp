@@ -230,7 +230,34 @@ static bool momentTest(unsigned mode){
     }
     return !vkcf_me_close(s)&&ok;
 }
+static bool planTest(unsigned mode){
+    const char opt[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
+    SetEnvironmentVariableA("VKCF_AV2_PLAN",opt);
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_PLAN",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
+    if(!s)return false;
+    std::array<uint32_t,256> map{};
+    for(unsigned i=0;i<16;i++)map[144+i]=0xc5000000u|(2u<<15)|(3u<<17);
+    auto decide=[&](unsigned w,unsigned layer,unsigned highest){
+        return vkcf_plan_pd1(s,map.data(),16,16,0,0,w,128,layer,highest);
+    };
+    const bool live=mode&1u;
+    bool ok=!decide(32,1,0)&&!decide(16,5,1)&&!decide(257,5,1);
+    ok&=decide(256,5,1)==(live?(mode==3?3u:2u):0u);
+    ok&=decide(256,2,0)==unsigned(mode==3);
+    ok&=decide(256,3,0)==(live?(mode==3?2u:1u):0u);
+    map[149]=0xc5000000u|(1u<<15)|(1u<<17);
+    ok&=decide(128,5,1)==unsigned(live);
+    map[149]=0;
+    ok&=!decide(128,5,1);
+    ok&=decide(64,5,1)==(live?(mode==3?3u:2u):0u);
+    ok&=!vkcf_plan_pd1(s,map.data(),16,16,248,0,32,64,5,1);
+    return !vkcf_me_close(s)&&ok;
+}
 int main(){
+    for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}

@@ -81,15 +81,23 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutRd=$Mode -replace '-rd[12]$',''
+            $withoutPlan=$Mode -replace '-plan[1-4]$',''
+            $plan=[int]$row.planMode
+            $blocks=[long]$p.plan_gpu.guided+[long]$p.plan_gpu.limited+[long]$p.plan_gpu.strict
+            if($plan -ne [int]$p.plan_gpu.mode -or $plan -notin 0,1,3 -or
+               ($plan -and ($Mode -ne "$withoutPlan-plan$plan" -or $p.plan_gpu.differences -or
+                $p.plan_gpu.checked -or !$p.plan_gpu.tiles -or !$blocks -or !$p.plan_gpu.pixels -or
+                $blocks -ne [long]$row.planBlocks -or $p.plan_gpu.pixels -ne [long]$row.planPixels)) -or
+               (!$plan -and $withoutPlan -ne $Mode)){throw "Invalid GPU effort plan $base"}
+            $withoutRd=$withoutPlan -replace '-rd[12]$',''
             $rd=[int]$row.rdMode
             if($rd -ne [int]$p.rd_distortion.mode -or $rd -notin 0,1 -or
-               ($rd -and ($Mode -ne "$withoutRd-rd1" -or $p.rd_distortion.differences -or
+               ($rd -and ($withoutPlan -ne "$withoutRd-rd1" -or $p.rd_distortion.differences -or
                 $p.rd_distortion.checked -or !$p.rd_distortion.skipped_luma_pixels -or
                 $p.rd_distortion.skipped_luma_pixels -ne [long]$row.rdSaved -or
                 $p.rd_distortion.empty_residuals -ne [long]$row.rdEmpty -or
                 $p.rd_distortion.gpu_predictions -ne [long]$row.rdGpu)) -or
-               (!$rd -and $withoutRd -ne $Mode)){throw "Invalid RD reuse $base"}
+               (!$rd -and $withoutRd -ne $withoutPlan)){throw "Invalid RD reuse $base"}
             $withoutFit=$withoutRd -replace '-fit[1-4]$',''
             $fit=[int]$row.fitMode
             $extraWarp=[long]$p.fit_gpu.stack+[long]$p.fit_gpu.refined+[long]$p.fit_gpu.compound
@@ -198,6 +206,11 @@ $cases=foreach($directory in $Directories){
             ratio=[double]$b[0].bytes/[double]$a[0].bytes;loss=$qa.vmaf-$qb.vmaf}
     }
     $stable=@($cpu.sha256|Sort-Object -Unique).Count -eq 1 -and @($gpu.sha256|Sort-Object -Unique).Count -eq 1 -and $cpu.Count -ge 2
+    # Pool elapsed times for equal work, and expose spread. A single slow
+    # CPU run can lift the pooled rate above the threshold on its own.
+    $simdTime=$cpu|Measure-Object seconds -Minimum -Maximum -Sum
+    $hybridTime=$gpu|Measure-Object seconds -Minimum -Maximum -Sum
+    $frameCount=[long]$cpu[0].frames*$cpu.Count
     $worst=($pairs|Measure-Object speedup -Minimum).Minimum
     $size=($pairs|Measure-Object ratio -Maximum).Maximum
     $loss=($pairs|Measure-Object loss -Maximum).Maximum
@@ -215,7 +228,13 @@ $cases=foreach($directory in $Directories){
     }
     [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);rounds=$cpu.Count;frames=[int]$cpu[0].frames;
         crf=[int]$cpu[0].crf;reference=$extra;stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
+        cpuSeconds=$simdTime.Sum;hybridSeconds=$hybridTime.Sum
+        cpuFps=$frameCount/$simdTime.Sum;hybridFps=$frameCount/$hybridTime.Sum
+        pooledSpeedup=$simdTime.Sum/$hybridTime.Sum;bestVsBest=$simdTime.Minimum/$hybridTime.Minimum
+        cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
         passed=$stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
-[pscustomobject]@{mode=$Mode;scenes=@($cases);screenPassed=$seen.Count -ge 2 -and @($cases|Where-Object { !$_.passed }).Count -eq 0}
+$totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
+$totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum
+[pscustomobject]@{mode=$Mode;scenes=@($cases);pooledSpeedup=$totalCpu/$totalHybrid;screenPassed=$seen.Count -ge 2 -and @($cases|Where-Object { !$_.passed }).Count -eq 0}
