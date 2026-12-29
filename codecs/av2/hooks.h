@@ -168,6 +168,10 @@ typedef struct VkcfPhaseHint { unsigned mode,pme,valid,steps; int dx,dy; } VkcfP
 VKCF_ME unsigned vkcf_phase_policy(void*);
 VKCF_ME unsigned vkcf_margin_policy(void*);
 VKCF_ME unsigned vkcf_scout_policy(void*);
+#define VKCF_RAY_TAG 0x52415900u
+#define VKCF_RAY_WORDS(pitch,rows) (VKCF_DIP_START((pitch)*(rows))+1u+2u*(((pitch)+1u)/2u)*(((rows)+1u)/2u))
+VKCF_ME unsigned vkcf_ray_policy(void*);
+VKCF_ME void vkcf_ray_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME unsigned vkcf_origin_policy(void*);
 VKCF_ME void vkcf_origin_used(void*,unsigned,unsigned);
 VKCF_ME void vkcf_scout_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);

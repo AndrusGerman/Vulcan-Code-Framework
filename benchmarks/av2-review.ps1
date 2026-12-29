@@ -280,7 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:scout[246]|origin[12])$'){return "$($Matches[1])-margin7"}
+    if($Mode -match '^(.+)-(?:scout[246]|ray[246]|origin[12])$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -469,15 +469,15 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin)([1-8])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray)([1-8])$'){
         if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
         if($r.origin -gt 2){throw "Invalid origin mode $Mode"}
-        if($r.scout -or $r.origin){$r.margin=7}
+        if($r.scout -or $r.origin -or $r.ray){$r.margin=7}
     }
-    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout|origin)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout|origin|ray)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
 }
 function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
@@ -519,6 +519,30 @@ function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
         $used+=$b.votes
     }
     if(!$used){throw 'No GPU phase consumed'}
+}
+function Assert-Av2Ray($Profile,[ValidateRange(0,6)][int]$Mode){
+    $v=$Profile.ray_gpu
+    if(!$Mode){
+        if($null -ne $v){throw 'Unexpected ray search'}
+        return
+    }
+    foreach($key in 'mode','frames','quadrants','checked','errors','blocks','trials','excluded','rejected','misses'){
+        $n=$v.$key
+        if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid ray field $key"}
+    }
+    $a=$Profile.angle_gpu.layers[0]
+    $f=$Profile.fan_gpu
+    $audit=$Mode%2 -eq 0
+    if($Profile.mode -ne 71 -or $Profile.margin_gpu.mode -ne 7 -or $Profile.scout_gpu -or $Profile.origin_gpu -or
+       $Profile.tip_moments.mode -ne 1 -or $f.mode -ne 5 -or $v.mode -ne $Mode -or
+       !$v.frames -or $v.frames -ne $f.frames -or !$v.quadrants -or $v.quadrants -gt $f.quadrants -or
+       $v.quadrants%$v.frames -or $v.errors -or $v.checked -ne [int]$audit*$v.quadrants -or
+       !$v.blocks -or $v.blocks -gt $a.blocks -or $v.trials -lt $v.blocks -or
+       $v.trials -gt ($a.trials-$a.excluded-$f.excluded) -or !$v.excluded -or $v.excluded -gt $v.trials -or
+       $v.rejected -gt $v.excluded -or $v.misses -gt $a.wins -or $v.misses -gt $v.excluded -or $v.misses -gt $v.blocks -or
+       ($v.worker_ms -isnot [double] -and $v.worker_ms -isnot [long] -and $v.worker_ms -isnot [int]) -or
+       ![double]::IsFinite($v.worker_ms) -or $v.worker_ms -lt 0 -or
+       (!$audit -and ($v.rejected -or $v.misses -or $v.worker_ms))){throw 'Inconsistent ray coverage'}
 }
 function Assert-Av2Origin($Profile,[ValidateRange(0,2)][int]$Mode){
     $v=$Profile.origin_gpu

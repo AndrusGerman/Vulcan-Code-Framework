@@ -3,6 +3,7 @@
 #include "dip.hpp"
 #include "../../compute/motion/search.hpp"
 #include <array>
+#include <cmath>
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -28,7 +29,8 @@ struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h+Dip::matrixBytes;}
     std::unique_ptr<Dip> dip;
-    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+15*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned rayWords(unsigned w,unsigned h){return 2*((w+31)/32)*((h+31)/32);}
+    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false,bool rays=false){return ((rays?rayWords(w,h):0)+(withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+15*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -701,6 +703,38 @@ struct OpenMe {
         }
         return word;
     }
+    // Scalar oracle uses trigonometry for the slopes and reads the source
+    // plane directly, independently of the shader's lane layout and LUT.
+    static uint64_t rayMask(const VkcfMePlane& src,unsigned w,unsigned h,unsigned bx,unsigned by,unsigned policy){
+        if(!bx||!by||bx>=w/32||by>=h/32||policy<1||policy>6)return 0;
+        static const auto steps=[](){
+            constexpr int base[]={180,90,45,135,67,113,157,203};
+            std::array<std::array<int,2>,56> result{};
+            for(int k=0;k<56;k++){
+                int deg=base[k/7]+3*(k%7-3);
+                double t=std::tan(deg*3.14159265358979323846/180.0);
+                result[k]={deg>=180?-8192:int(std::lround(64/t)),deg<=90?0:int(std::lround(64*t))};
+            }
+            return result;
+        }();
+        const int stride=int(src.stride);
+        const int ox=int(bx)*32,oy=int(by)*32;
+        unsigned costs[56]{};
+        for(int y=2;y<32;y+=4)for(int x=2;x<32;x+=4){
+            int sample=src.data[(oy+y)*stride+ox+x];
+            for(int k=0;k<56;k++){
+                int u=x*64+(y+1)*steps[k][0],v=y*64+(x+1)*steps[k][1];
+                int col=u>=-64?std::min({ox+63,ox+((u+32)>>6),int(w)-1}):ox-1;
+                int row=u>=-64?oy-1:std::min(oy+std::clamp((v+32)>>6,-1,63),int(h)-1);
+                costs[k]+=std::abs(sample-int(src.data[row*stride+col]));
+            }
+        }
+        const unsigned best=*std::min_element(costs,costs+56);
+        const unsigned bound=best+((best+64)>>(2+(policy-1)/2));
+        uint64_t mask=0;
+        for(int k=0;k<56;k++)if(costs[k]>bound)mask|=uint64_t(1)<<k;
+        return mask;
+    }
     static unsigned fanVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q,bool margin=false){
         const int x=64*int(bx)+int(q%2)*32,y=64*int(by)+int(q/2)*32;
         if(q>=4||!x||!y||!table.block(bx,by))return 0;
@@ -818,7 +852,7 @@ struct OpenMe {
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0,bool fan=false,bool quota=false,bool response=false,bool margin=false,bool scout=false){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0,unsigned angleMode=0,unsigned earlyMode=0,unsigned stopMode=0,unsigned seedMode=0,unsigned finishMode=0,bool fan=false,bool quota=false,bool response=false,bool margin=false,bool scout=false,unsigned rays=0,uint32_t* rayVotes=nullptr){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -842,6 +876,8 @@ struct OpenMe {
         if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
+        if(rays&&(!rayVotes||!margin||!fan||dipVotes||rays>6||g.outputCapacity<outBytes(w,h,false,true)))
+            throw std::invalid_argument("AV2 ray map capacity or policy");
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -922,8 +958,15 @@ struct OpenMe {
             }
         }
         const unsigned dipBase=outBytes(w,h)/4;
+        if(rays){
+            // Disjoint tail beyond the largest possible reference table.
+            pc.tree=27;pc.slots=dipBase;pc.txMode=2+(rays-1)/2;
+            g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
+            g.cb.dispatch((w+31)/32,(h+31)/32,1);
+        }
         if(dipVotes)dip->record(g,offset,w,h,offset+(cacheSize+1)*size,dipBase);
         g.finish();
+        if(rays)std::memcpy(rayVotes,static_cast<const uint32_t*>(g.output.ptr)+dipBase,rayWords(w,h)*4);
         if(dipVotes)std::memcpy(dipVotes,static_cast<const uint32_t*>(g.output.ptr)+dipBase,Dip::words(w,h)*4);
         if(tree){
             auto map=static_cast<const uint32_t*>(g.output.ptr)+table.words.size();

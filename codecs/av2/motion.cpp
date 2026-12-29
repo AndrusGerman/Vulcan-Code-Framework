@@ -551,6 +551,13 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_ORIGIN",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
     }();
     unsigned origin()const{return originMode && momentsMode==1 && margin()==7 && !scoutMode?originMode:0u;}
+    const unsigned rayMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_RAY",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned rays()const{return rayMode&&margin()==7&&momentsMode==1&&rank()==17&&!originMode&&!scoutMode?rayMode:0u;}
+    uint64_t rayFrames=0,rayGroups=0,rayChecked=0,rayErrors=0;
+    DipReport rayStats{};
     Counter originHits{0},originPixels{0},originErrors{0},originLarge{0};
     const unsigned phaseMode=[](){
         char v[2]{};
@@ -851,6 +858,11 @@ struct Session {
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
+        if(rays())j["ray_gpu"]={{"mode",rays()},{"frames",rayFrames},{"quadrants",rayGroups},
+            {"checked",rayChecked},{"errors",rayErrors},{"blocks",rayStats.blocks.load()},
+            {"trials",rayStats.trials.load()},{"excluded",rayStats.removed.load()},
+            {"rejected",rayStats.rejected.load()},{"misses",rayStats.misses.load()},
+            {"worker_ms",rayStats.ns.load()/1e6}};
         if(origin())j["origin_gpu"]={{"mode",origin()},{"hits",originHits.load()},
             {"pixels",originPixels.load()},{"large",originLarge.load()},{"errors",originErrors.load()},
             {"checked",origin()==2?originHits.load():0},{"skipped_pixels",origin()==1?originPixels.load():0}};
@@ -1084,7 +1096,7 @@ struct Session {
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
                 {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
                 {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
-                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h,dip()!=0)}};
+                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h,dip()!=0,rays()!=0)}};
         }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
@@ -2185,12 +2197,32 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
         uint32_t* dipVotes=s->dip()&&matrix&&tree==3&&map&&capacity>=VKCF_DIP_WORDS(cells)?
             map+VKCF_DIP_START(cells)+1:nullptr;
         if(dipVotes)dipVotes[-1]=0;
+        const unsigned rays=temporalLayer==0&&cells>15*((w+63)/64)*((h+63)/64)?s->rays():0;
+        if(rays&&(!map||capacity<VKCF_RAY_WORDS((w+15)/16,(h+15)/16)))throw std::length_error("AV2 rays");
+        auto* rv=rays?map+VKCF_DIP_START(cells)+1:nullptr;
+        if(rv)rv[-1]=0;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
                      (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early(),s->stopPolicy(),s->seedPolicy(),s->finishKernel(),
-                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout());
+                     temporalLayer==0 && s->fan(),s->quota()!=0,s->phasePolicy()>=7,s->margin()!=0,temporalLayer>0 && s->scout(),rays,rv);
+        if(rv){
+            ++s->rayFrames;
+            const unsigned cols=(w+31)/32,rows=(h+31)/32;
+            s->rayGroups+=cols*rows;
+            if(!(rays&1u)){
+                unsigned bad=0;
+                for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<cols;x++){
+                    const auto* entry=rv+2*(y*cols+x);
+                    auto mask=av2::OpenMe::rayMask(planes[0],w,h,x,y,rays);
+                    bad+=entry[0]!=(mask&0xfffffffu)||entry[1]!=(mask>>28);
+                }
+                s->rayChecked+=cols*rows;s->checks+=cols*rows;s->rayErrors+=bad;s->errors+=bad;
+                if(bad)throw std::runtime_error("AV2 ray mismatch");
+            }
+            rv[-1]=VKCF_RAY_TAG|rays;
+        }
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -2678,7 +2710,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             }
             if(s->route>=20){
                 extra+=av2::OpenMe::inBytes(w,h);
-                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h,s->dip()!=0));
+                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h,s->dip()!=0,s->rays()!=0));
             }
             if(s->recon){
                 s->recon->reset();
@@ -2772,6 +2804,18 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_ray_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->rays():0u;
+}
+void vkcf_ray_record(void* opaque,unsigned trials,unsigned removed,unsigned rejected,unsigned miss,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!trials)return;
+    if(!s->rays()||removed>trials||rejected>removed||miss>1||miss>removed||
+       ((s->rays()&1u)&&(rejected||miss||ns))){++s->errors;return;}
+    auto& r=s->rayStats;
+    ++r.blocks;r.trials+=trials;r.removed+=removed;r.rejected+=rejected;r.misses+=miss;r.ns+=ns;
 }
 unsigned vkcf_origin_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

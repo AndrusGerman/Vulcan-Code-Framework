@@ -110,3 +110,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/margin-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/scout-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/origin-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/ray-patch.ps1" -AV2 $AV2

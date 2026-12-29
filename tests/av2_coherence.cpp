@@ -204,7 +204,7 @@ int main(){
     constexpr unsigned tw=628,th=564,tx=(tw+63)/64,ty=(th+63)/64,nt=tx*ty;
     constexpr unsigned tc=((tw+15)/16)*((th+15)/16),ts=tw+24;
     static_assert(tc>14*nt);
-    compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th,true));
+    compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th,true,true));
     OpenMe txMe(txGpu);
     av2::MotionTable tm(tw,th,7);
     std::vector<uint8_t> images(8*ts*th);
@@ -280,6 +280,25 @@ int main(){
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++)for(unsigned q=0;q<4;q++)
             if(((out[tc+14*nt+y*tx+x]>>(8*q))&255u)!=OpenMe::fanVote(tm,refs[0],x,y,q))return 93;
         std::printf("Spatial margin plus fan quadrants=%u\n",4*nt);
+        const auto baseline=out;
+        const unsigned rayCols=(tw+31)/32,rayRows=(th+31)/32;
+        std::vector<uint32_t> ray(2*rayCols*rayRows+2,~0u);
+        unsigned previousRayCount=0;
+        for(unsigned policy:{2u,4u,6u}){
+            txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true,false,policy,ray.data()+1);
+            if(out!=baseline||ray.front()!=~0u||ray.back()!=~0u)return 97;
+            unsigned excluded=0;
+            for(unsigned y=0;y<rayRows;y++)for(unsigned x=0;x<rayCols;x++){
+                auto expected=OpenMe::rayMask(refs[0],tw,th,x,y,policy);
+                unsigned k=1+2*(y*rayCols+x);
+                if(ray[k]!=(expected&0xfffffffu)||ray[k+1]!=expected>>28)return 98;
+                for(;expected;expected&=expected-1)++excluded;
+            }
+            if(!excluded||excluded<previousRayCount)return 99;
+            previousRayCount=excluded;
+            std::printf("Ray policy %u checked %u excluded %u\n",policy,rayCols*rayRows,excluded);
+        }
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
             false,true,true,10,3,1,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,false,false,false,true,true);
         for(unsigned k=0;k<out.size();k++)if((k<tc+14*nt||k>=tc+15*nt)&&out[k]!=spatialOnly[k])return 94;

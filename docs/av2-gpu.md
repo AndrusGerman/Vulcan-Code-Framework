@@ -2455,3 +2455,27 @@ Sondas probe327-action y probe327-md en la RTX 5070 Laptop, margin7, 4K HDR10, p
 En las dos escenas, las cinco imágenes con mayor tiempo exclusivo sin espera de valla pertenecían a la capa 0. Esa capa concentró el 52,94 % y el 36,17 % del tiempo exclusivo total, respectivamente. En la segunda escena, las imágenes 96 y 128 sumaron 2,759 s de tiempo exclusivo. La capa 5 sumó más segundos de trabajadores que la capa 0 en ambos casos, pero gran parte de ese trabajo coincidió con otras tareas. La siguiente iteración GPU debe preevaluar candidatos de la capa base y comprobar su efecto sobre los fotogramas dependientes. Acelerar solo su tiempo exclusivo sería insuficiente para cerrar la diferencia de 12,47 s observada en la ronda de 3.26.
 
 Ambas sondas reprodujeron byte por byte las salidas HDR10 verificadas de 3.23. No se perdieron eventos ni aparecieron discrepancias de identidad. El mayor tiempo de GPU por lote fue de 35,97 ms y 36,41 ms, respectivamente. Pasaron los ensayos de tareas fuera de orden, tareas coincidentes y disjuntas, fronteras de igual instante, identificación de imágenes, sincronización con SwiftShader y 15 perfiles alterados. El nuevo diagnóstico conserva la decisión del codificador.
+
+## 3.28 · Predicción angular de la capa temporal base
+
+La ruta ray calcula 56 costes direccionales en Vulkan a partir de la luma de preanálisis. Cada grupo de 128 hilos cubre una región de 32×32. Se usan 64 muestras, los bordes superior e izquierdo originales y ocho direcciones con siete desplazamientos de tres grados. Los costes son estimaciones para la selección inicial. SVT evalúa los candidatos restantes en las imágenes reconstruidas. Cada región devuelve dos palabras con 28 indicadores cada una, 65.280 bytes por fotograma 4K de capa base, dentro del mismo envío de la búsqueda de movimiento.
+
+Los modos ray1, ray3 y ray5 proponen descartar alternativas por encima del mejor coste más (mejor coste + 64) dividido por 4, 8 y 16 respectivamente. ray1 conserva la dirección central y los dos vecinos inmediatos. ray3 y ray5 conservan la dirección central. También se conservan las alternativas si falta el borde superior o izquierdo, la región está incompleta o alguna de las regiones del bloque discrepa. Solo se evalúan alternativas que superaron las dos reglas angulares previas y cuando ya existe un resultado válido en PD1.
+
+Las opciones pares ray2, ray4 y ray6 comparan los mapas con una implementación escalar que genera las pendientes mediante trigonometría. Mantienen las decisiones del control margin7 y señalan los candidatos que habrían sido descartados. El perfil de velocidad comprueba que las variantes de auditoría no se usen para acreditar rendimiento.
+
+La validación con SwiftShader comprobó las tres políticas en dos órdenes de referencias, 360 regiones por política y orden, con centinelas y verificación de los mapas vecinos. Pasaron las pruebas de perfiles con 132 casos alterados. La sonda 4K probe328-ray6 en la RTX 5070 Laptop cotejó 81.600 regiones sin discrepancias y reprodujo la huella de margin7. El mayor lote de GPU duró 36,37 ms. De 593.892 candidatos medidos, ray6 habría descartado 379.406. SVT rechazó 340.119 en la primera etapa y 2.811 terminaron ganando. Estas evaluaciones sumaron 1,029 segundos de trabajo de los hilos. Se eligió la variante conservadora para el ensayo de velocidad.
+
+### Segunda escena 4K
+
+Una ronda de loop328-scene240, 240 fotogramas 3840×2160 HDR10, LP 0, preset 5, CRF 132 y API de fotogramas. VMAF con mapeo tonal a SDR 1080p, PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Tamaño | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 164,073 s | — | 1.801.234 B | 96,534 | 53,638 dB |
+| margin7 | 94,097 s | +74,37 % | 1.879.621 B | 95,556 | 52,866 dB |
+| ray1 | 91,498 s | +79,32 % | 1.872.233 B | 95,593 | 52,863 dB |
+
+ray1 descartó 111.464 de 362.981 candidatos elegibles en 35.407 bloques. El tiempo exclusivo de la capa base bajó de 8,885 s a 8,678 s. Se redujeron las imágenes tratadas por CDEF de 115 a 113 y los envíos totales de 6.183 a 6.092. La actividad global media del dispositivo pasó de 6,02 % a 5,96 %, con picos de 45 % y 50 % y máximos de memoria de 650 y 698 MiB. Es una ronda exploratoria. El cambio de decisiones también afecta a los fotogramas posteriores, por lo que los 2,60 s de diferencia no pueden atribuirse solo a las pruebas direccionales omitidas.
+
+La pérdida de ray1 fue de 0,941 puntos VMAF y el exceso de tamaño de 3,94 %. AVM decodificó las tres salidas completas sin errores con rango limitado, 10 bits, CICP 9/16/9 y el MDCV esperado. El objetivo de 2× requería 82,037 s en esta tanda. Se conserva ray1 como opción para pruebas posteriores y margin7 como control.

@@ -1030,7 +1030,56 @@ void seedTrees(){
     }
     outData[base+11u*tiles+n]=word;
 }
+// Two lanes per ray. The current frame and both edges are already resident.
+// Signed increments are rounded geometric slopes at 3 degree intervals.
+// Order: H, V, 45, 135, 67, 113, 157, 203. Each group spans deltas -3..3.
+void rayScores(){
+    const int stepX[56]=int[56](-404,-609,-1221,-8192,-8192,-8192,-8192,10,7,3,0,-3,-7,-10,88,79,71,64,58,52,46,-46,-52,-58,-64,-71,-79,-88,40,35,31,27,23,20,16,-16,-20,-23,-27,-31,-35,-40,-102,-115,-131,-151,-176,-209,-257,-8192,-8192,-8192,-8192,-8192,-8192,-8192);
+    const int stepY[56]=int[56](-10,-7,-3,0,3,7,10,0,0,0,0,-1221,-609,-404,0,0,0,0,0,0,0,-88,-79,-71,-64,-58,-52,-46,0,0,0,0,0,0,0,-257,-209,-176,-151,-131,-115,-102,-40,-35,-31,-27,-23,-20,-16,16,20,23,27,31,35,40);
+    uint lane=gl_LocalInvocationIndex;
+    ivec2 o=ivec2(gl_WorkGroupID.xy)*32;
+    uint dest=p.slots+2u*(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x);
+    if(o.x==0 || o.y==0 || o.x+32>int(p.w) || o.y+32>int(p.h)){
+        if(lane<2u)outData[dest+lane]=0u;
+        return;
+    }
+    if(lane<64u){
+        int i=int(lane);
+        pairPixels[i]=load8(p.base,o+ivec2((i%8)*4+2,(i/8)*4+2));
+        pairPixels[65+i]=load8(p.base,o+ivec2(i,-1));
+        pairPixels[130+i]=load8(p.base,o+ivec2(-1,i));
+        if(i==0)pairPixels[64]=pairPixels[129]=load8(p.base,o-ivec2(1));
+    }
+    barrier();
+    uint dir=lane%64u;
+    uint cost=0;
+    if(dir<56u){
+        int dx=stepX[dir],dy=stepY[dir];
+        for(int j=int(lane/64u);j<8;j+=2){
+            int y=4*j+2;
+            for(int i=0;i<8;i++){
+                int x=4*i+2;
+                int sx=64*x+(y+1)*dx;
+                int sy=64*y+(x+1)*dy;
+                int idx=sx>=-64?65+min(63,(sx+32)>>6):130+clamp((sy+32)>>6,-1,63);
+                cost+=uint(abs(pairPixels[j*8+i]-pairPixels[idx]));
+            }
+        }
+    }
+    sad8[lane]=cost;
+    barrier();
+    if(lane<56u)sad8[lane]+=sad8[lane+64u];
+    barrier();
+    if(lane<2u){
+        uint best=65535u,mask=0u;
+        for(uint j=0u;j<56u;j++)best=min(best,sad8[j]);
+        uint bound=best+((best+64u)>>p.txMode);
+        for(uint k=0u;k<28u;k++)if(sad8[28u*lane+k]>bound)mask|=1u<<k;
+        outData[dest+lane]=mask;
+    }
+}
 void main(){
+    if(p.tree==27u){rayScores();return;}
     if(p.tree==25u||p.tree==26u){seedTrees();return;}
     if(p.tree==24u){
         // No temporal references on intra pictures. The branch is uniform
