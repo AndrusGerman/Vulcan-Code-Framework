@@ -34,7 +34,14 @@ int main(int argc,char** argv)try{
     reject([&]{isolated.source(g,1,4);});
     reject([&]{isolated.source(g,0,0);});
     reject([&]{isolated.run(g,offset,8,8,1,true,true,1,1,4,1,true);});
-    check(rejects==10&&map.submits==0&&isolated.submits==0);
+    isolated.compact=true;
+    reject([&]{isolated.run(g,offset,8,8,1,true,true,1,1,4,0);});
+    reject([&]{isolated.run(g,offset,8,8,1,true,true,0,1,4,4);});
+    reject([&]{isolated.run(g,offset,8,8,1,true,true,1,2,4,4);});
+    reject([&]{isolated.run(g,offset,8,8,1,true,true,1024,1,4,4);});
+    isolated.compact=false;
+    check(rejects==14&&map.submits==0&&isolated.submits==0);
+    uint64_t compactWords=0,saved=0;
     std::mt19937 rng(288);
     auto pixels=static_cast<uint16_t*>(g.input.ptr);
     auto out=static_cast<uint32_t*>(g.output.ptr);
@@ -43,7 +50,7 @@ int main(int argc,char** argv)try{
         unsigned h=w==8?8:(w==3840?maxH:88);
         for(unsigned i=0;i<input/2;++i)pixels[i]=uint16_t(rng()%1024);
         for(unsigned level:{1u,2u,3u,4u,5u,6u,7u}){
-            if(full&&w==3840&&level!=3)continue;
+            if(full&&w==3840&&level!=3&&level!=4)continue;
             const bool luma=level>1,chroma=level>2;
             const unsigned mask=level==4?0x15b:level==5?1:1023,uv=level==4?0x281:level==5?3:1023;
             const int damping=3+level%4;
@@ -83,6 +90,27 @@ int main(int argc,char** argv)try{
                 if(bytes<isolated.capacity)check(separate[bytes/4]==0xbcbcbcbc);
                 check(isolated.uploads==u+1&&isolated.copies==c+1&&isolated.uploadedBytes==sent+sourceSize);
             }
+            // The oracle is the earlier separate-pass GPU layout. Traverse
+            // the dense words in natural order without using shader indices.
+            isolated.compact=true;
+            std::memset(separate,0xbd,isolated.capacity);
+            const auto copied=isolated.copiedBytes,dense=isolated.denseBytes;
+            isolated.run(g,pos,w,h,6,luma,chroma,mask,uv,damping,4);
+            const unsigned blocks=w*h/64;
+            unsigned index=0;
+            for(unsigned k=0;k<bytes/4;++k){
+                if(k>=blocks){
+                    unsigned active=k<11*blocks?mask:uv;
+                    if(!(active&(1u<<((k-blocks)%10))))continue;
+                }
+                check(separate[index++]==expected[k]);
+            }
+            check(isolated.resultBytes==4*index&&isolated.copiedBytes==copied+4*index&&
+                  isolated.denseBytes==dense+bytes);
+            if(4*index<isolated.capacity)check(separate[index]==0xbdbdbdbd);
+            if(level==4||level==5)check(4*index<bytes);
+            compactWords+=index;saved+=bytes-4*index;
+            isolated.compact=false;
             check(std::all_of(out,out+g.outputCapacity/4,[](uint32_t v){return v==0xabababab;}));
             check(std::all_of(pixels+offset/2,pixels+(offset+sourceSize)/2,[](uint16_t v){return v==0xefef;}));
             std::memcpy(pixels+offset/2,staged,sourceSize);
@@ -114,6 +142,7 @@ int main(int argc,char** argv)try{
     }
     std::printf("Dedicated uploads=%u bytes=%llu copies=%u\n",isolated.uploads,
                 (unsigned long long)isolated.uploadedBytes,isolated.copies);
+    std::printf("Compact words=%llu saved=%llu\n",(unsigned long long)compactWords,(unsigned long long)saved);
     std::printf("Fused values=%llu\n",(unsigned long long)fusedChecks);
     std::printf("%s checked=%llu copies=%u bytes=%llu rejects=%u\n",g.name.c_str(),
                 (unsigned long long)checked,map.copies,(unsigned long long)map.copiedBytes,rejects);

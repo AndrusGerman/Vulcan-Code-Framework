@@ -1215,3 +1215,18 @@ Ambas comparaciones de VMAF se hicieron en SDR 1080p con mapeo de tonos. Son pru
 & ./tests/av2_cdef_isolation.ps1 -WarpAudit -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
 & ./benchmarks/av2-rank.ps1 -Profile $perfil -ByLayer
 ```
+
+## 2.96 · Transferencias compactas de costes CDEF
+
+Con VKCF_AV2_CDEF_COMPACT=1 y VKCF_AV2_CDEF_FUSED de 1 a 8, cada bloque escribe únicamente los errores de las intensidades activas en orden ascendente. El prefijo de direcciones se conserva. El shader calcula la columna contando los bits inferiores de la máscara y SVT hace el cálculo independiente al consumir el resultado. Para croma se incluye siempre la columna sin filtrar que necesitan los bloques sin pérdida. Los dos anchos se publican en la cabecera del mapa después de completar la lectura. También se acorta la copia al búfer de la imagen. El espacio máximo reservado no cambia. El perfil identifica el formato, los anchos del último mapa y los bytes que habría usado la salida densa.
+
+El banco exige que los bytes compactos sean cuatro veces la suma de bloques, ensayos de luma y ensayos de croma. Verifica el número de planos frente a los bytes densos y distingue configuraciones al comparar rondas. La prueba de perfiles rechazó 44 recuentos o formatos incompatibles. Se verificaron también la lectura de perfiles históricos y la exclusión de corridas cortas.
+
+Pruebas sin GPU física, con SwiftShader y validación de sincronización. El test diferencial UHD comparó 5 725 712 palabras compactas con el resultado de los shaders separados, incluidas máscaras parciales y bloques de borde. En 642×362 se comprobaron 69 435 resultados con SVT y tanto la auditoría como la ejecución directa reprodujeron el SHA-256 del vídeo SIMD. Se leyeron 2 652 912 bytes en lugar de 5 603 904.
+
+En 24 cuadros de tip96 a 3840×2160 con la regla 17, lotes de cuatro bandas y memoria separada, se completaron 232 envíos. Se activaron los 12 mapas CDEF y las 12 búsquedas conjuntas en Vulkan. En los mapas, las lecturas bajaron de 130 636 800 a 63 244 800 bytes (−51,59 %). La subida siguió en 464 486 400 bytes. Sumando ambos sentidos, el tráfico de esos mapas se redujo un 11,32 %. El flujo de 444 080 bytes coincidió por SHA-256 con la referencia de 2.95 con CDEF en SVT. AVM confirmó 24 cuadros de 10 bits PQ y masterización sin errores. El resultado de 98,302 VMAF en SDR 1080p y 50,862 dB se conservó. La reducción de tráfico no demuestra una aceleración equivalente ni la resolución del reinicio en NVIDIA.
+
+```powershell
+& ./tests/av2_cdef_layout.ps1
+& ./tests/av2_cdef_software.ps1 -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo -Stage -FusedBatch 4 -Compact
+```

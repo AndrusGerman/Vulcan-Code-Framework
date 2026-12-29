@@ -9,6 +9,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateSet(5,7,9)][int]$Policy=5,
       [ValidateRange(0,6)][int]$Lp=0,
       [switch]$FrameApi,
+      [switch]$Compact,
       [switch]$Stage,
       [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe")
 $ErrorActionPreference='Stop'
@@ -26,6 +27,7 @@ $settings=@{
     VK_LAYER_SYNCVAL_FULL_VALIDATION='1'
     VK_LOADER_DEBUG='layer'
     VKCF_AV2_CDEF_ROWS='6'
+    VKCF_AV2_CDEF_COMPACT=[int][bool]$Compact
     VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
     VKCF_AV2_CDEF_FUSED="$Batch"
     VKCF_AV2_JOINT='1'
@@ -79,7 +81,7 @@ try{
        [bool]$p.host_timing.frame_api -ne [bool]$FrameApi){throw 'Incomplete NVIDIA trace'}
     Assert-Av2Storage $p 1
     Assert-Av2Contest $p $Policy
-    Assert-Av2CdefBatch $p $Batch ([int][bool]$Stage)
+    Assert-Av2CdefBatch $p $Batch ([int][bool]$Stage) ([int][bool]$Compact)
     $map=[int]$p.cdef_gpu.submits
     $joint=[int]$p.joint_gpu.compute.calls
     if([int]$p.cdef_isolation.mode -ne $Isolation -or [bool]$map -eq [bool]($Isolation -band 1) -or

@@ -24,6 +24,8 @@ $ErrorActionPreference='Stop'
 if($env:VKCF_AV2_CDEF_ISOLATE -and $env:VKCF_AV2_CDEF_ISOLATE -ne '0'){throw 'CDEF isolation is diagnostic only'}
 if($env:VKCF_AV2_DIAGNOSTIC -eq '1'){throw 'Device tracing is diagnostic only'}
 if($env:VKCF_AV2_CDEF_FUSED -and $env:VKCF_AV2_CDEF_FUSED -notmatch '^[0-8]\z'){throw 'Expected CDEF batch 0 to 8'}
+if($env:VKCF_AV2_CDEF_COMPACT -and $env:VKCF_AV2_CDEF_COMPACT -notmatch '^[01]\z'){throw 'Expected CDEF compact 0 or 1'}
+if([int]$env:VKCF_AV2_CDEF_COMPACT -and ![int]$env:VKCF_AV2_CDEF_FUSED){throw 'Compact CDEF requires a fused batch'}
 if($env:VKCF_AV2_CDEF_STAGE -and $env:VKCF_AV2_CDEF_STAGE -notmatch '^[01]\z'){throw 'CDEF staging must be 0 or 1'}
 $initialPowerLine=$null
 $initialScheme=$null
@@ -330,7 +332,7 @@ for($round=0;$round -lt $Rounds;$round++){
             throw "Compact mini-GOP not confirmed for $prefix"
         }
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
-        Assert-Av2CdefBatch $p ([int]$env:VKCF_AV2_CDEF_FUSED) ([int]$env:VKCF_AV2_CDEF_STAGE)
+        Assert-Av2CdefBatch $p ([int]$env:VKCF_AV2_CDEF_FUSED) ([int]$env:VKCF_AV2_CDEF_STAGE) ([int]$env:VKCF_AV2_CDEF_COMPACT)
         $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
         if($p.cdef_gpu -and ($p.cdef_gpu.incomplete_rows -or
             [int]($p.cdef_gpu.requested_rows ?? $p.cdef_gpu.band_rows) -ne [int]$env:VKCF_AV2_CDEF_ROWS -or
@@ -727,6 +729,7 @@ for($round=0;$round -lt $Rounds;$round++){
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
+            cdefCompact=[int]$p.cdef_gpu.compact;cdefDenseBytes=[long]$p.cdef_gpu.dense_bytes;cdefCopiedBytes=[long]$p.cdef_gpu.copied_bytes
             cdefStaged=[int]$p.cdef_gpu.staged;cdefUploadBytes=[long]$p.cdef_gpu.uploaded_bytes
             cdefFused=[int]$p.cdef_gpu.fused_batch;cdefBands=[long]$p.cdef_gpu.bands;cdefDispatches=[long]$p.cdef_gpu.dispatches
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;

@@ -372,6 +372,10 @@ struct Session {
     Counter gateBlocks{0},gateWarp{0},gatePair{0},gateRejected{0},gateBetter{0},gatePixels{0};
     Counter chromaTrials{0},chromaUsed{0},chromaErrors{0};
     Counter lumaTrials{0},lumaUsed{0},lumaErrors{0};
+    const bool cdefCompact=[](){
+        char flag[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_CDEF_COMPACT",flag,2)==1&&flag[0]=='1';
+    }();
     const bool cdefStage=[](){
         char flag[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_CDEF_STAGE",flag,2)==1&&flag[0]=='1';
@@ -634,6 +638,8 @@ struct Session {
         if(jointMode&&!(cdefIsolation()&2u))j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"compact",cdefMap->compact},{"dense_bytes",cdefMap->denseBytes},
+            {"columns_y",cdefMap->columnsY},{"columns_uv",cdefMap->columnsUV},
             {"staged",cdefStage},{"upload_capacity",cdefMap->pixelCapacity},{"uploads",cdefMap->uploads},
             {"uploaded_bytes",cdefMap->uploadedBytes},{"host_cached",cdefMap->upload.cached},
             {"fused_batch",cdefMap->fusedBatch},{"bands",cdefMap->bands},{"dispatches",cdefMap->dispatches},
@@ -1581,7 +1587,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         if(!s->cdefMap){
             const unsigned bytes=(s->field->w/8)*(s->field->h/8)*(uvMode?124u:trialMode?44u:4u);
             const unsigned available=(uvMode?6u:trialMode?4u:2u)*s->field->w*s->field->h;
-            s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes,s->cdefStage?available:0u);
+            s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes,s->cdefStage?available:0u,s->cdefCompact);
         }
         const auto t=vkcf_me_clock();
         const unsigned offset=s->cdefStage?0u:2*s->field->plane;
@@ -1602,12 +1608,13 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
         s->cdefMap->run(g,offset,w,h,s->cdefBand,trial,chroma,mask,uvMask,damping,s->cdefFused);
-        std::memcpy(map,s->cdefMap->result(g),(chroma?124:trial?44:4)*blocks);
+        std::memcpy(map,s->cdefMap->result(g),s->cdefMap->resultBytes);
         if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
         s->cdefExec.add(t);
         s->cdefBlocks+=blocks;
-        return (s->auditCdef()?2:1)|(trial?4:0)|(chroma?8:0);
+        return (s->auditCdef()?2:1)|(trial?4:0)|(chroma?8:0)|
+               (s->cdefMap->columnsY<<8)|(s->cdefMap->columnsUV<<16);
     }catch(...){s->failed(__func__,__LINE__);return 0;}
 }
 void vkcf_cdef_cost(void* opaque,unsigned plane,unsigned errors){

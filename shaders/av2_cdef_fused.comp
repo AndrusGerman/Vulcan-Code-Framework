@@ -72,7 +72,8 @@ void main(){
     uvec2 block=gl_WorkGroupID.xy+uvec2(0,p.firstRow);
     uint id=block.y*gl_NumWorkGroups.x+block.x;
     ivec2 origin=ivec2(block)*side;
-    if(!chroma||p.planes==3u){
+    uint planes=p.planes&255u;
+    if(!chroma||planes==3u){
         for(int i=int(local);i<pitch*pitch;i+=side*side){
             ivec2 q=origin+ivec2(i%pitch,i/pitch)-2;
             tile[head+i]=q.x>=0&&q.y>=0&&q.x<int(w)&&q.y<int(h)?
@@ -98,8 +99,9 @@ void main(){
         vote=(((scores[d]-scores[(d+4)&7])>>10)<<3)|d;
         dst[id]=vote;
     }
+    if(planes==1u)return; // Uniform across the entire workgroup.
     barrier();
-    bool enabled=p.planes==3u||(!chroma&&p.planes==2u);
+    bool enabled=planes==3u||!chroma;
     uint mask=chroma?p.uvMask:p.mask;
     if(enabled){
         int x=int(local)%side,y=int(local)/side;
@@ -141,7 +143,13 @@ void main(){
         uint cost=0;
         if((mask&(1u<<local))!=0)
             for(uint k=0;k<uint(side*side);k++)cost+=partial[96u*local+planeStart+k];
-        uint first=chroma?11u*p.blocks+20u*id+10u*(plane-1u):p.blocks+10u*id;
-        dst[first+local]=cost;
+        // Keep only active strengths in ascending order per block. The
+        // direction prefix and the order of the U/V planes are unchanged.
+        uint yCols=(p.planes>>8)&255u,uvCols=p.planes>>16;
+        uint cols=chroma?uvCols:yCols;
+        if(cols<10u && (mask&(1u<<local))==0u)return;
+        uint index=cols==10u?local:uint(bitCount(mask&((1u<<local)-1u)));
+        uint first=chroma?(1u+yCols)*p.blocks+uvCols*(2u*id+plane-1u):p.blocks+yCols*id;
+        dst[first+index]=cost;
     }
 }

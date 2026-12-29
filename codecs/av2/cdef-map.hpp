@@ -16,7 +16,14 @@ struct CdefMap {
     vk::DescriptorSet ds;
     vk::UniquePipeline direction,luma,uv,fused;
     unsigned capacity=0,firstRow=0,pendingRows=0,submits=0,bandRows=0,copies=0;
-    unsigned fusedBatch=0;
+    unsigned fusedBatch=0,columnsY=0,columnsUV=0,resultBytes=0;
+    bool compact=false;
+    uint64_t denseBytes=0;
+    static unsigned columns(unsigned mask){
+        unsigned count=0;
+        for(mask&=1023u;mask;mask&=mask-1)++count;
+        return count;
+    }
     uint64_t copiedBytes=0,dispatches=0,bands=0;
     const char* phase="setup";
 
@@ -33,7 +40,7 @@ struct CdefMap {
         dev.bindBufferMemory(buffer,*allocation,0);
         return allocation;
     }
-    explicit CdefMap(compute::Search& g,unsigned bytes,unsigned pixelBytes=0){
+    explicit CdefMap(compute::Search& g,unsigned bytes,unsigned pixelBytes=0,bool reduce=false):compact(reduce){
         if(!bytes||bytes>g.outputCapacity)throw std::length_error("CDEF readback capacity");
         if(pixelBytes>g.physical.getProperties().limits.maxStorageBufferRange||(pixelBytes&3u))
             throw std::length_error("CDEF pixel capacity");
@@ -86,7 +93,13 @@ struct CdefMap {
              ,bool hostReference=false
 #endif
              ){
-        const unsigned bytes=required(w,h,trial,chroma);
+        const unsigned dense=required(w,h,trial,chroma);
+        if(compact&&(!pack||mask>1023u||uvMask>1023u||(trial&&!mask)||(chroma&&!(uvMask&1u))))
+            throw std::invalid_argument("CDEF compact layout");
+        columnsY=trial?(compact?columns(mask):10u):0;
+        columnsUV=chroma?(compact?columns(uvMask):10u):0;
+        const unsigned bytes=(w/8)*(h/8)*4u*(1+columnsY+2*columnsUV);
+        resultBytes=bytes;
         const unsigned size=(chroma?6u:trial?4u:2u)*w*h;
         if(bytes>capacity)throw std::length_error("CDEF bounds");
         source(g,offset,size);
@@ -151,7 +164,7 @@ struct CdefMap {
                     // Each workgroup owns the direction and all costs for
                     // one block. Bands only share immutable input pixels.
                     const uint32_t args[]={offset/4,w,blocks,h,mask,uvMask,uint32_t(damping),y,
-                                           chroma?3u:trial?2u:1u};
+                                           (chroma?3u:trial?2u:1u)|(columnsY<<8)|(columnsUV<<16)};
                     cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
                     g.trace.point(cmd,compute::DeviceTrace::Fused);
                     cmd.dispatch(cols,std::min(limit,first+count-y),1);
@@ -196,7 +209,7 @@ struct CdefMap {
             }
             g.finish(copy);
             if(pixelCapacity&&!first){++uploads;uploadedBytes+=size;}
-            if(copy){++copies;copiedBytes+=bytes;}
+            if(copy){++copies;copiedBytes+=bytes;denseBytes+=dense;}
             bands+=bandCount;
             dispatches+=pack?bandCount:1u+unsigned(trial)+unsigned(chroma);
             ++submits;

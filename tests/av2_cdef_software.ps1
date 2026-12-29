@@ -5,10 +5,12 @@ param([Parameter(Mandatory)][string]$Driver,
       [Parameter(Mandatory)][string]$Source,
       [Parameter(Mandatory)][string]$OutputDir,
       [ValidateRange(0,8)][int]$FusedBatch=0,
+      [switch]$Compact,
       [switch]$Stage,
       [string]$Build="$PSScriptRoot/../build")
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
+if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
 $driverFile=(Resolve-Path -LiteralPath $Driver).Path
 $src=(Resolve-Path -LiteralPath $Source).Path
 $dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -17,7 +19,7 @@ if(!(Test-Path -LiteralPath "$bin/vkcf.dll")){throw 'Build av2_sw_runtime first'
 foreach($name in 'vkcf.exe','vkcf-ffmpeg.exe','vkcf-av2-frames.dll'){
     Copy-Item -LiteralPath "$PSScriptRoot/../bin/$name" -Destination $bin -Force
 }
-$keys='VK_DRIVER_FILES','VK_ICD_FILENAMES','VK_INSTANCE_LAYERS','VK_LAYER_ENABLES','VK_LAYER_VALIDATE_SYNC','VK_LAYER_SYNCVAL_FULL_VALIDATION','VKCF_AV2_CDEF_ROWS','VKCF_AV2_CDEF_FUSED','VKCF_AV2_CDEF_STAGE','VK_LOADER_DEBUG'
+$keys='VK_DRIVER_FILES','VK_ICD_FILENAMES','VK_INSTANCE_LAYERS','VK_LAYER_ENABLES','VK_LAYER_VALIDATE_SYNC','VK_LAYER_SYNCVAL_FULL_VALIDATION','VKCF_AV2_CDEF_ROWS','VKCF_AV2_CDEF_FUSED','VKCF_AV2_CDEF_STAGE','VKCF_AV2_CDEF_COMPACT','VK_LOADER_DEBUG'
 $prior=@{}
 foreach($key in $keys){$prior[$key]=[Environment]::GetEnvironmentVariable($key)}
 try{
@@ -28,6 +30,7 @@ try{
     $env:VK_LAYER_SYNCVAL_FULL_VALIDATION='1'
     $env:VK_LOADER_DEBUG='layer'
     $env:VKCF_AV2_CDEF_ROWS='6'
+    $env:VKCF_AV2_CDEF_COMPACT=[int][bool]$Compact
     $env:VKCF_AV2_CDEF_STAGE=[int][bool]$Stage
     $env:VKCF_AV2_CDEF_FUSED="$FusedBatch"
     foreach($mode in 'cpu','auditar-yuv','cdef-yuv'){
@@ -42,7 +45,7 @@ try{
         if($p.mismatches -or $p.failures){throw "Unexpected failure in $mode"}
         if($mode -eq 'cpu'){$control=$hash;continue}
         if($hash -ne $control){throw "CDEF changed the bitstream in $mode"}
-        Assert-Av2CdefBatch $p $FusedBatch ([int][bool]$Stage)
+        Assert-Av2CdefBatch $p $FusedBatch ([int][bool]$Stage) ([int][bool]$Compact)
         $m=$p.cdef_gpu
         $audit=$mode -eq 'auditar-yuv'
         if(!(Select-String -LiteralPath "$prefix.log" -Pattern 'Inserted device layer "VK_LAYER_KHRONOS_validation"') -or

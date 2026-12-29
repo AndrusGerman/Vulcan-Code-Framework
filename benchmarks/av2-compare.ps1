@@ -21,6 +21,7 @@ $plan=$null
 $bandSetting=$null
 $fusedSetting=$null
 $stageSetting=$null
+$compactSetting=$null
 $deviceName=$null
 if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
 $profiles=@('cpu',$Mode)
@@ -203,7 +204,14 @@ $cases=foreach($directory in $Directories){
             $bandSetting=$bands
             $pack=[int]$p.cdef_gpu.fused_batch
             $stage=[int]$p.cdef_gpu.staged
-            Assert-Av2CdefBatch $p $pack $stage
+            $compact=[int]$p.cdef_gpu.compact
+            Assert-Av2CdefBatch $p $pack $stage $compact
+            if(($null -ne $compactSetting -and $compactSetting -ne $compact) -or
+               [int]$row.cdefCompact -ne $compact -or ($null -ne $p.cdef_gpu.dense_bytes -and
+               ([long]$row.cdefDenseBytes -ne $p.cdef_gpu.dense_bytes -or [long]$row.cdefCopiedBytes -ne $p.cdef_gpu.copied_bytes))){
+                throw "CDEF score layout mismatch $base"
+            }
+            $compactSetting=$compact
             if(($null -ne $stageSetting -and $stageSetting -ne $stage) -or [int]$row.cdefStaged -ne $stage -or
                [long]$row.cdefUploadBytes -ne [long]$p.cdef_gpu.uploaded_bytes){throw "CDEF transfer mismatch $base"}
             $stageSetting=$stage

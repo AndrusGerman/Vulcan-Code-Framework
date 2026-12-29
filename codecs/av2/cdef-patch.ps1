@@ -5,7 +5,7 @@ Update-Source "$pick.h" '    uint16_t cand_mask[2];' @'
     uint16_t cand_mask[2];
     void *vkcf_session;
     const uint32_t *vkcf_dirs, *vkcf_costs, *vkcf_uv;
-    unsigned vkcf_stride, vkcf_audit;
+    unsigned vkcf_stride, vkcf_audit, vkcf_cols[2];
 '@
 # Store the map behind the immutable luma shadow. It is published before
 # segment workers run and released by the existing shadow destructor.
@@ -67,8 +67,10 @@ Update-Source "$f/enc_cdef.c" '    ctx.cand_mask[0] = ppcs->cdef_search_ctrls.ca
             ctx.vkcf_dirs=tail+1;
             ctx.vkcf_audit=(tail[0]&2)!=0;
             const size_t blocks=(size_t)ctx.vkcf_stride*(frame.heights[0]/8);
+            ctx.vkcf_cols[0]=(tail[0]>>8)&255u;
+            ctx.vkcf_cols[1]=tail[0]>>16;
             if(tail[0]&4)ctx.vkcf_costs=tail+1+blocks;
-            if(tail[0]&8)ctx.vkcf_uv=tail+1+11*blocks;
+            if(tail[0]&8)ctx.vkcf_uv=tail+1+(1+ctx.vkcf_cols[0])*blocks;
         }
     }
     ctx.cand_mask[0] = ppcs->cdef_search_ctrls.cand_mask[0];
@@ -96,12 +98,21 @@ Update-Source "$pick.c" '                    int pri_strength, sec_strength;
                     uint64_t vkcf_sse=0;
                     const bool vkcf_trial=(pli==0?ctx->vkcf_costs:ctx->vkcf_uv)!=NULL && gi<10;
                     if(vkcf_trial){
+                        // gi was admitted by cand_mask. Compact chroma always
+                        // includes the identity cost at column zero for lossless.
+                        const unsigned cols=ctx->vkcf_cols[pli>0];
+                        unsigned col=(unsigned)gi;
+                        if(cols<10){
+                            unsigned lower=((unsigned)cand_mask | (pli>0)) & ((1u<<gi)-1u);
+                            col=0;
+                            for(;lower;lower&=lower-1)++col;
+                        }
                         // Accumulate only the active 8x8s before the single
                         // normalization, including large 128 and 256 blocks.
                         for(int n=0;n<cdef_count;n++){
                             unsigned block=(fbr*8+dlist[n].by)*ctx->vkcf_stride+fbc*8+dlist[n].bx;
-                            if(pli==0)vkcf_sse+=ctx->vkcf_costs[block*10+gi];
-                            else vkcf_sse+=ctx->vkcf_uv[20*block+10*(pli-1)+(dlist[n].chroma_lossless?0:gi)];
+                            if(pli==0)vkcf_sse+=ctx->vkcf_costs[block*cols+col];
+                            else vkcf_sse+=ctx->vkcf_uv[(2*block+pli-1)*cols+(dlist[n].chroma_lossless?0:col)];
                         }
                         vkcf_sse>>=2*coeff_shift;
                         if(!ctx->vkcf_audit){

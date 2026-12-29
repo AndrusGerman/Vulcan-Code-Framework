@@ -11,10 +11,32 @@ function Assert-Av2Frames($Profile,[bool]$Direct,[long]$Count){
         throw 'Incomplete direct frame profile'
     }
 }
-function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,1)][int]$Staged=0){
+function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[ValidateRange(0,1)][int]$Staged=0,[ValidateRange(0,1)][int]$Compact=0){
     $m=$Profile.cdef_gpu
     if(!$m){return}
     if([int]$m.staged -ne $Staged){throw 'CDEF transfer policy mismatch'}
+    $dense=$m.copied_bytes
+    if([int]$m.compact -ne $Compact -or ($Compact -and !$Expected)){throw 'CDEF compact policy mismatch'}
+    if($null -ne $m.compact -or $null -ne $m.dense_bytes){
+        if($m.compact -isnot [bool]){throw 'Missing CDEF layout'}
+        foreach($n in 'dense_bytes','copied_bytes','columns_y','columns_uv','luma_trials','chroma_trials','blocks'){
+            if(($m.$n -isnot [int] -and $m.$n -isnot [long]) -or $m.$n -lt 0){throw "Invalid CDEF $n"}
+        }
+        $dense=$m.dense_bytes
+        if(!$m.blocks -or !$m.compute.calls -or $m.blocks%$m.compute.calls -or $dense -gt 124L*$m.blocks -or $dense -lt 4L*$m.blocks -or
+           $dense -lt $m.copied_bytes -or ($dense-4L*$m.blocks)%40 -or
+           $m.columns_y -gt 10 -or $m.columns_uv -gt 10 -or ($m.columns_uv -and !$m.columns_y) -or
+           $m.luma_trials -gt 10L*$m.blocks -or $m.chroma_trials -gt 20L*$m.blocks -or $m.chroma_trials%2 -or
+           ($Compact -and $m.copied_bytes -ne 4L*($m.blocks+$m.luma_trials+$m.chroma_trials)) -or
+           (!$Compact -and ($dense -ne $m.copied_bytes -or $m.columns_y -notin 0,10 -or $m.columns_uv -notin 0,10))){
+            throw 'Inconsistent CDEF score layout'
+        }
+        $perMap=[long]($m.blocks/$m.compute.calls)
+        if(($dense-4L*$m.blocks)%(40L*$perMap) -or $m.luma_trials%$perMap -or
+           $m.chroma_trials%(2L*$perMap) -or $dense -lt 4L*($m.blocks+$m.luma_trials+$m.chroma_trials)){
+            throw 'Incomplete CDEF score plane'
+        }
+    }
     if($null -ne $m.staged -or $null -ne $m.upload_capacity -or $null -ne $m.uploads -or $null -ne $m.uploaded_bytes){
         if($m.staged -isnot [bool]){throw 'Missing transfer policy'}
         foreach($n in 'upload_capacity','uploads','uploaded_bytes'){
@@ -31,10 +53,10 @@ function Assert-Av2CdefBatch($Profile,[ValidateRange(0,8)][int]$Expected,[Valida
             # in luma-sized units and produces 1, 11 or 31 words per block.
             $b=[long]($m.blocks/$m.uploads)
             $extra=$m.uploaded_bytes/(128L*$b)-$m.uploads
-            $scores=($m.copied_bytes/(4L*$b)-$m.uploads)/10
+            $scores=($dense/(4L*$b)-$m.uploads)/10
             $uv=$scores-$extra
             $y=$extra-2*$uv
-            if($m.uploaded_bytes%(128L*$b) -or $m.copied_bytes%(4L*$b) -or
+            if($m.uploaded_bytes%(128L*$b) -or $dense%(4L*$b) -or
                $scores -ne [long]$scores -or $uv -lt 0 -or $y -lt 0 -or $uv+$y -gt $m.uploads -or
                $m.upload_capacity -lt 128L*$b*(1+[int]($y+$uv -gt 0)+[int]($uv -gt 0))){
                 throw 'Inconsistent CDEF plane counts'
