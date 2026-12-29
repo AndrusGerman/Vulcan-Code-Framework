@@ -5,14 +5,33 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/av2-clock.ps1"
 Assert-Av2Timing $Directory
-$names='motion','temporal_filter','tpl','mode_decision','deblock','cdef','restoration','entropy','source_ops'
+$baseNames='motion','temporal_filter','tpl','mode_decision','deblock','cdef','restoration','entropy','source_ops'
 $bins='uncovered','one','two','three_four','five_eight','more'
 foreach($row in (Import-Csv -LiteralPath "$Directory/times.csv")){
     $key="$($row.round)-$($row.mode)"
     $p=Get-Content -LiteralPath "$Directory/$key.json" -Raw|ConvertFrom-Json
+    $names=$baseNames
+    if('resources' -in $p.stages.PSObject.Properties.Name){
+        $names+='resources','analysis','picture_decision','initial_rate','picture_manager','rate_control','mode_config','packetization'
+    }
     $a=$p.activity
     $span=$a.span_ms
     if($a.dropped -or $span -le 0 -or $span -gt 1000*[double]$row.seconds+1){throw "Incomplete trace $key"}
+    if('mode_config' -in $p.PSObject.Properties.Name){
+        $cfg=$p.mode_config
+        $items=$p.stages.mode_config.calls
+        $total=0.0
+        foreach($group in ('init','source_tools','motion_field','tip_disabled tip_bidir tip_single_side',
+                            'tip_first_skip tip_first_normal','tables','post')){
+            $count=0
+            foreach($section in ($group -split ' ')){
+                $count+=$cfg.$section.calls
+                $total+=$cfg.$section.ms
+            }
+            if($count -ne $items){throw "Configuration counter mismatch $key/$group"}
+        }
+        if($total -gt $p.stages.mode_config.ms+0.001){throw "Configuration intervals overlap $key"}
+    }
     $sum=0.0
     foreach($bin in $bins){$sum+=$a.task_bins_ms.$bin}
     if([math]::Abs($sum-$span) -gt 0.001){throw "Missing time bins $key"}
@@ -32,6 +51,7 @@ foreach($row in (Import-Csv -LiteralPath "$Directory/times.csv")){
     if($n -ne $a.intervals -or $a.md_single_task_ms -gt $a.areas.mode_decision.alone_ms -or
        $a.wait_without_md_ms -gt $a.wait_union_ms -or $a.wait_union_ms -gt $span){throw "Broken trace $key"}
     [pscustomobject]@{
+        exclusiveMs=($names|ForEach-Object { [pscustomobject]@{stage=$_;ms=$a.areas.$_.alone_ms} }|Sort-Object ms -Descending)
         run=$key; span_s=$span/1000; meanTasks=$work/$span; onePct=100*$a.task_bins_ms.one/$span
         uncoveredPct=100*$a.task_bins_ms.uncovered/$span; mdPct=100*$a.areas.mode_decision.wall_ms/$span
         mdOnlyPct=100*$a.areas.mode_decision.alone_ms/$span; mdSinglePct=100*$a.md_single_task_ms/$span

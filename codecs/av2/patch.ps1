@@ -68,3 +68,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/pair-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/direction-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/local-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/pipeline-patch.ps1" -AV2 $AV2

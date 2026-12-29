@@ -13,12 +13,17 @@ namespace vkcf::av2 {
 // recorded only after completion. Never hold the trace lock while waiting.
 class Activity {
     struct Event {uint64_t tick;unsigned kind;int change;};
-    static constexpr unsigned kinds=11;
+    static constexpr const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock",
+        "cdef","restoration","entropy","source_ops","resources","analysis","picture_decision",
+        "initial_rate","picture_manager","rate_control","mode_config","packetization","lock_wait","submit_fence"};
+    static constexpr unsigned kinds=sizeof(names)/sizeof(*names);
     std::vector<Event> events;
     std::mutex guard;
     std::atomic<uint64_t> dropped{0};
 public:
-    static constexpr unsigned lockWait=9,fenceWait=10;
+    static constexpr unsigned lockWait=kinds-2,fenceWait=kinds-1;
+    static constexpr unsigned extraCount=lockWait-9;
+    static constexpr const char* stageName(unsigned i){return names[i];}
     void record(unsigned kind,uint64_t start,uint64_t end) noexcept {
         try{
             std::lock_guard<std::mutex> lock(guard);
@@ -37,8 +42,7 @@ public:
         std::sort(events.begin(),events.end(),[](const Event& a,const Event& b){
             return a.tick!=b.tick?a.tick<b.tick:a.change>b.change;
         });
-        static constexpr const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock",
-            "cdef","restoration","entropy","source_ops","lock_wait","submit_fence"};
+
         std::array<uint64_t,kinds> worker{},covered{},alone{},count{};
         std::array<int,kinds> active{},peak{};
         std::array<uint64_t,6> levels{};

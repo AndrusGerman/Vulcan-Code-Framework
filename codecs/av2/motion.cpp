@@ -65,7 +65,10 @@ struct Session {
     static constexpr const char* filterNames[]={"dlf_prepare","dlf_search","dlf_apply","cdef_prepare",
         "cdef_search","cdef_finish","cdef_apply","ccso","lr_prepare","gdf_prepare","lr_search","lr_apply",
         "gdf_search","gdf_apply"};
-    Profile stage[13+std::size(filterNames)],simd,wait,device;
+    static constexpr const char* configNames[]={"init","source_tools","motion_field","tip_disabled",
+        "tip_bidir","tip_single_side","tip_first_skip","tip_first_normal","tables","post"};
+    Profile config[std::size(configNames)];
+    Profile stage[13+std::size(filterNames)],pipeline[av2::Activity::extraCount],simd,wait,device;
     std::unique_ptr<av2::Activity> activity;
     av2::FieldMutex fieldLock;
     void traceField(){
@@ -189,9 +192,10 @@ struct Session {
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
         if(activity)j["activity"]=activity->report();
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
-        const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
-        for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
+        for(unsigned i=0;i<9;i++)j["stages"][av2::Activity::stageName(i)]=stage[4+i].dump();
+        for(unsigned i=0;i<std::size(pipeline);i++)j["stages"][av2::Activity::stageName(i+9)]=pipeline[i].dump();
         for(unsigned i=0;i<std::size(filterNames);i++)j["filters"][filterNames[i]]=stage[13+i].dump();
+        for(unsigned i=0;i<std::size(configNames);i++)j["mode_config"][configNames[i]]=config[i].dump();
         if(centerPipe)j["center_gpu"]={{"compute",centerExec.dump()},{"pack",centerPack.dump()},
             {"references",centerRefs.load()},{"tiles",centerTiles.load()},{"used",centerUsed.load()},
             {"half_four",halfFour.load()},{"half_eight",halfEight.load()},{"half_diag",halfDiag.load()},
@@ -816,12 +820,20 @@ void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,
     for(unsigned i=0;i<5;i++)d.ns[i].fetch_add(ticks[i+1]-ticks[i],std::memory_order_relaxed);
 }
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
-    if(!opaque||stage>=13+std::size(Session::filterNames))return;
+    if(!opaque)return;
     auto& s=*static_cast<Session*>(opaque);
-    auto& profile=s.stage[stage];
+    if(stage>=80&&stage-80<std::size(s.config)){
+        auto& item=s.config[stage-80];
+        item.ns+=vkcf_me_clock()-tick;++item.count;
+        return;
+    }
+    const bool extra=stage>=64 && stage-64<std::size(s.pipeline);
+    if(!extra&&stage>=std::size(s.stage))return;
+    auto& profile=extra?s.pipeline[stage-64]:s.stage[stage];
     const uint64_t end=vkcf_me_clock();
     profile.ns+=end-tick;++profile.count;
     if(s.activity&&stage>=4&&stage<13)s.activity->record(stage-4,tick,end);
+    if(s.activity&&extra)s.activity->record(9+stage-64,tick,end);
 }
 int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w,unsigned h,
                       int chroma,unsigned* horz,unsigned* vert){

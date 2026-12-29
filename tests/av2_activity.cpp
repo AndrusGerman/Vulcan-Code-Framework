@@ -27,6 +27,13 @@ int main(){
         return 2;
     }
     trace.record(1,5,4);
-    trace.record(11,4,6);
+    trace.record(Activity::fenceWait+1,4,6);
+    trace.record(11,10*ms,13*ms);
+    trace.record(16,13*ms,15*ms);
+    const auto pipeline=trace.report();
+    if(pipeline.at("task_bins_ms").at("uncovered")!=0 ||
+       pipeline.at("areas").at("picture_decision").at("alone_ms")!=1 ||
+       pipeline.at("areas").at("packetization").at("alone_ms")!=2 ||
+       pipeline.at("wait_union_ms")!=6)return 4;
     return trace.report().at("dropped")==2?0:3;
 }
