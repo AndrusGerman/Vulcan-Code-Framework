@@ -71,7 +71,7 @@ $cases=foreach($directory in $Directories){
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
         $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
-        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)/$([int]$row.poolPolicy)/$([int]$row.poolLazy)/$([int]$row.miniGop)/$([int]$row.storageMapped)"
+        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)/$([int]$row.poolPolicy)/$([int]$row.poolLazy)/$([int]$row.miniGop)/$([int]$row.storageMapped)/$([int]$row.frameStorage)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -99,6 +99,9 @@ $cases=foreach($directory in $Directories){
             throw "Frame API profile mismatch $base"
         }
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        Assert-Av2FrameStorage $p ([int]$row.frameStorage)
+        if([long]$p.storage.peak_commit -ne [long]$row.storagePeakCommit -or
+           [long]$p.storage.peak_working_set -ne [long]$row.storagePeakWS){throw "Memory telemetry mismatch $base"}
         $direct=[int]$row.directMode
         Assert-Av2Direct $p $direct
         $withoutDirect=$row.mode -replace '-direct1$',''
@@ -571,7 +574,7 @@ $cases=foreach($directory in $Directories){
         pooledSpeedup=$simdTime.Sum/$hybridTime.Sum;bestVsBest=$simdTime.Minimum/$hybridTime.Minimum
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;minCpuTelemetryCoverage=$minCoverage;
-        storageMapped=[int]$cpu[0].storageMapped
+        storageMapped=[int]$cpu[0].storageMapped;frameStorage=[int]$cpu[0].frameStorage
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
         passed=[int]$gpu[0].seedMode -notin 2,4,6 -and [int]$gpu[0].stopMode -notin 2,4,6,8 -and [int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}

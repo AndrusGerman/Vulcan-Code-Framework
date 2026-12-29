@@ -13,6 +13,7 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$MotionAudit,
       [switch]$KeyAudit,
       [switch]$EarlyAudit,
+      [switch]$FrameStorage,
       [switch]$DirectAudit,
       [switch]$ExpectFallback,
       [switch]$SeedAudit,
@@ -71,6 +72,7 @@ $settings=@{
     VKCF_AV2_FIT='3'
     VKCF_AV2_RD='1'
     VKCF_AV2_TPL='7'
+    VKCF_AV2_FRAME_STORAGE=[int][bool]$FrameStorage
     VKCF_AV2_MAPPED='1'
     VKCF_AV2_POOLS='2'
     VKCF_AV2_PLANES='1'
@@ -105,6 +107,7 @@ try{
             throw "Integration failure in route $case"
         }
         $p=Get-Content -LiteralPath "$prefix.json" -Raw|ConvertFrom-Json
+        Assert-Av2FrameStorage $p ([int][bool]$FrameStorage)
         Assert-Av2Contest $p $policy
         Assert-Av2CdefBatch $p $FusedBatch $transfer ([int][bool]$Compact)
         Assert-Av2History $p

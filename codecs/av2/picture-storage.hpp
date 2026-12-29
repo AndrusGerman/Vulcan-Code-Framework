@@ -54,6 +54,8 @@ class PictureStorage {
         return true;
     }
 public:
+    explicit PictureStorage(bool pack=false):alignment(pack?4096:65536){}
+    const size_t alignment;
     unsigned count=0;
     uint64_t reserved=0,assigned=0,allocations=0,failures=0;
     ~PictureStorage(){close();}
@@ -76,7 +78,7 @@ public:
     void* take(size_t bytes){
         std::lock_guard<std::mutex> guard(lock);
         if(!bytes||bytes>2*1024*MiB){++failures;return nullptr;}
-        size_t padded=(bytes+65535)&~size_t(65535);
+        const size_t padded=(bytes+alignment-1)&~(alignment-1);
         unsigned i=0;
         while(i<count&&chunks[i].size-chunks[i].used<padded)i++;
         if(i==count&&!grow(padded)){++failures;return nullptr;}
@@ -91,7 +93,7 @@ public:
     // The paired SVT destructors also handle ordinary aligned heap storage.
     // Never inspect bytes before a heap allocation.
     static bool release(void* p){
-        if(!p||(uintptr_t(p)&65535))return false;
+        if(!p||(uintptr_t(p)&4095))return false;
         MEMORY_BASIC_INFORMATION mi{};
         if(!VirtualQuery(p,&mi,sizeof(mi))||mi.Type!=MEM_MAPPED||mi.AllocationBase==p)return false;
         auto h=static_cast<Header*>(mi.AllocationBase);

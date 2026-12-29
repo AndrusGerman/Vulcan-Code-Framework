@@ -239,6 +239,40 @@ function Assert-Av2Storage($Profile,[int]$Expected){
        $s.allocations -lt $s.chunks -or $s.assigned -lt 131072 -or $s.reserved -gt 12GB -or
        $s.reserved -lt $s.assigned -or !$s.peak_working_set){throw 'Incomplete mapped picture storage'}
 }
+function Assert-Av2FrameStorage($Profile,[ValidateRange(0,1)][int]$Expected){
+    $f=$Profile.frame_storage
+    if(!$Expected){
+        if($null -ne $f -or $Profile.storage.alignment -eq 4096){throw 'Unexpected compact frame storage'}
+        return
+    }
+    Assert-Av2Storage $Profile 1
+    $s=$Profile.storage
+    if(!$f -or $null -eq $f.heap_fallback -or $f.heap_fallback -ne 0 -or
+       $s.alignment -ne 4096 -or !$s.peak_commit -or !$Profile.pools.ready.resident){
+        throw 'Incomplete frame storage measurement'
+    }
+    $bytes=0L
+    $calls=0L
+    foreach($field in 'motion','decision','vkcf_map','final_blocks','omitted_cdef'){
+        $table=$f.$field
+        foreach($k in 'calls','bytes'){
+            if(($table.$k -isnot [int] -and $table.$k -isnot [long]) -or $table.$k -lt 0){
+                throw "Invalid frame table $field $k"
+            }
+        }
+        if([bool]$table.bytes -ne [bool]$table.calls -or (!$table.calls -and $field -ne 'motion')){
+            throw "Missing frame table $field"
+        }
+        if($field -ne 'omitted_cdef'){
+            $calls+=$table.calls
+            $bytes+=$table.bytes
+        }
+    }
+    $pictures=[long]$Profile.pools.children.count
+    if(!$pictures -or $f.omitted_cdef.calls -ne $pictures -or $f.decision.calls -ne 5*$pictures -or
+       $f.vkcf_map.calls -lt $Profile.pools.parents.count -or $bytes -gt $s.assigned -or
+       $calls -gt $s.allocations){throw 'Frame storage does not match the SVT pools'}
+}
 function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     $a=$Profile.angle_gpu
     if([int]$a.mode -ne $Mode){throw 'Angular mode mismatch'}

@@ -9,6 +9,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateSet(5,7,9)][int]$Policy=5,
       [ValidateRange(0,18)][int]$Rank=0,
       [ValidateRange(0,8)][int]$StopMode=0,
+      [switch]$FrameStorage,
       [switch]$Direct,
       [ValidateRange(0,6)][int]$SeedMode=0,
       [ValidateRange(0,4)][int]$Early=0,
@@ -62,6 +63,7 @@ $settings=@{
     VKCF_AV2_FIT='3'
     VKCF_AV2_RD='1'
     VKCF_AV2_TPL='7'
+    VKCF_AV2_FRAME_STORAGE=[int][bool]$FrameStorage
     VKCF_AV2_MAPPED='1'
     VKCF_AV2_POOLS='2'
     VKCF_AV2_PLANES='1'
@@ -99,6 +101,7 @@ try{
     Assert-Av2History $p
     Assert-Av2Gap $p
     Assert-Av2Storage $p 1
+    Assert-Av2FrameStorage $p ([int][bool]$FrameStorage)
     Assert-Av2Contest $p $Policy
     Assert-Av2Rank $p $Rank
     Assert-Av2Angle $p $Angle

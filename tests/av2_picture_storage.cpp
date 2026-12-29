@@ -35,5 +35,31 @@ int main(){
     a.close();
     if(!PictureStorage::release(y)||b.live()!=0)return 10;
     b.close();
-    return a.failures!=2||b.failures;
+    PictureStorage packed(true);
+    if(packed.alignment!=4096||a.alignment!=65536)return 11;
+    // The entropy reader needs stable addresses. Simulate multiple
+    // picture workers allocating real final-block chunk sizes.
+    constexpr size_t chunk=64*1168;
+    std::vector<unsigned char*> slots(256);
+    auto allocate=[&](size_t first){
+        for(size_t i=first;i<slots.size();i+=4){
+            slots[i]=static_cast<unsigned char*>(packed.take(chunk));
+            if(slots[i])std::memset(slots[i],int(i),chunk);
+        }
+    };
+    std::thread u(allocate,1),v(allocate,2),w(allocate,3);
+    allocate(0);u.join();v.join();w.join();
+    if(packed.live()!=256||packed.count!=1||packed.assigned!=256*chunk)return 12;
+    for(size_t i=0;i<slots.size();++i){
+        auto p=slots[i];
+        if(!p||uintptr_t(p)%4096||p[0]!=i||p[chunk-1]!=i)return 13;
+    }
+    std::sort(slots.begin(),slots.end());
+    for(size_t i=1;i<slots.size();++i)
+        if(uintptr_t(slots[i])-uintptr_t(slots[i-1])!=19*4096)return 14;
+    std::thread cleanup([&](){for(auto p:slots)PictureStorage::release(p);});
+    cleanup.join();
+    if(packed.live()||packed.failures)return 15;
+    packed.close();
+    return a.failures!=2||b.failures||packed.failures;
 }

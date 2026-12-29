@@ -1666,3 +1666,49 @@ En la muestra con LP 3, preset 5 y CRF 132, la versión anterior obtuvo 97,9758 
 En loop306-96, la CPU SIMD con LP 0 completó las 96 imágenes en 104,531 s y generó el mismo archivo que en 3.05. El banco interrumpió la ronda antes de la primera prueba Vulkan. Tras 190 s de espera quedaban 4745 MiB de margen de memoria comprometida y 7488 MiB de RAM libre, frente a los 7700 y 7100 MiB previstos. La serie se conserva como incompleta. La RTX estaba libre después y no se encontró ningún proceso de conversión activo. La restricción fue la memoria del sistema. No se utiliza ese tiempo de CPU para calcular un cociente con otra ronda.
 
 Para reproducir el análisis, `tests/av2_cdef_isolation.ps1 -AffineAudit` compara el control y las cuatro políticas sobre el controlador Vulkan de software indicado por el usuario. `benchmarks/av2-work.ps1` con perfiles detallados permite separar la cantidad de candidatos señalados del cambio real de bloques, predicciones, píxeles y finalistas. Las opciones siguen desactivadas por defecto.
+
+## 3.07 · Memoria de las imágenes y los bloques finales
+
+La opción `VKCF_AV2_FRAME_STORAGE=1` requiere `VKCF_AV2_MAPPED=1`. Mantiene las colas, referencias, trabajadores y parámetros de SVT. Las tablas de movimiento, estimación de tasa, costes CDEF y mapas del framework se asignan en las vistas de archivos temporales de la sesión. Los bloques finales se reservan a medida que se necesitan. La sesión conserva sus direcciones hasta que SVT termina, incluso si otro hilo libera la imagen. La alineación de cada reserva pasa de 64 KiB a 4 KiB. Los archivos se siguen creando por tramos con eliminación automática al cerrar. Esta opción usa almacenamiento local y memoria del sistema, no incrementa la VRAM de la GPU.
+
+Se evita reservar el arreglo heredado `cdef_dir_data`. En esta versión del código de SVT solo aparecen su declaración, reserva y liberación. El parche comprueba los usos antes de modificar el código. Los mapas que realmente utiliza el filtro se mantienen.
+
+La primera integración por software falló al ampliar el mapa de movimiento en el productor de imágenes. Esa ruta aún llamaba a la liberación estándar del heap al sustituir la vista mapeada. Se corrigió la propiedad tanto al ampliar como al destruir el mapa. Se repitió la prueba de 642 × 362, que amplió 16 de los mapas iniciales y terminó con cero reservas pendientes en las dos configuraciones de CDEF.
+
+### Verificación
+
+- La prueba C++ asignó desde cuatro hilos 256 grupos del tamaño de un grupo real de bloques finales. Verificó las distancias entre reservas, los datos escritos y la liberación en otro hilo. Pasó tres ejecuciones.
+- La validación de perfiles rechazó 17 mediciones incompletas o contradictorias. El banco exige la misma política de memoria en los dos lados de la comparación. La tabla de resultados registra tanto los máximos de memoria comprometida como de RAM residente.
+- Con `benchmarks/av2-frame-storage.ps1 -Control <ruta sin extensión> -Packed <ruta sin extensión>` se comprueban los contadores de ambas ejecuciones y la igualdad exacta de los dos archivos IVF. Se debe utilizar la misma compilación, fuente y configuración. Las pruebas físicas se repiten con el modificador `-FrameStorage` en `tests/av2_device_probe.ps1`.
+
+| Medición | Control | Tablas mapeadas | Ahorro |
+| --- | ---: | ---: | ---: |
+| CPU, 642 × 362, memoria privada máxima | 270,72 MiB | 234,04 MiB | 36,68 MiB |
+| CPU, 642 × 362, RAM residente máxima | 255,39 MiB | 251,64 MiB | 3,75 MiB |
+| RTX híbrida, 4K, memoria privada máxima | 2023,48 MiB | 1724,29 MiB | 299,18 MiB |
+| RTX híbrida, 4K, RAM residente máxima | 2746,44 MiB | 2742,57 MiB | 3,88 MiB |
+| RTX híbrida, 4K, reserva de archivos temporales | 7052,75 MiB | 7308,75 MiB | −256 MiB |
+
+En la muestra 4K de 16 imágenes se usó la API por fotogramas, preset 5, LP 3, CRF 132, stop7 y CDEF directo. La memoria privada al terminar la inicialización bajó 226,29 MiB. El ahorro del 14,79 % en el pico privado incluye 39,84 MiB de tablas CDEF omitidas. El cambio en la memoria residente fue del 0,14 %. Los archivos temporales reservaron un tramo adicional. Estos datos miden memoria y no demuestran una mejora de velocidad.
+
+Las dos pasadas físicas produjeron el mismo SHA-256 que SwiftShader y la referencia anterior. Cada una completó 420 lotes, con 360 envíos de mapa CDEF y ocho búsquedas conjuntas. Los máximos fueron 1 136 640 bytes de subida y 184 320 de lectura por envío. No se observaron errores de Vulkan, reservas sin devolver ni necesidad de recurrir al heap en la ruta compacta. AVM confirmó 16 fotogramas sin errores, CICP 9/16/9, rango limitado, 10 bits y un mensaje MDCV correcto.
+
+### Calidad de la muestra corta
+
+El banco detectó que en LP 3 no se descuenta el grupo extra de imágenes, porque SVT ya lo omite con ese nivel de paralelismo. Se corrigió esa comprobación solo para el caso documentado de LP 1 a 3 con política 2, verificando el nivel anunciado por SVT y las referencias diferidas. Se mantiene el requisito anterior para LP 0.
+
+La repetición corta no cubrió las búsquedas amplias de TPL. Hubo 603 846 consumos de TPL en el control Vulkan pero cero de tipo amplio. El banco la rechazó como medición de velocidad. Se conservaron las salidas verificadas para comparar calidad con la misma entrada de 16 fotogramas, LP 3, preset 5, CRF 132 y la API de fotogramas. Se comprobó mediante SHA-256 que las dos ejecuciones cortas de CPU coincidían y que los vídeos híbridos reproducían sus referencias anteriores. La salida combinada procede de la prueba física con validación. Los tres archivos se decodificaron con AVM sin errores y conservaron los metadatos HDR10.
+
+| Variante | Bytes de vídeo | VMAF tras mapeo a 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: |
+| CPU SIMD | 288 571 | 98,367 | 51,296 dB |
+| Vulkan key3 | 297 054 | 97,976 | 50,706 dB |
+| Vulkan key3 con stop7 y direct1 | 298 859 | 97,911 | 50,708 dB |
+
+Respecto a CPU, la última fila ocupa un 3,57 % más y pierde 0,456 puntos VMAF. Estas cifras no permiten extrapolar el resultado de toda la película.
+
+### Admisión de la prueba larga
+
+El primer intento de 96 imágenes con LP 0, loop307-96, quedó sin mediciones al agotarse la espera previa de 260 s. Quedaban 5456 MiB de margen de memoria comprometida y 7830 MiB de RAM frente a 7700 y 7100 MiB solicitados. En las series previas de 96 imágenes la mayor caída del margen comprometido fue de 4714 MiB y la mayor caída de RAM libre de 8521 MiB. Para el segundo intento, loop307b-96, se elevaron las exigencias de RAM a 9300 MiB y se usaron 7050 MiB para el margen de memoria comprometida, con una espera de hasta 180 s por ejecución. Los máximos anteriores describen las pruebas y no aseguran que todas las cargas futuras queden dentro de esos límites.
+
+El segundo intento terminó antes de iniciar la CPU tras 182 s, con 6848 MiB de margen comprometible y 8936 MiB de RAM libre. Ninguno de los dos intentos largos aporta tiempos utilizables. El objetivo de 2× en 4K con CPU SIMD optimizada sigue pendiente y no se inició la conversión de Shang-Chi.

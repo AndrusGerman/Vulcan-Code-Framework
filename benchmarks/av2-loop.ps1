@@ -373,7 +373,12 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
-        if($env:VKCF_AV2_POOLS -in '1','2','3' -and ![int]$p.pools.removed.count){
+        # SVT schedules no extra mini-GOP at LP 1..3. Policy 2 still
+        # defers reconstructions, validated separately below. Keep LP 0 strict.
+        $nativeSmallPool=$Lp -in 1,2,3 -and $env:VKCF_AV2_POOLS -eq '2' -and
+            $p.pools.policy -eq 2 -and $p.pools.removed.count -eq 0 -and
+            (Select-String -LiteralPath "$prefix.log" -Pattern "Level of Parallelism:\s+$Lp\s*$" -Quiet)
+        if($env:VKCF_AV2_POOLS -in '1','2','3' -and !$nativeSmallPool -and ![int]$p.pools.removed.count){
             throw "Requested pool reduction was not active for $prefix"
         }
         if($MiniGop16 -and ($p.host_timing.requested_mini_gop -ne 16 -or
@@ -381,6 +386,7 @@ for($round=0;$round -lt $Rounds;$round++){
             throw "Compact mini-GOP not confirmed for $prefix"
         }
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
+        Assert-Av2FrameStorage $p ([int]($env:VKCF_AV2_FRAME_STORAGE -eq '1'))
         Assert-Av2CdefBatch $p ([int]$env:VKCF_AV2_CDEF_FUSED) ([int]$env:VKCF_AV2_CDEF_STAGE) ([int]$env:VKCF_AV2_CDEF_COMPACT)
         $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
         if($p.cdef_gpu -and ($p.cdef_gpu.incomplete_rows -or
@@ -766,6 +772,7 @@ for($round=0;$round -lt $Rounds;$round++){
             miniGop=[int]$p.host_timing.requested_mini_gop;
             storageMapped=[int][bool]$p.storage.mapped;storageBytes=[long]$p.storage.assigned;
             storagePeakWS=[long]$p.storage.peak_working_set;
+            frameStorage=[int][bool]$p.frame_storage;storagePeakCommit=[long]$p.storage.peak_commit;
             poolChildren=[int]$p.pools.children.count;
             poolPolicy=[int]$p.pools.policy;poolLazy=[int]$physical.deferred;
             poolLive=[int]$physical.allocated;poolReuse=[int]$physical.reused;

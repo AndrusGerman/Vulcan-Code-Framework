@@ -69,7 +69,14 @@ struct Session {
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_MAPPED",b,2)==1&&b[0]=='1';
     }();
-    av2::PictureStorage pictures;
+    const bool frameStorage=mappedPictures&&[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_FRAME_STORAGE",v,2)==1&&v[0]=='1';
+    }();
+    struct FrameTable {Counter count{0},bytes{0};};
+    FrameTable frameTables[5]{};
+    Counter tableFallback{0};
+    av2::PictureStorage pictures{frameStorage};
     const unsigned compactPools=[](){
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
@@ -91,7 +98,7 @@ struct Session {
     }();
     std::atomic<uint64_t> restorePictures{0},restoreHighest{0};
     unsigned poolRefs[4]{};
-    struct Pool { unsigned count=0; uint64_t commit=0; };
+    struct Pool { unsigned count=0; uint64_t commit=0,resident=0; };
     Pool pool[11]{};
     CandidateProfile fast[2][2][32];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
@@ -550,7 +557,16 @@ struct Session {
             j["storage"]={{"mapped",true},{"chunks",pictures.count},{"reserved",pictures.reserved},
                 {"assigned",pictures.assigned},{"allocations",pictures.allocations},{"outstanding",outstanding},
                 {"failures",pictures.failures},{"peak_working_set",m.PeakWorkingSetSize},
+                {"peak_commit",m.PeakPagefileUsage},{"alignment",pictures.alignment},
                 {"process_read",io.ReadTransferCount},{"process_write",io.WriteTransferCount}};
+            if(frameStorage){
+                auto& f=j["frame_storage"];
+                f["heap_fallback"]=tableFallback.load();
+                static constexpr const char* labels[]={"omitted_cdef","motion","decision","vkcf_map","final_blocks"};
+                static_assert(std::size(labels)==std::size(frameTables));
+                for(unsigned i=0;i<std::size(labels);++i)
+                    f[labels[i]]={{"calls",frameTables[i].count.load()},{"bytes",frameTables[i].bytes.load()}};
+            }
         }
         if(pool[1].count){
             j["pools"]["policy"]=compactPools;
@@ -560,7 +576,7 @@ struct Session {
                 "references","analysis","inputs","outputs","workers","ready"};
             static_assert(std::size(names)==std::size(pool));
             for(unsigned i=0;i<std::size(pool);i++)
-                j["pools"][names[i]]={{"count",pool[i].count},{"commit",pool[i].commit}};
+                j["pools"][names[i]]={{"count",pool[i].count},{"commit",pool[i].commit},{"resident",pool[i].resident}};
         }
         if(failures)j["first_failure"]=firstFailure;
         if(activity){
@@ -903,6 +919,21 @@ int vkcf_storage_take(uint64_t bytes,void** view){
     catch(...){++buildingPools->errors;}
     return 1;
 }
+int vkcf_frame_table(void* owner,unsigned category,uint64_t bytes,void** view){
+    // Startup tables are requested inside the SVT construction scope.
+    // Lazy final-block chunks use the worker's picture owner instead.
+    auto s=owner?static_cast<Session*>(owner):buildingPools;
+    if(!s||!s->frameStorage||!bytes||category>=std::size(s->frameTables))return 0;
+    if(category){
+        if(!view)return 0;
+        try{*view=s->pictures.take(size_t(bytes));}
+        catch(...){*view=nullptr;}
+        if(!*view){++s->tableFallback;return 0;}
+    }
+    ++s->frameTables[category].count;
+    s->frameTables[category].bytes+=bytes;
+    return 1;
+}
 int vkcf_storage_return(void* p){return av2::PictureStorage::release(p);}
 int vkcf_compact_pools(void* opaque){
     return opaque ? int(static_cast<Session*>(opaque)->compactPools) : 0;
@@ -919,7 +950,7 @@ void vkcf_pool_sample(void* opaque,unsigned stage,unsigned count){
     PROCESS_MEMORY_COUNTERS_EX m{};
     auto& p=s->pool[stage];p.count=count;
     if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m),sizeof(m)))
-        p.commit=m.PrivateUsage;
+        {p.commit=m.PrivateUsage;p.resident=m.WorkingSetSize;}
 }
 int vkcf_me_close(void* opaque)try{
     std::unique_ptr<Session> s(static_cast<Session*>(opaque));
