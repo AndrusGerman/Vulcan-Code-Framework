@@ -7,6 +7,7 @@ param(
     [string]$Encoder="$PSScriptRoot/../bin/vkcf.exe",
     [ValidateRange(0,255)][int]$Crf=130,
     [ValidateRange(0,6)][int]$Lp=0,
+    [switch]$MiniGop16,
     [ValidateRange(1,10)][int]$Rounds=3,
     [string[]]$Modes=@('gdf','fusion','ritmo','turbo'),
     [ValidateRange(0,1048576)][int]$MinFreeCommitMiB=0,
@@ -172,7 +173,8 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Memoria insuficiente antes de $prefix. Se conserva la serie incompleta."
             }
             $watch=[Diagnostics.Stopwatch]::StartNew()
-            & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil *> "$prefix.log"
+            $gopArgs=if($MiniGop16){@('--mini-gop','16')}else{@()}
+            & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil @gopArgs *> "$prefix.log"
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
@@ -219,6 +221,10 @@ for($round=0;$round -lt $Rounds;$round++){
         $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
         if($env:VKCF_AV2_POOLS -in '1','2','3' -and ![int]$p.pools.removed.count){
             throw "Requested pool reduction was not active for $prefix"
+        }
+        if($MiniGop16 -and ($p.host_timing.requested_mini_gop -ne 16 -or
+            !(Select-String -LiteralPath "$prefix.log" -Pattern 'mini-gop size.*:\s*\d+\s*/\s*16\s*/'))){
+            throw "Compact mini-GOP not confirmed for $prefix"
         }
         $physical=$p.pools.recon
         if($env:VKCF_AV2_POOLS -eq '3' -and ($p.pools.children.count -ne 2 -or $p.pools.encdec.count -ne 2)){
@@ -574,6 +580,7 @@ for($round=0;$round -lt $Rounds;$round++){
             probe_costs=$p.open_me.probe_costs;refinements_saved=$p.open_me.refinements_saved;
             anchors=$p.open_me.anchors;rank_far=$p.open_me.rank_far;rank_groups=$p.open_me.rank_groups;rank_weak=$p.open_me.rank_weak;rank_stationary=$p.open_me.rank_stationary;rank_pixels=$p.open_me.rank_pixels;
             direction_costs=$p.open_me.direction_costs;angular_blocks=$p.open_me.angular_blocks;angular_rejected=$p.open_me.angular_rejected;
+            miniGop=[int]$p.host_timing.requested_mini_gop;
             poolChildren=[int]$p.pools.children.count;
             poolPolicy=[int]$p.pools.policy;poolLazy=[int]$physical.deferred;
             poolLive=[int]$physical.allocated;poolReuse=[int]$physical.reused;

@@ -58,7 +58,7 @@ $cases=foreach($directory in $Directories){
     foreach($row in $rows){
         if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
         $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
-        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)/$([int]$row.poolPolicy)/$([int]$row.poolLazy)"
+        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)/$([int]$row.poolRemoved)/$([int]$row.poolParents)/$([int]$row.poolWorkers)/$([int]$row.poolPolicy)/$([int]$row.poolLazy)/$([int]$row.miniGop)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -74,7 +74,8 @@ $cases=foreach($directory in $Directories){
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         $physical=$p.pools.recon
-        if([int]$row.poolPolicy -ne [int]$p.pools.policy -or
+        if([int]$row.miniGop -ne [int]$p.host_timing.requested_mini_gop -or
+           [int]$row.poolPolicy -ne [int]$p.pools.policy -or
            [int]$row.poolLazy -ne [int]$physical.deferred -or [int]$row.poolLive -ne [int]$physical.allocated -or
            [int]$row.poolReuse -ne [int]$physical.reused -or $physical.failed -or
            ($row.PSObject.Properties['poolChildren'] -and [int]$row.poolChildren -ne [int]$p.pools.children.count) -or
@@ -289,8 +290,8 @@ $cases=foreach($directory in $Directories){
         pooledSpeedup=$simdTime.Sum/$hybridTime.Sum;bestVsBest=$simdTime.Minimum/$hybridTime.Minimum
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
-        geometry=$geometry;poolPolicy=[int]$cpu[0].poolPolicy
-        passed=$geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
+        passed=[int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

@@ -201,7 +201,7 @@ unsigned number(const wstring& s,unsigned limit){
 }
 int vkcf_av2_main(int argc,wchar_t** argv)try{
     if(argc<3){
-        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo|centro|auditar-centro|medio|auditar-medio|criba|auditar-criba|criba-flujo|afin|afin-flujo|auditar-afin|afin-rapido|dual|auditar-dual|dual-flujo] [--perfil]\n";
+        cout<<"vkcf --codec av2 input output.ivf [--crf 100] [--preset 5] [--lp 3] [--mini-gop 16] [--segundos 4] [--vk-direct] [--lote frames --sesiones 1..4] [--modo cpu|auto|vulkan|auditar|campo|auditar-campo|sprint|arbol|arbol-rapido|gdf|auditar-gdf|fusion|ritmo|turbo|temporal|auditar-temporal|macro|macro-inter|vector|vector-rapido|auditar-me|me|macro-me|unificado|unificado-rapido|guiado|guiado-rapido|auditar-guia|flujo|flujo-rapido|auditar-flujo|pares|pares-rapido|auditar-pares|angulos|angulos-rapido|auditar-angulos|equilibrio|equilibrio-rapido|precision|precision-rapida|auditar-precision|hojas|hojas-rapido|cdef|auditar-cdef|precision-cdef|cdef-luma|auditar-luma|precision-luma|cdef-yuv|auditar-yuv|precision-yuv|flujo-yuv|ranking|ranking-flujo|anclas|anclas-flujo|centro|auditar-centro|medio|auditar-medio|criba|auditar-criba|criba-flujo|afin|afin-flujo|auditar-afin|afin-rapido|dual|auditar-dual|dual-flujo] [--perfil]\n";
         return argc==2&&wstring(argv[1])==L"--help"?VKCF_OK:VKCF_INVALID;
     }
     auto exe=fs::path(argv[0]).parent_path()/L"vkcf-ffmpeg.exe";
@@ -209,7 +209,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
     Options o;
     o.src=fs::absolute(argv[1]);o.dst=fs::absolute(argv[2]);o.threads=4;
     unsigned crf=100,speed=5,lp=3;bool constant=false,profile=false;
-    unsigned mode=0,chunk=0,workers=1;
+    unsigned mode=0,chunk=0,workers=1,miniGop=0;
     for(int i=3;i<argc;++i){
         wstring k=argv[i];
         if(k==L"--perfil"){profile=true;continue;}
@@ -220,6 +220,10 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         else if(k==L"--segundos")o.seconds=number(value,999999);
         else if(k==L"--preset")speed=number(value,5);
         else if(k==L"--lp")lp=number(value,6);
+        else if(k==L"--mini-gop"){
+            miniGop=number(value,16);
+            require(miniGop==16,"AV2 compact mini-GOP must be 16");
+        }
         else if(k==L"--lote"){chunk=number(value,1000000);require(chunk>=16,"AV2 minimum chunk: 16 frames");}
         else if(k==L"--sesiones"){workers=number(value,4);require(workers,"AV2 worker count");}
         else if(k==L"--crf"||k==L"--qp"){constant=k==L"--qp";crf=number(value,255);}
@@ -331,7 +335,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         L" -framerate "+to_wstring(d.in.fps.num)+L"/"+to_wstring(d.in.fps.den)+
         L" -pixel_format yuv420p10le -i pipe:0 -an -c:v libsvtav2 -preset "+to_wstring(speed)+
         (constant?L" -qp ":L" -crf ")+to_wstring(crf)+L" -svtav2-params lp="+to_wstring(lp)+
-        color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+reportPath.wstring()+L"\" -f ivf \""+videoPath.wstring()+L"\"";
+        (miniGop==16 ? L":hierarchical-levels=4" : L"")+color+L" -vkcf_me "+to_wstring(mode)+L" -vkcf_report \""+reportPath.wstring()+L"\" -f ivf \""+videoPath.wstring()+L"\"";
     };
     Pipe pipe;
     using Timer=std::chrono::steady_clock;
@@ -389,6 +393,7 @@ int vkcf_av2_main(int argc,wchar_t** argv)try{
         auto& h=j["host_timing"];
         h={{"launch_ms",launchMs},{"decode_ms",decodeMs},{"feed_ms",feedMs},
            {"drain_ms",drainMs},{"span_ms",spanMs}};
+        h["requested_mini_gop"]=miniGop;
         h["child_peak_commit"]=pipe.peakCommit;
         if(pipe.lowCommit!=UINT64_MAX){
             h["free_commit_start"]=pipe.startCommit;
