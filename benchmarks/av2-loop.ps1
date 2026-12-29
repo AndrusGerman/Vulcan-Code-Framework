@@ -46,6 +46,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorRank=$env:VKCF_AV2_RANK
+        $rankMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rank([1-8])$'){
+            $mode=$Matches[1]
+            $rankMode=[int]$Matches[2]
+        }
         $priorReview=$env:VKCF_AV2_REVIEW
         $reviewMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-review([1-6])$'){
@@ -185,6 +191,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_RANK="$rankMode"
             $env:VKCF_AV2_REVIEW="$reviewMode"
             $env:VKCF_AV2_COHERENCE="$coherenceMode"
             $env:VKCF_AV2_RESTORE="$restoreMode"
@@ -218,6 +225,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_RANK=$priorRank
             $env:VKCF_AV2_REVIEW=$priorReview
             $env:VKCF_AV2_COHERENCE=$priorCoherence
             $env:VKCF_AV2_RESTORE=$priorRestore
@@ -304,6 +312,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        Assert-Av2Rank $p $rankMode
         Assert-Av2Review $p $reviewMode
         Assert-Av2Coherence $p $coherenceMode
         $restore=$p.restore_filters
@@ -648,6 +657,7 @@ for($round=0;$round -lt $Rounds;$round++){
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
+            rankMode=$rankMode;rankTiles=[long]$p.rank_gpu.tiles;
             reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
             restoreMode=$restoreMode;restorePictures=[int]$restore.pictures;restoreHighest=[int]$restore.highest;
             gateMode=$gateMode;gateWarp=$gate.warp;gatePairs=$gate.pairs;gatePixels=$gate.pixels;
@@ -686,6 +696,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-rank[2468]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if(!$peer -or $row.sha256 -ne $peer.sha256){throw "Missing or mismatched rank control $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-gate[24]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

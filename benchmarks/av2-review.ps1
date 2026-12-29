@@ -1,3 +1,30 @@
+function Assert-Av2Rank($Profile,[int]$Mode){
+    $r=$Profile.rank_gpu
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0..8){throw 'Rank mode mismatch'}
+    if(!$Mode){return}
+    $audit=($Mode%2 -eq 0)
+    if(!$r.frames -or $r.frames -ne $Profile.open_me.frames -or $r.errors -ne 0 -or
+        !$r.tiles -or $r.layers.Count -ne 8 -or $r.checked -ne ([int]$audit*$r.tiles)){
+        throw 'Invalid GPU rank coverage'
+    }
+    $total=0
+    foreach($layer in $r.layers){
+        if($layer.unknown -ne 0 -or $null -eq $layer.blocks -or $layer.blocks -lt 0 -or
+           $layer.trials.Count -ne 4 -or $layer.rejected.Count -ne 4 -or $layer.winners.Count -ne 4){
+            throw 'Unresolved rank identity'
+        }
+        $wins=0
+        foreach($i in 0..3){
+            $n=$layer.trials[$i];$bad=$layer.rejected[$i];$won=$layer.winners[$i]
+            if($null -eq $n -or $null -eq $bad -or $null -eq $won -or $n -lt 0 -or $bad -lt 0 -or $won -lt 0 -or
+               $bad+$won -gt $n -or (!$audit -and ($bad -or $won)) -or ($Mode -ge 5 -and $i -eq 2 -and $n) -or
+               (!$layer.blocks -and $n)){throw 'Inconsistent rank candidates'}
+            $total+=$n;$wins+=$won
+        }
+        if($wins -gt $layer.blocks){throw 'Multiple winners per ranked block'}
+    }
+    if(!$total){throw 'GPU ranking unused'}
+}
 function Assert-Av2Coherence($Profile,[int]$Mode){
     $c=$Profile.coherence
     if($Mode -ne [int]$c.mode -or $Mode -notin 0..3){throw 'Coherence mode mismatch'}

@@ -26,7 +26,7 @@ struct MotionTable {
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+10*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+11*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -89,6 +89,30 @@ struct OpenMe {
         }
     }
     uint64_t treeChecks=0,treeErrors=0,tableBytes=0;
+    static unsigned weakMask(const uint32_t* block,unsigned refs,bool broad){
+        if(!block)return 0;
+        unsigned word=0;
+        auto cost=[&](unsigned r,unsigned k){return MotionTable::cost(block[85*r+k]);};
+        auto least=[&](unsigned k){
+            unsigned v=0xfffffu;
+            for(unsigned r=0;r<refs;r++)v=std::min(v,cost(r,k));
+            return v;
+        };
+        for(unsigned q=0;q<4;q++){
+            const unsigned best=least(q+1);
+            if(best>(broad?12288u:6144u))continue;
+            for(unsigned r=0;r<refs;r++){
+                if(cost(r,q+1)<=best+(broad?best/8+96:best/4+192))continue;
+                unsigned competitive=0;
+                for(unsigned k=5+q*4;k<9+q*4;k++){
+                    const unsigned v=least(k);
+                    competitive+=cost(r,k)<=v+v/16+12;
+                }
+                if(competitive<=unsigned(broad))word|=1u<<(q*8+r);
+            }
+        }
+        return word;
+    }
     static unsigned splitMask(const uint32_t* block,unsigned refs){
         unsigned mask=1u<<23;
         auto least=[&](unsigned offset){
@@ -381,7 +405,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -389,6 +413,7 @@ struct OpenMe {
         const unsigned count=((w+15)/16)*((h+15)/16);
         const bool rate=budget&&local&&tree==3&&proposals&&vectors&&warp==10&&count>9*tiles;
         mosaic=mosaic&&local&&tree==3&&proposals&&vectors&&warp==10&&count>10*tiles;
+        if(!proposals||!vectors||tree!=3||warp!=10||count<=11*tiles)rankMode=0;
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -422,7 +447,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode};
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::OpenME);
@@ -461,6 +486,7 @@ struct OpenMe {
             if(proposals){
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
+                if(rankMode)std::memcpy(proposals+10*tiles,map+cells+10*tiles+1,tiles*4);
                 if(mosaic)std::memcpy(proposals+9*tiles,map+cells+9*tiles+1,tiles*4);
                 // A recycled picture must not expose another profile's masks.
                 if(vectors&&dualSpace&&warp!=10)proposals[8*tiles]=0;

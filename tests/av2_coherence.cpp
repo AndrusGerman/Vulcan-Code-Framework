@@ -63,5 +63,34 @@ int main(){
     av2::MotionTable limit(n,n,1);
     edge.run(gpu,0,limit,pair,n,n,true,0,nullptr,nullptr,false,false,false);
     if(edge.differences||edge.verified!=17*85||limit.words[0]!=64*64*255)return 4;
+    // Seven references with a locally competitive quadrant and a padded
+    // right/bottom edge. Exercise the last optional map beside the budget.
+    constexpr unsigned rw=324,rh=260,nx=(rw+63)/64,ny=(rh+63)/64,tiles=nx*ny;
+    constexpr unsigned count=((rw+15)/16)*((rh+15)/16);
+    compute::Search rankGpu(true,OpenMe::inBytes(rw,rh),OpenMe::outBytes(rw,rh));
+    OpenMe rankMe(rankGpu);
+    std::vector<uint8_t> planes8(8*rw*rh);
+    VkcfMePlane refs[8]{};
+    for(unsigned i=0;i<8;i++){
+        auto p=planes8.data()+i*rw*rh;
+        refs[i]={p,rw,20+i};
+        for(unsigned y=0;y<rh;y++)for(unsigned x=0;x<rw;x++)
+            p[y*rw+x]=!i?uint8_t(16+rng()%128):uint8_t(planes8[y*rw+x]+
+                (i==1||((x%64)<16&&(y%64)<16&&i==2)?0:i*4));
+    }
+    av2::MotionTable costs(rw,rh,7);
+    std::vector<uint32_t> tmp(count*2);
+    for(unsigned policy=1;policy<=4;policy++){
+        std::fill(tmp.begin(),tmp.end(),~0u);
+        rankMe.run(rankGpu,0,costs,refs,rw,rh,false,3,tmp.data(),tmp.data()+count,
+                   false,true,true,10,3,5,true,3,true,3,policy);
+        if((tmp.back()>>24)!=0xb1u)return 5;
+        for(unsigned j=0;j<ny;j++)for(unsigned i=0;i<nx;i++){
+            const unsigned word=tmp[count+10*tiles+j*nx+i];
+            if(word!=OpenMe::weakMask(costs.block(i,j),7,policy>=3))return 6;
+            if(i>=rw/64||j>=rh/64){if(word)return 7;}
+            else if((word&0x01010101u)||!(word&64u)||bool(word&2u)!=(policy>=3))return 8;
+        }
+    }
     return 0;
 }

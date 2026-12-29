@@ -295,6 +295,14 @@ struct Session {
     bool mosaic()const{return (mode==69||mode==71)&&(localMode&1u)&&mosaicMode;}
     Counter mosaicTiles{0},mosaicWrong{0},mosaicTried{0},mosaicAccepted{0},mosaicLow{0},mosaicWeak{0};
     Counter localDropped[4]{};
+    const unsigned rankMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_RANK",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned rank()const{return (mode==69||mode==71)&&!gateMode?rankMode:0u;}
+    struct RankLayer {Counter blocks{0},unknown{0},trials[4]{},rejected[4]{},winners[4]{};};
+    RankLayer ranks[8]{};
+    uint64_t rankFrames=0,rankTiles=0,rankVerified=0,rankErrors=0;
     const unsigned gateMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_GATE",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -424,6 +432,19 @@ struct Session {
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
+        if(rank()){
+            auto& r=j["rank_gpu"];
+            r={{"mode",rank()},{"frames",rankFrames},{"tiles",rankTiles},{"checked",rankVerified},{"errors",rankErrors}};
+            for(auto& row:ranks){
+                Json l={{"blocks",row.blocks.load()},{"unknown",row.unknown.load()}};
+                for(unsigned k=0;k<4;k++){
+                    l["trials"].push_back(row.trials[k].load());
+                    l["rejected"].push_back(row.rejected[k].load());
+                    l["winners"].push_back(row.winners[k].load());
+                }
+                r["layers"].push_back(l);
+            }
+        }
         if(gateMode&&(mode==69||mode==71))j["gate_gpu"]={{"mode",gateMode},{"classes",gateBlocks.load()},
             {"warp",gateWarp.load()},{"pairs",gatePair.load()},{"rejected",gateRejected.load()},
             {"better",gateBetter.load()},{"pixels",gatePixels.load()}};
@@ -1417,7 +1438,21 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank());
+        if(s->rank()){
+            const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+            if(cells>11*tiles){
+                ++s->rankFrames;s->rankTiles+=tiles;
+                if(!(s->rank()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                        const unsigned expected=av2::OpenMe::weakMask(table->block(x,y),table->refs,s->rank()>=3);
+                        bad+=expected!=map[10*tiles+y*nx+x];
+                    }
+                    s->rankVerified+=tiles;s->rankErrors+=bad;s->checks+=tiles;s->errors+=bad;
+                }
+            }
+        }
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -1784,6 +1819,23 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+unsigned vkcf_rank_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->rank():0u;
+}
+void vkcf_rank_record(void* opaque,unsigned layer,unsigned winner,const unsigned* trials,const unsigned* rejected){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->rank())return;
+    if(layer>=8){++s->errors;return;}
+    auto& row=s->ranks[layer];
+    ++row.blocks;
+    if(winner>4){++row.unknown;++s->errors;}
+    for(unsigned k=0;k<4;k++){
+        if(trials[k])row.trials[k]+=trials[k];
+        if(rejected[k])row.rejected[k]+=rejected[k];
+        if(winner==k+1)++row.winners[k];
+    }
 }
 unsigned vkcf_gate_rank(void* opaque,const uint32_t* grid,unsigned pitch,unsigned rows,unsigned x,unsigned y,
                         unsigned w,unsigned h,unsigned layer,unsigned last){

@@ -4,7 +4,7 @@
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
 layout(set=0,binding=1,std430) buffer Out { uint outData[]; };
-layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence;} p;
+layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence,rankMode;} p;
 shared uint winner;
 shared uint sad8[10*64],sad16[10*16],sad32[10*4],sad64[10];
 
@@ -292,9 +292,38 @@ uint lowAffineGain(uint pos,bool rapid){
     return uint(total>=0 && explained<=total &&
                 (total<=(rapid?2560:640) || explained*100<=(rapid?45:22)*total));
 }
+// Each byte rejects references that lose across a 32x32 quadrant.
+// A competitive 16x16 child protects its parent against coarse pruning.
+shared uint weakRefs[4];
+uint weakMask(uint start,uint quadrant){
+    uint best=0xfffffu;
+    uvec4 children=uvec4(best);
+    for(uint r=0u;r<p.refs;r++){
+        uint pos=start+85u*r;
+        best=min(best,outData[pos+1u+quadrant]&0xfffffu);
+        for(uint j=0u;j<4u;j++)
+            children[j]=min(children[j],outData[pos+5u+quadrant*4u+j]&0xfffffu);
+    }
+    bool broad=p.rankMode>=3u;
+    if(best>(broad?12288u:6144u))return 0u;
+    uint mask=0u;
+    for(uint r=0u;r<p.refs;r++){
+        uint pos=start+85u*r;
+        uint cost=outData[pos+1u+quadrant]&0xfffffu;
+        if(cost<=best+(broad?best/8u+96u:best/4u+192u))continue;
+        uint weak=0u;
+        for(uint j=0u;j<4u;j++){
+            uint v=outData[pos+5u+quadrant*4u+j]&0xfffffu;
+            weak+=uint(v>children[j]+children[j]/16u+12u);
+        }
+        if(weak>=(broad?3u:4u))mask|=1u<<r;
+    }
+    return mask;
+}
 shared uint phaseSad[7*9];
 void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
+    if(p.rankMode!=0u && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if(lane<63)phaseSad[lane]=0;
     if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
     barrier();
@@ -326,6 +355,10 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     }
     barrier();
     if(lane==0){
+        if(p.rankMode!=0u){
+            uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
+            outData[dest+10u*tiles+1u]=weakRefs[0]|(weakRefs[1]<<8)|(weakRefs[2]<<16)|(weakRefs[3]<<24);
+        }
         uint mask=0,minimum=65535;
         uint scores[7];
         for(uint a=0;a<p.refs;a++){
@@ -417,7 +450,10 @@ void makePairs(){
             outData[dest+tiles+6*tileId+a]=0xffffffffu;
     }
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
-        if(lane==0)outData[dest]=0;
+        if(lane==0){
+            outData[dest]=0;
+            if(p.rankMode!=0u)outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
+        }
         return;
     }
     uint start=(tile.y*nx+tile.x)*p.refs*85;

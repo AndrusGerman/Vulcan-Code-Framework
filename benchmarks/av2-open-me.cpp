@@ -10,7 +10,8 @@
 using namespace vkcf;
 int main(int argc,char** argv)try{
     const bool stream=argc>1&&std::string(argv[1])=="--luma8";
-    const int first=stream?2:1;
+    const bool rank=argc>(stream?2:1)&&std::string(argv[stream?2:1])=="--rank";
+    const int first=(stream?2:1)+int(rank);
     if(argc<first+2)return 2;
     if(stream&&_setmode(_fileno(stdin),_O_BINARY)==-1)return 4;
     constexpr unsigned w=3840,h=2160,refs=7,cells=w*h/256;
@@ -44,6 +45,9 @@ int main(int argc,char** argv)try{
     // Clear unused proposal words before comparing every frame.
     av2::MotionTable table(w,h,refs);
     std::vector<uint32_t> decisions(2*cells),expected,map;
+    constexpr unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+    std::vector<uint32_t> weak(tiles);
+    unsigned weakTiles=0;
     auto& timer=gpu.times[compute::Search::OpenME];
     std::vector<std::vector<double>> times(variants.size()),wall(variants.size());
     using Clock=std::chrono::steady_clock;
@@ -51,11 +55,21 @@ int main(int argc,char** argv)try{
         size_t k=round%2?variants.size()-1-i:i;
         const auto before=timer.gpuMs;
         std::memset(gpu.output.ptr,0,M::outBytes(w,h));
+        std::fill(decisions.begin(),decisions.end(),0u);
         const auto start=Clock::now();
         variants[k].run(gpu,0,table,planes,w,h,false,3,decisions.data(),decisions.data()+cells,
-                        false,true,true,10,3,5,false,3,false,3);
+                        false,true,true,10,3,5,false,3,false,3,rank&&k?8:0);
         const double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        if(rank&&k){
+            auto data=decisions.data()+cells+10*tiles;
+            if(!std::equal(weak.begin(),weak.end(),data))throw std::runtime_error("GPU rank mismatch");
+            std::fill_n(data,tiles,0u);
+        }
         if(!round&&!k){
+            if(rank)for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                weak[y*nx+x]=M::weakMask(table.block(x,y),table.refs,true);
+                weakTiles+=weak[y*nx+x]!=0;
+            }
             expected=table.words;map=decisions;
             variants[k].audit(table,planes,w,h);
             if(variants[k].differences||!variants[k].verified)throw std::runtime_error("CPU mismatch");
@@ -67,6 +81,7 @@ int main(int argc,char** argv)try{
     }
     std::cout<<(stream?"luma8 ":"synthetic ")<<gpu.name<<" UHD 7 refs, "<<table.words.size()
              <<" matching records, CPU checks "<<variants[0].verified<<"\n";
+    if(rank)std::cout<<"weak tiles "<<weakTiles<<"/"<<tiles<<" (first variant off, others enabled)\n";
     for(size_t k=0;k<times.size();k++){
         auto& v=times[k];std::sort(v.begin(),v.end());
         auto& elapsed=wall[k];std::sort(elapsed.begin(),elapsed.end());

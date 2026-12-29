@@ -107,12 +107,17 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutReview=$Mode -replace '-review[1-6]$',''
+            $withoutRank=$Mode -replace '-rank[1-8]$',''
+            $rank=[int]$row.rankMode
+            Assert-Av2Rank $p $rank
+            if(($rank -and ($Mode -ne "$withoutRank-rank$rank" -or [long]$row.rankTiles -ne $p.rank_gpu.tiles)) -or
+               (!$rank -and $withoutRank -ne $Mode)){throw "Invalid rank label $base"}
+            $withoutReview=$withoutRank -replace '-review[1-6]$',''
             $review=[int]$row.reviewMode
             Assert-Av2Review $p $review
-            if(($review -and ($Mode -ne "$withoutReview-review$review" -or
+            if(($review -and ($withoutRank -ne "$withoutReview-review$review" -or
                $row.reviewCalls -ne ($p.review.calls -join ','))) -or
-               (!$review -and $withoutReview -ne $Mode)){throw "Invalid review label $base"}
+               (!$review -and $withoutReview -ne $withoutRank)){throw "Invalid review label $base"}
             $withoutCoherence=$withoutReview -replace '-cohere[1-3]$',''
             $coherence=[int]$row.coherenceMode
             Assert-Av2Coherence $p $coherence
@@ -313,7 +318,7 @@ $cases=foreach($directory in $Directories){
         cpuSpread=$simdTime.Maximum/$simdTime.Minimum;hybridSpread=$hybridTime.Maximum/$hybridTime.Minimum
         maxCpuDeviceLoad=$peakMean;quietControl=$quiet;
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
-        passed=![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

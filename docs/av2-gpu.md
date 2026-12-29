@@ -676,3 +676,37 @@ El banco av2_open_me_bench recibe las rutas de dos o más SPIR-V locales compila
 Media de medianas en RTX 5070 Laptop con siete referencias. El tiempo de GPU pasó de 3,458 a 1,933 ms (−44,1 %) y la llamada completa de 8,244 a 6,753 ms (−18,1 %). Las seis ventanas coincidieron. Se verificaron los límites −19 y +15 en una única región de 64, las cuatro alineaciones de bytes, el SAD máximo y los empates. Pasaron las 14 pruebas CTest, la validación de sincronización Vulkan en av2_coherence_test y spirv-val.
 
 En loop277 se repitieron los tres perfiles de loop276. Los tres vídeos coinciden byte por byte con sus respectivos controles. El total de GPU en OpenME para 95 imágenes pasó de 110,74 a 62,52 ms en cohere1 y de 105,12 a 59,61 ms en review1 con presupuesto 5. La duración de CPU base varió de 21,312 a 29,856 s entre series. La medición nueva del último perfil fue 19,569 s, 1,526×, +1,17 % de bytes y −1,046 VMAF en 1920×1088. No permite inferir una ventaja total de la optimización en UHD. En el par 4K anterior, OpenME acumuló 339 ms de GPU durante 50,323 s de codificación, lo cual limita el ahorro directo posible de este cambio.
+
+## 2.78. Ranking de referencias por cuadrante y auditoría del ganador
+
+En dual y dual-flujo, VKCF_AV2_RANK o el sufijo final -rankN añade un mapa de candidatos al despacho de sondeo fraccionario existente. Cuatro hilos comparan en paralelo los SAD de las referencias a 32×32 y 16×16. Cada byte del resultado indica qué referencias pierden frente a la mejor en un cuadrante. En los bordes parciales se publica cero. El consumo exige acuerdo de todos los cuadrantes que toca el bloque y dos predictores aceptados previamente en su clase. Quedan fuera bloques menores de 16 en algún eje, candidatos con skip, TIP y posiciones desde la 512 del arreglo rápido. Se usa una palabra de 32 bits por región de 64×64, 8160 bytes por imagen UHD. La opción está desactivada por defecto y es incompatible con gate.
+
+Las políticas pares observan la decisión de SVT y comparan los mapas con un cálculo independiente C++. Las impares anteriores a cada una aplican el descarte. El modo 2 exige perder en los cuatro hijos y el 4 permite perder en tres. Los modos 6 y 8 conservan siempre las parejas mixtas. Ambos exigen además que un candidato aceptado sin marcar tenga error rápido de luma por píxel de hasta 1 o 4, respectivamente. El índice usado para contrastar el ganador procede del arreglo original de candidatos de la invocación. Se conserva entre la lista rápida y la decisión RD final de ese bloque. Una partición superior puede sustituirlo después. El verificador rechaza índices desconocidos, recuentos incoherentes, errores de GPU y auditorías que difieran del vídeo de control. El script benchmarks/av2-rank.ps1 agrupa por tipo de propuesta y opcionalmente por capa con -ByLayer.
+
+Auditorías en tipHD96, 1920×1088, preset 5, CRF 132, LP 0, POOLS 3, TPL 7, presupuesto 5 y review1. Cada auditoría contrastó 48 450 regiones en 95 imágenes, sin diferencias de mapas. Los cuatro archivos de auditoría coinciden con el control híbrido de 487 602 bytes.
+
+| Modo | Propuestas | Descartadas en la criba de SVT | Ganaron el bloque | Tasa de ganadores |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 67 725 | 46 289 | 3162 | 4,67 % |
+| 4 | 142 604 | 96 421 | 6618 | 4,64 % |
+| 6 | 5240 | 3225 | 216 | 4,12 % |
+| 8 | 16 433 | 11 298 | 782 | 4,76 % |
+
+En el modo 4 se habrían perdido 3589 ganadores de parejas mixtas. La protección del modo 6 evita esa clase entera y reduce el número absoluto de ganadores expuestos. Los simples siguen aportando 208 de los 216 casos. No hubo propuestas clasificadas como deformaciones simples bajo estas condiciones.
+
+En av2_open_me_bench --luma8 --rank se comparó el mismo SPIR-V con la máscara apagada y encendida en las seis ventanas UHD descritas en 2.77. El modo 8 produjo propuestas en 10 713 de las 12 240 regiones. Se verificaron las 12 240 palabras contra el cálculo C++, incluidas las filas parciales. El resto de la tabla y las decisiones coincidieron. El promedio de las medianas del tiempo de GPU fue 1,916 ms frente a 1,928 ms y el de la llamada completa fue 6,697 frente a 6,808 ms. Esta medida solo describe OpenME en imágenes UHD.
+
+### Codificación del fragmento reducido
+
+Se repitió el control híbrido dentro de loop278. Una sola ronda, tiempos con arranque. VMAF calculado a 1080p tras mapeo de tonos. El control CPU produjo 481 948 bytes y alcanzó 90,145466 VMAF.
+
+| Configuración | Segundos | Relación frente a CPU | Evaluaciones omitidas por rank | Bytes frente a CPU | Pérdida VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 22,629 | 1,000× | 0 | 0 % | 0 |
+| Híbrido sin rank | 20,794 | 1,088× | 0 | +1,17 % | 1,046 |
+| Auditoría 6 | 17,638 | 1,283× | 0 | +1,17 % | 1,046 |
+| Auditoría 8 | 17,259 | 1,311× | 0 | +1,17 % | 1,046 |
+| Descarte 5 | 16,996 | 1,331× | 5402 | +1,15 % | 1,062 |
+| Descarte 7 | 16,380 | 1,381× | 16 482 | +1,31 % | 1,046 |
+
+Al activar la poda pueden cambiar los candidatos posteriores y las particiones, de ahí las diferencias de recuento con las auditorías. Las auditorías sin poda también variaron en tiempo. La prueba de una pasada no aísla una ganancia atribuible al cambio. Los modos 5 y 7 se decodificaron con 96 cuadros, sin errores y con 10 bits, rango limitado, 9/16/9 y MDCV correcto. Las 14 pruebas CTest, la validación de sincronización y spirv-val pasaron. Se rechazaron seis perfiles alterados deliberadamente. Los controles de CPU e híbrido coinciden por SHA-256 con 2.77. Ninguna variante cumple el objetivo completo de calidad y velocidad. Pendiente de repetir en la ruta completa de 4K.

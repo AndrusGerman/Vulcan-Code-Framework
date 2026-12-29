@@ -126,6 +126,8 @@ VKCF_ME unsigned vkcf_mosaic_pd0(void*,const uint32_t*,unsigned,unsigned,unsigne
 VKCF_ME void vkcf_av2_tree(void*,unsigned);
 VKCF_ME void vkcf_local_record(void*,unsigned,unsigned);
 VKCF_ME unsigned vkcf_gate_rank(void*,const uint32_t*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
+VKCF_ME unsigned vkcf_rank_policy(void*);
+VKCF_ME void vkcf_rank_record(void*,unsigned,unsigned,const unsigned*,const unsigned*);
 VKCF_ME void vkcf_gate_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_av2_pair_stats(void*,unsigned,unsigned);
 VKCF_ME void vkcf_av2_intra_stats(void*,unsigned);
