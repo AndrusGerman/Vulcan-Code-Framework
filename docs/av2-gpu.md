@@ -2041,3 +2041,19 @@ El control CPU y las dos variantes coincidieron por SHA-256 con las salidas resp
 En 117 de las 121 imágenes filtradas se compartió el plano. Las otras cuatro conservaron la guía y la reconstrucción independientes. Las entradas de GDF se redujeron de 6 903 621 120 a 4 209 201 600 bytes. Las 161 484 unidades elegidas para la aplicación pasaron por el búfer local. La preparación de warp0 tardó 0,936 s y la búsqueda GDF completa 2,233 s, frente a 20,146 s en el control SIMD para la búsqueda. Los tiempos de las etapas pueden solaparse.
 
 **Estado experimental.** El mejor resultado quedó a 0,048 s de la mitad del tiempo CPU. La actividad global media de la GPU bajo CPU fue de 8,65 %, superior al límite de 5 % del banco. El reloj fue válido, pero la ronda se excluye de la demostración de rendimiento sostenido. Se requieren dos rondas por escena, dos escenas, al menos 60 s por codificación, una salida estable, velocidad mínima 2×, tamaño como máximo un 5 % mayor y pérdida inferior a un punto VMAF.
+
+### Dos rondas con la segunda escena 4K
+
+La segunda escena `action240.mkv` se codificó con los mismos ajustes de warp0, alternando el orden CPU y Vulkan. En ambas rondas la carga global de GPU del control fue del 0 % y la cobertura mínima de telemetría fue del 98,56 %. Cada ruta produjo su mismo archivo en ambas repeticiones.
+
+| Ronda | CPU SIMD | Híbrido Vulkan | Mejora en fps |
+| --- | ---: | ---: | ---: |
+| 1 | 146,478 s | 78,796 s | +85,90 % |
+| 2 | 141,295 s | 74,623 s | +89,34 % |
+| Ambas, 480 imágenes por ruta | 287,773 s | 153,419 s | +87,57 % |
+
+El rendimiento agregado fue de 1,668 fps en CPU y 3,129 fps en la ruta híbrida. El tiempo de codificación se redujo un 46,69 %. El archivo CPU ocupó 984 448 bytes y el híbrido 1 029 766 (+4,60 %). El VMAF SDR 1080p fue de 95,507 y 94,760 (−0,747) y el PSNR 4K fue de 54,089 y 53,633 dB. AVM verificó ambas huellas con 240 imágenes, cero errores, CICP 9/16/9, rango limitado, 10 bits y dos apariciones del MDCV esperado. Se superaron los controles de calidad, tamaño, repetibilidad y duración de esta escena. Ninguna ronda alcanzó 2×. Para conseguirlo en la primera faltaba ahorrar 5,56 s y en la segunda 3,98 s.
+
+El comparador ahora mantiene separado el identificador del plan de energía de la política de particionado. Se comprobó el análisis de ambas escenas con el mismo plan Silent y el rechazo de una copia de prueba con otra identidad de energía. El banco reutiliza el plazo de espera restante si la memoria cae al arrancar la telemetría. Reinicia las muestras antes de medir la conversión. En el último intento de repetir la primera escena, tras 155 s quedaron 3 678 MiB de memoria comprometible y 8 537 MiB de RAM libre frente a los 5 200 y 9 300 MiB previstos para la serie. El codificador no arrancó en ese intento.
+
+El coste acumulado de decisión de modos fue de 147,20 s de trabajadores en la primera pasada híbrida de la segunda escena. PD1 acumuló 89,28 s de trabajadores mientras que el filtro GDF ya bajó a 2,15 s desde los 21,56 s del control. La siguiente prioridad es aprovechar las predicciones inter en PD1 y reducir trabajo de selección de modos. El uso global medio de GPU fue de 6,73 % y 7,08 % en las pasadas híbridas. La migración y la validación de 2× siguen pendientes.

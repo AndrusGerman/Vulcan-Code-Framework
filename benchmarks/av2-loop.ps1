@@ -255,23 +255,8 @@ for($round=0;$round -lt $Rounds;$round++){
         $runMode=if($mode -eq 'cpu-reference'){'cpu'}else{$mode}
         $runCrf=if($mode -eq 'cpu-reference'){$ReferenceCrf}else{$Crf}
         $prefix=Join-Path $dir "$round-$label"
-        # Allow transient memory pressure to clear before starting telemetry.
-        # The admission check below remains mandatory even after a successful probe.
         $admissionMs=0
-        if($MemoryWaitSeconds -and ($MinFreeCommitMiB -or $MinFreeRamMiB)){
-            $admission=[Diagnostics.Stopwatch]::StartNew()
-            do{
-                $probe=[VkcfBench.ClockGuard]::new()
-                try{
-                    $ready=$probe.InitialCommitFree -ge 1MB*[long]$MinFreeCommitMiB -and
-                           $probe.InitialFree -ge 1MB*[long]$MinFreeRamMiB
-                }finally{$probe.Dispose()}
-                $left=1000*$MemoryWaitSeconds-$admission.ElapsedMilliseconds
-                if($ready -or $left -le 0){break}
-                Start-Sleep -Milliseconds ([int][math]::Min([long]1000,$left))
-            }while($true)
-            $admissionMs=$admission.ElapsedMilliseconds
-        }
+        $admission=if($MemoryWaitSeconds -and ($MinFreeCommitMiB -or $MinFreeRamMiB)){[Diagnostics.Stopwatch]::StartNew()}
         $driverSince=$null
         $sensor=$null
         $clockGuard=$null
@@ -281,11 +266,6 @@ for($round=0;$round -lt $Rounds;$round++){
         $peak=$null
         $mem=$null
         try {
-            if($Nvidia){
-                $sensor=Start-Process -WindowStyle Hidden -FilePath $smi -ArgumentList @(
-                    '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
-                    '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
-            }
             $env:VKCF_AV2_FINAL="$finalMode"
             $env:VKCF_AV2_WARP_CACHE=if($warpCache -ge 0){"$warpCache"}else{$null}
             $env:VKCF_AV2_STOP="$stopMode"
@@ -318,8 +298,45 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_RECON="$reconMode"
             $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
-            if($Nvidia){$driverSince=Get-Date}
-            $clockGuard=[VkcfBench.ClockGuard]::new()
+            # Memory can dip between the probe and the actual launch. Reuse
+            # only the unused admission budget. Restart telemetry so samples
+            # from the wait do not enter the measured interval.
+            do{
+                if($admission){
+                    do{
+                        $probe=[VkcfBench.ClockGuard]::new()
+                        try{
+                            $ready=$probe.InitialCommitFree -ge 1MB*[long]$MinFreeCommitMiB -and
+                                   $probe.InitialFree -ge 1MB*[long]$MinFreeRamMiB
+                        }finally{$probe.Dispose()}
+                        $left=1000*$MemoryWaitSeconds-$admission.ElapsedMilliseconds
+                        if($ready -or $left -le 0){break}
+                        Start-Sleep -Milliseconds ([int][math]::Min([long]1000,$left))
+                    }while($true)
+                    $admissionMs=$admission.ElapsedMilliseconds
+                }
+                if($Nvidia){
+                    $sensor=Start-Process -WindowStyle Hidden -FilePath $smi -ArgumentList @(
+                        '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
+                        '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
+                    if(!$driverSince){$driverSince=Get-Date}
+                }
+                $clockGuard=[VkcfBench.ClockGuard]::new()
+                if(!$admission -or ($clockGuard.InitialCommitFree -ge 1MB*[long]$MinFreeCommitMiB -and
+                    $clockGuard.InitialFree -ge 1MB*[long]$MinFreeRamMiB)){break}
+                $left=1000*$MemoryWaitSeconds-$admission.ElapsedMilliseconds
+                if($left -le 0){break}
+                $clockGuard.Dispose()
+                $clockGuard=$null
+                if($sensor){
+                    if(!$sensor.HasExited){$sensor.Kill()}
+                    $sensor.WaitForExit()
+                    $sensor.Dispose()
+                    $sensor=$null
+                }
+                Start-Sleep -Milliseconds ([int][Math]::Min([long]1500,$left))
+                $admissionMs=$admission.ElapsedMilliseconds
+            }while($true)
             if($clockGuard.InitialCommitFree -lt 1MB*[long]$MinFreeCommitMiB -or
                $clockGuard.InitialFree -lt 1MB*[long]$MinFreeRamMiB){
                 $state=[pscustomobject]@{mode=$label;round=$round;admissionMs=$admissionMs;

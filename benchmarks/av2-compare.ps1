@@ -17,7 +17,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 . "$PSScriptRoot/av2-review.ps1"
 $line=$null
-$plan=$null
+$powerScheme=$null
 $bandSetting=$null
 $fusedSetting=$null
 $stageSetting=$null
@@ -44,8 +44,8 @@ $cases=foreach($directory in $Directories){
     if($sourceLine -eq '255'){throw "Unknown power source in $dir"}
     $line=$sourceLine
     $scheme=[string](Import-Csv -LiteralPath "$dir/times.csv"|Select-Object -First 1).scheme
-    if($null -ne $plan -and $scheme -ne $plan){throw 'Different power schemes across scenes'}
-    $plan=$scheme
+    if($null -ne $powerScheme -and $scheme -ne $powerScheme){throw 'Different power schemes across scenes'}
+    $powerScheme=$scheme
     $files=@(Get-Content -LiteralPath "$dir/inputs.json" -Raw|ConvertFrom-Json)
     if($files.Count -ne 4){throw "Missing input fingerprints in $dir"}
     $transport=Split-Path -Leaf $files[2].Path
