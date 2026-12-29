@@ -788,3 +788,18 @@ Pasaron las 15 pruebas de CTest y av2_coherence_test con validación de sincroni
 En loop280-uhd se codificaron los 96 fotogramas 4K de tip96, con el mismo CRF, preset y configuración de memoria de loop279. Se desactivó TX y se eligieron 15 filas por envío de CDEF. El control AVX-512 tardó 123,621 s (0,777 fps) y el híbrido 79,469 s (1,208 fps). La mejora fue del 55,56 % en fotogramas por segundo, equivalente a un 35,72 % menos de tiempo. Cada salida coincide por SHA-256 con su equivalente de loop279. La diferencia de tamaño se mantiene en +2,47 % y la de VMAF con mapeo de tonos en −0,562.
 
 Se enviaron 864 franjas para 48 imágenes. Con las 48 selecciones conjuntas hubo 912 mediciones en la categoría CDEF. El máximo instrumentado fue de 5,89 ms frente a 16,15 ms en loop279 y la suma de tiempos entre envío y señal fue de 635,60 ms frente a 487,26 ms. El perfil de energía anterior no se muestreaba, por lo que la diferencia entre series no aísla el efecto de las franjas. La GPU registró 2,95 % medio, 21 % de pico y 447 MiB máximos de dispositivo. Las 154 muestras de la ruta híbrida fueron legibles. En CPU solo se obtuvieron 61 de 134 lecturas válidas, todas al 0 %. La serie pasó sin eventos de recuperación detectados. Una ronda corta no demuestra estabilidad sostenida ni la meta de 2×.
+
+### Repetición de la escena afectada en 4K
+
+loop280-scene240 completó una ronda de 240 fotogramas en Silent el 29 de diciembre de 2026 con el mismo ejecutable y la misma configuración de loop280-uhd. Se aplicó CDEF en franjas de 15 filas. No se detectaron nuevos eventos de recuperación ni errores en la sesión. La salida SIMD coincide por SHA-256 con la de la serie interrumpida.
+
+| Ruta | Tiempo (s) | fps | Bytes de vídeo | PSNR 4K | VMAF SDR 1080p |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU AVX-512 | 210,949 | 1,138 | 1 801 300 | 52,561 | 96,913 |
+| Vulkan + CPU | 115,147 | 2,084 | 1 853 893 | 51,930 | 95,956 |
+
+Se consiguieron 1,8320× (+83,20 % de rendimiento, −45,41 % de tiempo), con un incremento del 2,92 % de bytes y pérdida de 0,958 VMAF. Para duplicar la velocidad con este control haría falta reducir 9,67 s de la ruta híbrida. No se debe promediar este resultado con tip96 como si fueran escenas independientes, puesto que ambas muestras empiezan en el mismo punto. La prueba de acción se había completado con otra compilación.
+
+Los 2070 envíos para 115 imágenes de CDEF se completaron. La categoría de medición incluye 115 selecciones conjuntas adicionales. Su máximo individual fue 6,21 ms. La suma de las marcas de GPU de todas las categorías fue 4,82 s. La telemetría de la RTX dio 4,80 % medio, 41 % de pico y 447 MiB máximos en 223 lecturas válidas. En CPU únicamente se pudieron leer 94 de las 230 muestras, todas al 0 %. Las decisiones de modo estuvieron activas 67,69 s y ocuparon 30,68 s en exclusiva entre las etapas instrumentadas. Es preferible trasladar más trabajo de selección de candidatos que reducir el tiempo de los envíos actuales.
+
+La decodificación independiente mostró las 240 imágenes de ambas salidas. El verificador de color confirmó 10 bits, rango limitado, CICP 9/16/9, dos mensajes de metadatos MDCV coincidentes con el origen por vídeo y cero errores. La diferencia de calidad está a solo 0,042 puntos del límite del ensayo, que usa VMAF sobre imágenes convertidas a SDR de 1080p. El archivo de prueba contiene únicamente el vídeo en IVF. Se conserva el original de Shang-Chi y la conversión de la película sigue pendiente de una ventaja reproducible de 2×.
