@@ -260,6 +260,34 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
+function Assert-Av2Early($Profile,[ValidateRange(0,4)][int]$Mode){
+    $e=$Profile.early_gpu
+    if(!$Mode){
+        if($null -ne $e){throw 'Unexpected early reference policy'}
+        return
+    }
+    foreach($n in 'mode','frames','tiles','errors','checked'){
+        if(($e.$n -isnot [int] -and $e.$n -isnot [long]) -or $e.$n -lt 0){throw "Invalid early reference counter $n"}
+    }
+    if($e.mode -ne $Mode -or $Profile.rank_gpu.mode -ne 17 -or $Profile.tx_gpu.mode -or
+       !$e.frames -or $e.frames -ne $Profile.open_me.frames -or $e.frames -ne $Profile.contest_gpu.frames -or
+       !$e.tiles -or $e.tiles -ne $Profile.contest_gpu.tiles -or $e.tiles -ne $Profile.rank_gpu.tiles -or
+       $e.errors -or $e.checked -ne [int]($Mode%2 -eq 0)*$e.tiles -or $e.layers.Count -ne 8){
+        throw 'Incomplete early reference coverage'
+    }
+    $total=0
+    foreach($l in $e.layers){
+        foreach($n in 'blocks','proposed','protected','filtered','groups','winners','hits'){
+            if(($l.$n -isnot [long] -and $l.$n -isnot [int]) -or $l.$n -lt 0){throw "Invalid reference count $n"}
+        }
+        if($l.blocks -gt $l.proposed -or $l.proposed -gt (5L+[int]($Mode -ge 3))*$l.blocks -or
+           $l.protected+$l.filtered -gt $l.proposed -or $l.filtered -gt $l.groups -or
+           [bool]$l.groups -ne [bool]$l.filtered -or $l.winners -gt $l.blocks -or $l.hits -gt $l.winners -or
+           $l.hits -gt $l.filtered){throw 'Invalid early reference outcome'}
+        $total+=$l.filtered
+    }
+    if(!$total){throw 'No reference filter opportunities'}
+}
 function Assert-Av2KeyAngle($Profile,[ValidateRange(0,4)][int]$Mode){
     $r=$Profile.key_angle_gpu
     if(!$Mode){

@@ -99,11 +99,26 @@ $cases=foreach($directory in $Directories){
             throw "Frame API profile mismatch $base"
         }
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $early=[int]$row.earlyMode
+        Assert-Av2Early $p $early
+        $withoutEarly=$row.mode -replace '-early[1-4]$',''
+        if(($early -and ($row.mode -ne "$withoutEarly-early$early" -or
+           $withoutEarly -notmatch '-rank17-contest[13579]-angle1-key[13]$')) -or
+           (!$early -and $withoutEarly -ne $row.mode) -or [long]$row.earlyTiles -ne [long]$p.early_gpu.tiles){
+            throw "Invalid early reference label $base"
+        }
+        if($early -in 2,4){
+            $peer=@($allRows|Where-Object {$_.mode -eq $withoutEarly -and $_.round -eq $row.round})
+            if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
+               (Get-FileHash -LiteralPath "$dir/$($row.round)-$withoutEarly.ivf").Hash -ne $row.sha256){
+                throw "Incorrect early reference control $base"
+            }
+        }
         $keyAngle=[int]$row.keyAngleMode
         Assert-Av2KeyAngle $p $keyAngle
-        $withoutKey=$row.mode -replace '-key[1-4]$',''
-        if(($keyAngle -and ($row.mode -ne "$withoutKey-key$keyAngle" -or [int]$row.angleMode -ne 1)) -or
-           (!$keyAngle -and $withoutKey -ne $row.mode) -or [long]$row.keyQuadrants -ne [long]$p.key_angle_gpu.quadrants){
+        $withoutKey=$withoutEarly -replace '-key[1-4]$',''
+        if(($keyAngle -and ($withoutEarly -ne "$withoutKey-key$keyAngle" -or [int]$row.angleMode -ne 1)) -or
+           (!$keyAngle -and $withoutKey -ne $withoutEarly) -or [long]$row.keyQuadrants -ne [long]$p.key_angle_gpu.quadrants){
             throw "Invalid key angle label $base"
         }
         if($keyAngle -in 2,4){
@@ -515,7 +530,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].earlyMode -notin 2,4 -and [int]$gpu[0].keyAngleMode -notin 2,4 -and [int]$gpu[0].angleMode -notin 2,4 -and [int]$gpu[0].contestMode -notin 2,4,6,8,10 -and [int]$gpu[0].tip8Mode -ne 2 -and [int]$gpu[0].rmvMode -notin 2,4 -and [int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8,10,12,14,16,18 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

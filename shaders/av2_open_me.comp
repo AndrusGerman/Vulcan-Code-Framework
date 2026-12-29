@@ -361,13 +361,21 @@ uint weakMask(uint start,uint quadrant){
         for(uint r=0u;r<p.refs;r++){
             uint pos=start+85u*r;
             uint word=outData[pos+1u+quadrant],parent=word&0xfffffu;
-            uint sum=0u,agree=0u,weak=0u;
+            uint sum=0u,agree=0u,weak=0u,losers=0u;
             for(uint k=0u;k<4u;k++){
                 uint child=outData[pos+5u+4u*quadrant+k];
                 uint cost=child&0xfffffu;
                 sum+=cost;
                 agree+=uint((word>>20)==(child>>20));
                 weak+=uint(cost>children[k]+children[k]/8u+24u);
+                if((p.txMode&4096u)!=0u)losers+=uint(cost>children[k]+children[k]/16u+12u);
+            }
+            // An independent byte grades the reference itself. Stable
+            // translation alone can rule out warp but never a whole reference.
+            if((p.txMode&4096u)!=0u){
+                bool broad=(p.txMode&8192u)!=0u;
+                if(best<=(broad?12288u:6144u) && parent>best+(broad?best/8u+96u:best/4u+192u)
+                    && losers>=(broad?3u:4u))result|=1u<<(r+8u);
             }
             if(sum>parent)continue;
             bool dominated=best<=12288u && parent>best+best/4u+192u && weak>=uint(fast?3:4);
@@ -523,7 +531,13 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     if(lane==0){
         if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u)){
             uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
-            outData[dest+10u*tiles+1u]=weakRefs[0]|(weakRefs[1]<<8)|(weakRefs[2]<<16)|(weakRefs[3]<<24);
+            uint warp=0u,early=0u;
+            for(uint q=0u;q<4u;++q){
+                warp|=(weakRefs[q]&255u)<<(8u*q);
+                early|=(weakRefs[q]>>8)<<(8u*q);
+            }
+            outData[dest+10u*tiles+1u]=warp;
+            if((p.txMode&4096u)!=0u)outData[dest+11u*tiles+1u]=early;
         }
         uint mask=0,minimum=65535;
         uint scores[7];
@@ -625,6 +639,7 @@ void makePairs(){
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
+            if((p.txMode&4096u)!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
         }

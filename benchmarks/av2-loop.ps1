@@ -57,6 +57,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorEarly=$env:VKCF_AV2_EARLY_REF
+        $earlyMode=0
+        if($mode -match '^(.+-rank17-contest[13579]-angle1-key[13])-early([1-4])$'){
+            $mode=$Matches[1]
+            $earlyMode=[int]$Matches[2]
+        }
         $priorKeyAngle=$env:VKCF_AV2_KEY_ANGLE
         $keyAngleMode=0
         if($mode -match '^(.+-contest[13579]-angle1)-key([1-4])$'){
@@ -245,6 +251,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_EARLY_REF="$earlyMode"
             $env:VKCF_AV2_KEY_ANGLE="$keyAngleMode"
             $env:VKCF_AV2_ANGLE="$angleMode"
             $env:VKCF_AV2_CONTEST="$contestMode"
@@ -287,6 +294,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_EARLY_REF=$priorEarly
             $env:VKCF_AV2_KEY_ANGLE=$priorKeyAngle
             $env:VKCF_AV2_ANGLE=$priorAngle
             $env:VKCF_AV2_CONTEST=$priorContest
@@ -394,6 +402,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         Assert-Av2Angle $p $angleMode
         Assert-Av2KeyAngle $p $keyAngleMode
+        Assert-Av2Early $p $earlyMode
         Assert-Av2Contest $p $contestMode
         Assert-Av2Tip8 $p $tip8Mode
         Assert-Av2Rmv $p $rmvMode
@@ -753,6 +762,7 @@ for($round=0;$round -lt $Rounds;$round++){
             cdefFused=[int]$p.cdef_gpu.fused_batch;cdefBands=[long]$p.cdef_gpu.bands;cdefDispatches=[long]$p.cdef_gpu.dispatches
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
             dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
+            earlyMode=$earlyMode;earlyTiles=[long]$p.early_gpu.tiles
             keyAngleMode=$keyAngleMode;keyQuadrants=[long]$p.key_angle_gpu.quadrants
             angleMode=$angleMode;angleQuadrants=[long]$p.angle_gpu.quadrants
             contestMode=$contestMode;contestFrames=[long]$p.contest_gpu.frames;
@@ -800,7 +810,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|contest(?:[2468]|10))$'){
+    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|early[24]|contest(?:[2468]|10))$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or

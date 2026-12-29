@@ -213,6 +213,21 @@ int main(){
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
     }
+    for(unsigned policy:{2u,4u}){
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,policy);
+        unsigned weakTiles=0;
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
+            const unsigned tile=y*tx+x;
+            const auto weak=out[tc+11*nt+tile];
+            if(weak!=OpenMe::weakMask(tm.block(x,y),tm.refs,policy==4))return 53;
+            if(out[tc+10*nt+tile]!=OpenMe::warpMask(tm.block(x,y),tm.refs,true))return 54;
+            if(weak)++weakTiles;
+        }
+        if(!weakTiles)return 55;
+        std::printf("Early policy=%u nonzero=%u\n",policy,weakTiles);
+    }
     // Known directions on quadrant 3 of the first tile. The source row
     // preceding the diagonal ramp repeats its rightmost edge at x=63.
     for(unsigned direction=0;direction<5;direction++){

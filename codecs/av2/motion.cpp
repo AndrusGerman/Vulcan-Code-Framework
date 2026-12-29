@@ -360,6 +360,15 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_KEY_ANGLE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
     unsigned keyAngle()const{return angle()==1?keyMode:0u;}
+    const unsigned earlyMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_EARLY_REF",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned early()const{return rank()==17&&!tx()&&contest()?earlyMode:0u;}
+    struct EarlyLayer {
+        Counter blocks{0},proposed{0},protectedRefs{0},filtered{0},groups{0},winners{0},hits{0};
+    } earlyLayers[8]{};
+    uint64_t earlyChecked=0,earlyErrors=0;
     uint64_t keyFrames=0,keyTiles=0,keyBytes=0,keyNs=0,keyChecked=0,keyErrors=0;
     const unsigned contestMode=[](){
         char v[3]={};
@@ -580,6 +589,15 @@ struct Session {
             for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(early()){
+            auto& jEarly=j["early_gpu"];
+            jEarly={{"mode",early()},{"frames",contestFrames},{"tiles",contestTiles},
+                    {"checked",earlyChecked},{"errors",earlyErrors}};
+            for(auto& l:earlyLayers)jEarly["layers"].push_back({{"blocks",l.blocks.load()},
+                {"proposed",l.proposed.load()},{"protected",l.protectedRefs.load()},
+                {"filtered",l.filtered.load()},{"groups",l.groups.load()},
+                {"winners",l.winners.load()},{"hits",l.hits.load()}});
         }
         if(keyAngle()){
             auto& l=keyReport;
@@ -1740,7 +1758,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest(),s->angle(),s->early());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1754,6 +1772,14 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>14*tiles){
                 ++s->contestFrames;s->contestTiles+=tiles;
+                if(s->early()&&!(s->early()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                        const auto mask=av2::OpenMe::weakMask(table->block(x,y),n,s->early()>=3);
+                        bad+=mask!=map[11*tiles+y*nx+x];
+                    }
+                    s->earlyChecked+=tiles;s->checks+=tiles;s->earlyErrors+=bad;s->errors+=bad;
+                }
                 if(s->angle()&&!(s->angle()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
@@ -2229,6 +2255,23 @@ void vkcf_tx_result(void* opaque,unsigned bucket,unsigned flags,unsigned area,ui
     if(flags&1)++v.empty;
     if(flags&2)++v.txt;
     if(flags&4)++v.txs;
+}
+unsigned vkcf_early_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->early():0u;
+}
+void vkcf_early_record(void* opaque,unsigned layer,unsigned proposed,unsigned kept,unsigned refs,unsigned groups,unsigned winners){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->early())return;
+    if(layer>=8||!proposed||proposed>127||((refs|kept)&~proposed)||(refs&kept)||bool(refs)!=bool(groups)){
+        ++s->errors;return;
+    }
+    auto bits=[](unsigned v){unsigned n=0;for(;v;v&=v-1)++n;return n;};
+    auto& l=s->earlyLayers[layer];
+    ++l.blocks;l.proposed+=bits(proposed);l.protectedRefs+=bits(kept);
+    l.filtered+=bits(refs);l.groups+=groups;
+    if(winners)++l.winners;
+    if(winners&refs)++l.hits;
 }
 unsigned vkcf_rank_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

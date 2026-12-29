@@ -1385,3 +1385,45 @@ El banco conserva screenPassed=false. Quedan pendientes dos o más rondas sosten
 & ./tests/av2_cdef_layout.ps1
 & ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -Source $clip -StreamBands -FusedBatch 4 -Compact -OutputDir $directorioNuevo
 ```
+
+## AV2 3.02 · Filtrado de referencias antes de la búsqueda fraccionaria
+
+En la pasada de movimiento, el shader empaqueta en un byte por cuadrante de 32×32 las referencias que pierden frente a la mejor alternativa del cuadrante y en sus hijos de 16×16. Se usan los costes ya calculados y el espacio reservado a transformadas cuando esa ruta está inactiva. La máscara de movimiento afín conserva su propio byte. El nuevo cálculo evita añadir otro envío o una espera. Se leen cuatro bytes adicionales por baldosa de 64×64.
+
+El control de SVT se sitúa en la segunda pasada de particionado, después de su filtro normal y antes del refinamiento diferido y de la búsqueda predictiva. Se exige acuerdo de todos los cuadrantes cubiertos, dimensiones de 16×16 o superiores, predicción inter admisible y al menos una referencia superviviente por grupo. Se conservan las referencias con coste de píxel entero desconocido o cercano al mejor sobre reconstrucciones. El modo 1 protege las dos primeras referencias y usa un margen del 12,5 % más área/64. El 3 protege la primera y usa un margen del 6,25 % más área/64. En 2 y 4 se registran las propuestas de 1 y 3 sin aplicarlas, y se coteja cada máscara con C++. El valor predeterminado es cero.
+
+Para reproducir la comparación se añade `-early1` o `-early3` tras `-rank17-contest5-angle1-key3`. Para auditar, incluir la variante sin sufijo en la misma ronda y añadir `-early2` o `-early4`. El banco comprueba la identidad binaria de las auditorías y las excluye de las candidatas de rendimiento. El campo `hits` cuenta ganadores locales inter que usan alguna referencia marcada en uno o más grupos. Otros caminos de SVT pueden seguir utilizándola. Un acierto de este contador no demuestra por sí solo un cambio en el ganador final.
+
+### Comprobaciones
+
+- Las pruebas sintéticas Vulkan con validación y sincronización obtuvieron 72 máscaras no vacías en cada política, con coincidencia exacta con C++. Las pruebas del lector de perfiles rechazaron 68 historiales inconsistentes de referencias.
+- En 642×362 y 16 cuadros, el control y ambas auditorías produjeron el mismo vídeo de 20 939 bytes. Cada auditoría contrastó 990 máscaras. Los modos activos 1 y 3 produjeron 20 951 y 20 991 bytes.
+- En los primeros 24 cuadros de tip96 a 3840×2160, SwiftShader con CDEF en SVT, la auditoría 4 coincidió con C++ en 46 920 máscaras y conservó exactamente el vídeo de control con key3. Se propusieron 221 625 descartes, se protegieron 21 436 y quedaron 172 741 que se aplicarían al menos en un grupo. Hubo 6 697 coincidencias con 47 744 ganadores locales inter en los bloques afectados.
+
+Al activar el modo 3 se marcaron 173 410 referencias en 504 339 combinaciones de grupo y referencia. AVM comprobó 24 cuadros HDR10. El vídeo pesó 443 395 bytes y obtuvo 98,296 VMAF y 50,850 dB PSNR. Con el mismo segmento el control CPU pesó 423 707 bytes y obtuvo 98,563 VMAF y 51,369 dB PSNR. La comparación de calidad usa 1080p SDR tras el mapeo tonal. La diferencia fue de +4,65 % de tamaño y −0,267 VMAF.
+
+En PD1 de imágenes inter el contador de candidatos generados solo bajó de 3 897 169 a 3 881 192 (−0,41 %), mientras que los bloques pasaron de 80 661 a 81 146. En particular, SVT preserva referencias cercanas en algunos grupos incluso con la marca de descarte. La cantidad de marcas no equivale al trabajo que se evita. Los tiempos de SwiftShader se excluyen de la comparación con la RTX.
+
+### Verificación de la ruta completa en la RTX
+
+Con el modo 3, la API de fotogramas, LP 3 y los primeros 16 cuadros de tip96, la referencia de SwiftShader bajo validación y la RTX generaron el mismo IVF de 297 777 bytes (SHA-256 `53B053AEAB15A6A84153DF3756D05FD990B3A683F06047951928739F03407FDA`). AVM verificó 16 cuadros de 10 bits, CICP 9/16/9, rango limitado y masterización HDR10 sin errores. Terminaron los 420 envíos, incluidos los 360 de mapa CDEF y ocho búsquedas conjuntas. CDEF transfirió como máximo 1 136 640 bytes de subida y 184 320 de retorno por envío. El máximo de trabajo GPU medido por intervalo fue 15,184 ms. No se detectó un reinicio durante esta prueba. Este resultado comprueba corrección sobre la muestra corta y no mide aceleración sostenida.
+
+```powershell
+& ./tests/av2_early_ref.ps1
+& ./tests/av2_cdef_isolation.ps1 -Driver $rutaIcdSoftware -Source $clip -EarlyAudit -OutputDir $directorioNuevo
+```
+
+### AV2 3.02 frente a CPU SIMD en la RTX 5070 Laptop
+
+Una ronda con tip96, 96 fotogramas de 3840×2160, preset 5, CRF 132 y LP 0. Se mantuvo el plan de energía del equipo. La primera serie se canceló por falta de memoria antes de codificar. La segunda pasó el control de memoria tras una espera fuera del cronómetro. Se midió la codificación de extremo a extremo con la inicialización incluida.
+
+| Ruta | Segundos | fps | Bytes de vídeo | PSNR dB | VMAF |
+|---|---:|---:|---:|---:|---:|
+| CPU SIMD | 89,618 | 1,071 | 1 047 909 | 53,035 | 97,226 |
+| AV2 híbrido con early3 | 56,909 | 1,687 | 1 092 835 | 52,426 | 96,720 |
+
+La velocidad aumentó un 57,48 %, equivalente a ahorrar un 36,50 % del tiempo. El tamaño subió un 4,29 % y el VMAF bajó 0,505 puntos. Las métricas se calcularon tras el mapeo a SDR de 1080p. AVM verificó los 96 fotogramas híbridos a 10 bits, con CICP 9/16/9, rango limitado y masterización HDR10. El banco no detectó errores de dispositivo durante la prueba. Se registraron 106 muestras de la RTX en el híbrido, con uso medio del 4,63 %, pico del 37 % y máximo de memoria de 506 MiB. Es telemetría de todo el dispositivo. En la pasada CPU solo el 25 % de las lecturas de GPU fueron válidas.
+
+La GPU marcó 690 792 referencias en 182 288 bloques. La protección por coste conservó 64 574. Se filtraron 457 179 referencias en uno o más grupos. La selección de modos de SVT estuvo activa durante 31,76 s, de los cuales 15,50 s fueron exclusivos de esa etapa. Los intervalos de GPU sumaron 2,23 s. Para duplicar la velocidad en esta muestra hace falta bajar a 44,81 s, una reducción adicional de 12,10 s.
+
+La prueba anterior con key3 sin filtrado anticipado tardó 54,32 s y su CPU tardó 83,43 s. Ambas rutas tardaron más en esta ronda. El cociente mejoró de 1,54× a 1,57×, pero estas mediciones separadas no permiten atribuir una mejora al filtrado. Se mantiene desactivado por defecto. El banco marcó `screenPassed=false`. Faltan rondas alternadas, varias escenas, al menos 60 s por pasada y 2× de forma sostenida.
