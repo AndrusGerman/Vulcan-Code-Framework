@@ -33,6 +33,13 @@ Add-PipelineClock packetization packetization 71 'scs\s*= pcs->scs;'
 
 # Split the single configuration worker into non-overlapping sections.
 $cfg="$AV2/Source/Lib/Codec/md_config_process.c"
+# Before temporal units are assembled, the RC byte count belongs to one coded picture.
+Update-Source "$AV2/Source/Lib/Codec/packetization_process.c" '    pcs->ppcs->total_num_bits = (uint64_t)output_stream_ptr->n_filled_len << 3;' @'
+    pcs->ppcs->total_num_bits = (uint64_t)output_stream_ptr->n_filled_len << 3;
+    vkcf_frame_size(vkcf_pipeline_owner,pcs->picture_number,output_stream_ptr->n_filled_len,
+        pcs->ppcs->temporal_layer_index,frm_hdr->quantization_params.base_q_idx,
+        frm_hdr->frame_type,pcs->ppcs->is_ref,frm_hdr->show_frame,av2cm->features.tip_frame_mode);
+'@
 function Split-ConfigClock([string]$marker,[string]$id,[string]$tail=''){
     $next="        vkcf_me_time(vkcf_pipeline_owner,$id,vkcf_config_start);`n        vkcf_config_start=vkcf_me_clock();`n"
     Update-Source $cfg $marker ($next+$tail+$marker)

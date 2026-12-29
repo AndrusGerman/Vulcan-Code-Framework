@@ -70,6 +70,45 @@ struct Session {
     Profile config[std::size(configNames)];
     Profile stage[13+std::size(filterNames)],pipeline[av2::Activity::extraCount],simd,wait,device;
     std::unique_ptr<av2::Activity> activity;
+    // Aggregate every coded picture, retain an explicitly bounded sample for
+    // POC-level comparisons. No per-frame allocations on the packing worker.
+    struct FrameSize {
+        uint64_t poc;
+        unsigned bytes,layer,qindex,type,reference,shown,tip;
+    };
+    struct RateTrace {
+        struct Layer {
+            uint64_t count=0,bytes=0,qsum=0,refs=0,refBytes=0,tip=0;
+        } layers[8]{};
+        std::mutex lock;
+        uint64_t count=0,invalid=0;
+        FrameSize rows[4096]{};
+        void record(FrameSize f){
+            std::lock_guard guard(lock);
+            if(f.layer>=std::size(layers)){++invalid;return;}
+            if(count<std::size(rows))rows[count]=f;
+            ++count;
+            auto& l=layers[f.layer];
+            ++l.count;l.bytes+=f.bytes;l.qsum+=f.qindex;
+            l.refs+=bool(f.reference);l.refBytes+=f.reference?f.bytes:0;l.tip+=bool(f.tip);
+        }
+        Json report()const{
+            Json trace={{"count",count},{"invalid",invalid},{"truncated",count>std::size(rows)}};
+            trace["layers"]=Json::array();trace["pictures"]=Json::array();
+            for(unsigned i=0;i<std::size(layers);++i){
+                const auto& l=layers[i];
+                if(l.count)trace["layers"].push_back({{"layer",i},{"count",l.count},{"bytes",l.bytes},
+                    {"qsum",l.qsum},{"references",l.refs},{"reference_bytes",l.refBytes},{"tip",l.tip}});
+            }
+            for(size_t i=0;i<count&&i<std::size(rows);++i){
+                const auto& f=rows[i];
+                trace["pictures"].push_back({{"poc",f.poc},{"bytes",f.bytes},{"layer",f.layer},{"qindex",f.qindex},
+                    {"type",f.type},{"reference",f.reference},{"shown",f.shown},{"tip",f.tip}});
+            }
+            return trace;
+        }
+    };
+    std::unique_ptr<RateTrace> rate;
     av2::FieldMutex fieldLock;
     void traceField(){
         if(activity){
@@ -167,6 +206,7 @@ struct Session {
         char measure[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_ACTIVITY",measure,2)==1&&measure[0]=='1'){
             activity=std::make_unique<av2::Activity>();
+            rate=std::make_unique<RateTrace>();
             fieldLock.trace=activity.get();
         }
         if(m>=60&&m<=64)recon=std::make_unique<av2::ReconWindow>();
@@ -209,6 +249,7 @@ struct Session {
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
         if(activity)j["activity"]=activity->report();
+        if(rate)j["rate_trace"]=rate->report();
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         for(unsigned i=0;i<9;i++)j["stages"][av2::Activity::stageName(i)]=stage[4+i].dump();
         for(unsigned i=0;i<std::size(pipeline);i++)j["stages"][av2::Activity::stageName(i+9)]=pipeline[i].dump();
@@ -993,6 +1034,11 @@ void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,
     d.first.fetch_add(first,std::memory_order_relaxed);
     d.last.fetch_add(last,std::memory_order_relaxed);
     for(unsigned i=0;i<5;i++)d.ns[i].fetch_add(ticks[i+1]-ticks[i],std::memory_order_relaxed);
+}
+void vkcf_frame_size(void* opaque,uint64_t poc,unsigned bytes,unsigned layer,unsigned qindex,
+                     unsigned type,unsigned reference,unsigned shown,unsigned tip){
+    auto s=static_cast<Session*>(opaque);
+    if(s&&s->rate)s->rate->record({poc,bytes,layer,qindex,type,reference,shown,tip});
 }
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
     if(!opaque)return;
