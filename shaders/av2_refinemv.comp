@@ -1,0 +1,54 @@
+#version 450
+// One group tests all 24 symmetric offsets for a 16x16 luma block.
+// The native SAD also covers a 2-sample halo and reads alternate rows.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint src[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uint result[];};
+layout(push_constant) uniform Params {uint base,w,h,outBase;} p;
+shared int tile[2*24*24];
+shared uint partial[96];
+
+void main(){
+    uvec2 xy=gl_WorkGroupID.xy;
+    uint id=p.outBase+xy.y*(p.w/16u)+xy.x;
+    uint lane=gl_LocalInvocationIndex;
+    if(any(equal(xy,uvec2(0)))||any(greaterThanEqual(xy+1u,gl_NumWorkGroups.xy))){
+        if(lane==0u)result[id]=0xffffffffu;
+        return;
+    }
+    uint first=(xy.y*16u-4u)*(p.w/2u)+xy.x*8u-2u;
+    for(uint k=lane;k<576;k+=128){
+        uint pos=k%288;
+        // SVT's eight-tap reference area extends three pixels to the
+        // left and top, four to the right and bottom. Replicate the
+        // missing first column and row of the 24x24 search window.
+        uint pair=src[p.base+(k/288)*(p.w*p.h/2u)+first+max(1u,pos/12)*(p.w/2u)+pos%12];
+        tile[2*k]=int((pos%12==0u?pair>>16:pair)&65535u);
+        tile[2*k+1]=int(pair>>16);
+    }
+    barrier();
+    if(lane<96u){
+        int candidate=int(lane/4u);
+        if(candidate>=12)candidate++;
+        int delta=(candidate/5-2)*24+candidate%5-2;
+        uint cost=0;
+        for(int row=0;row<10;row++){
+            int start=50+row*48+int(lane%4u);
+            for(int x=0;x<20;x+=4)
+                cost+=uint(abs(tile[start+x+delta]-tile[576+start+x-delta]));
+        }
+        partial[lane]=cost;
+    }
+    barrier();
+    if(lane==0u){
+        uint best=0xffffffffu,low=0,high=0;
+        for(uint i=0;i<24;i++){
+            uint k=4*i;
+            uint d=(partial[k]+partial[k+1]+partial[k+2]+partial[k+3])>>2;
+            if(d<best){best=d;low=i;}
+            if(d==best)high=i;
+        }
+        // Reversing the two references reverses the traversal order.
+        result[id]=(best<<10)|(high<<5)|low;
+    }
+}

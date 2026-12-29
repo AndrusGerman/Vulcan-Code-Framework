@@ -1,5 +1,6 @@
 #include "../codecs/av2/hooks.h"
 #include "../codecs/av2/gate.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <thread>
@@ -185,6 +186,61 @@ static bool mosaicTest(unsigned mode){
     ok&=!decide(2);
     SetEnvironmentVariableA("VKCF_AV2_MOSAIC",nullptr);
     SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
+    return !vkcf_me_close(s)&&ok;
+}
+static bool rmvTest(unsigned mode){
+    SetEnvironmentVariableA("VKCF_AV2_TIP","3");
+    SetEnvironmentVariableA("VKCF_AV2_RECON","1");
+    SetEnvironmentVariableA("VKCF_AV2_MOMENTS","1");
+    SetEnvironmentVariableA("VKCF_AV2_RMV",mode==1?"1":"2");
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_MOMENTS",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_RMV",nullptr);
+    if(!s)return false;
+    constexpr unsigned w=160,h=128,p=w+5,cells=w*h/256,words=1+18*cells+VKCF_MOMENT_WORDS;
+    std::array<uint8_t,w*h> data{};
+    std::array<uint32_t,2*cells> field{};
+    std::array<uint32_t,w*h/32> mv{};
+    std::array<uint16_t,p*h> src{},a{},b{};
+    std::array<uint32_t,words+1> map{};
+    bool ok=vkcf_rmv_policy(s)==mode&&vkcf_av2_field(s,data.data(),w,w,h,0,field.data(),field.size())==26;
+    auto run=[&](unsigned n){
+        vkcf_tip_extended(s,w,h,src.data(),p,a.data(),p,b.data(),p,mv.data(),1,map.data(),w/16,h/16,n);
+    };
+    map.fill(0xdeadbeef);
+    run(words-1);
+    ok&=map[words-cells]==0xdeadbeef;
+    for(int pattern=0;pattern<5;pattern++){
+        for(unsigned i=0;i<p*h;i++){
+            a[i]=pattern==0?0:pattern==1?1023:((i*2161u)^(i>>3))&1023u;
+            b[i]=pattern<2?0:pattern==2?a[i]:((i*2387u)^(i>>6))&1023u;
+        }
+        if(pattern==4)a.swap(b);
+        if(pattern==3)for(unsigned i=2*p+2;i<p*h;i++)b[i]=a[i-2*p-2];
+        run(words);
+        const auto t=map.data()+words-cells;
+        ok&=map.back()==0xdeadbeef&&t[0]==(VKCF_RMV_TAG|mode);
+        for(int y=0;y<int(h);y+=16)for(int x=0;x<int(w);x+=16){
+            if(!x&&!y)continue;
+            unsigned word=t[y/16*(w/16)+x/16];
+            if(!x||!y||x+16==w||y+16==h){ok&=word==UINT32_MAX;continue;}
+            for(unsigned rev=0;rev<2;rev++){
+                auto& u=rev?b:a;auto& v=rev?a:b;
+                unsigned best=UINT32_MAX,idx=0,k=0;
+                for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++){
+                    if(!dx&&!dy)continue;
+                    unsigned sum=0;
+                    for(int j=y-2;j<y+18;j+=2)for(int i=x-2;i<x+18;i++)
+                        sum+=std::abs(int(u[(std::max)(y-3,j+dy)*p+(std::max)(x-3,i+dx)])-
+                                      int(v[(std::max)(y-3,j-dy)*p+(std::max)(x-3,i-dx)]));
+                    if(sum/4<best){best=sum/4;idx=k;}
+                    ++k;
+                }
+                ok&=(word>>10)==best && (rev?23-((word>>5)&31):word&31)==idx;
+            }
+        }
+    }
     return !vkcf_me_close(s)&&ok;
 }
 static bool momentTest(unsigned mode){
@@ -448,6 +504,7 @@ int main(){
     if(!tplTest(1)||!tplTest(3)||!tplTest(5)||!tplTest(7)){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
+    if(!rmvTest(1)||!rmvTest(2)){std::fprintf(stderr,"GPU refineMV failed\n");return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}

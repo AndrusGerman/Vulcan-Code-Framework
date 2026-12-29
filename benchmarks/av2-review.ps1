@@ -54,6 +54,22 @@ function Assert-Av2Tx($Profile,[int]$Mode){
     }
     if(!$t.strict.calls -and !$t.matched.calls){throw 'No GPU transform recommendations consumed'}
 }
+function Assert-Av2Rmv($Profile,[int]$Mode){
+    $r=$Profile.refinemv_gpu
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2){throw 'Refinement mode mismatch'}
+    if(!$Mode){return}
+    foreach($key in 'mode','frames','tiles','errors','queries','aligned','pairs','matches','reversed','avoided'){
+        if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){
+            throw 'Invalid refinement counters'
+        }
+    }
+    if($r.frames -le 0 -or $r.frames -ne $Profile.tip_moments.frames -or $r.tiles -lt $r.frames -or
+       $r.errors -ne 0 -or $r.matches -le 0 -or $r.matches -gt $r.pairs -or
+       $r.pairs -gt $r.aligned -or $r.aligned -gt $r.queries -or $r.reversed -lt 0 -or
+       $r.reversed -gt $r.matches -or $r.avoided -ne ([int]($Mode -eq 1)*$r.matches)){
+        throw 'Refinement coverage or SAD mismatch'
+    }
+}
 function Assert-Av2Rank($Profile,[int]$Mode){
     $r=$Profile.rank_gpu
     if([int]$r.mode -ne $Mode -or $Mode -notin 0..12){throw 'Rank mode mismatch'}

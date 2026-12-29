@@ -208,9 +208,14 @@ struct Session {
         return GetEnvironmentVariableA("VKCF_AV2_MOMENTS",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
     }();
     Counter momentMaps{0},momentTiles{0};
+    const unsigned rmvMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_RMV",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
+    }();
+    Counter rmvMaps{0},rmvTiles{0},rmvQueries{0},rmvAligned{0},rmvPairs{0},rmvMatches{0},rmvReversed{0},rmvErrors{0};
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
-    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,lrPipe,tplPipe,tplWidePipe;
+    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,rmvPipe,lrPipe,tplPipe,tplWidePipe;
     const unsigned lrMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LR",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -474,6 +479,10 @@ struct Session {
         if(rdMode&&(mode==69||mode==71))j["rd_distortion"]={{"mode",rdMode},
             {"gpu_predictions",rdGpu.load()},{"empty_residuals",rdEmpty.load()},{"unused_intra",rdIntra.load()},
             {"skipped_luma_pixels",rdMode==1?rdPixels.load():0},{"checked",rdChecks.load()},{"differences",rdErrors.load()}};
+        if(rmvMode&&(mode==69||mode==71))j["refinemv_gpu"]={{"mode",rmvMode},{"frames",rmvMaps.load()},
+            {"tiles",rmvTiles.load()},{"queries",rmvQueries.load()},{"aligned",rmvAligned.load()},
+            {"pairs",rmvPairs.load()},{"matches",rmvMatches.load()},{"reversed",rmvReversed.load()},
+            {"errors",rmvErrors.load()},{"avoided",rmvMode==1?rmvMatches.load():0}};
         if(momentsMode&& (mode==69||mode==71))j["tip_moments"]={{"mode",momentsMode},
             {"frames",momentMaps.load()},{"tiles",momentTiles.load()},{"bytes",momentTiles.load()*16}};
         if((mode>=62&&mode<=64)||(momentsMode&&(mode==69||mode==71)))j["screen"]={{"queries",screened.load()},{"pixels",screenPixels.load()},
@@ -1127,6 +1136,21 @@ void vkcf_tpl_wide_count(void* opaque,unsigned starts,unsigned costs){
     if(!s||s->tplMode<7)return;
     s->tplWide+=starts;s->tplWideSad+=costs;
 }
+unsigned vkcf_rmv_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&vkcf_tip_moments(s)?s->rmvMode:0u;
+}
+void vkcf_rmv_record(void* opaque,const VkcfRmvView* v){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!v||!v->queries)return;
+    s->rmvQueries+=v->queries;
+    if(v->aligned)s->rmvAligned+=v->aligned;
+    if(v->pairs)s->rmvPairs+=v->pairs;
+    if(v->matched)s->rmvMatches+=v->matched;
+    if(v->reversed)s->rmvReversed+=v->reversed;
+    if(v->mode==2&&v->matched)s->checks+=v->matched;
+    if(v->errors){s->rmvErrors+=v->errors;s->errors+=v->errors;}
+}
 unsigned vkcf_tip_moments(void* opaque){
     auto s=static_cast<Session*>(opaque);
     return vkcf_tip_enabled(s)&&(s->reconMode&1u)&&s->tipMode!=2?s->momentsMode:0;
@@ -1155,6 +1179,12 @@ int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,uns
             ;
             s->tipPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
         }
+        if(s->rmvMode&&!s->rmvPipe){
+            static const uint32_t code[]=
+#include "av2_refinemv.inc"
+            ;
+            s->rmvPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        }
         const unsigned offset=2*s->field->plane/4, motion=offset+3*pixels/2;
         auto dst=static_cast<uint32_t*>(g.input.ptr);
         auto copy=[&](unsigned pos,const uint16_t* image,unsigned stride){
@@ -1177,6 +1207,13 @@ int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,uns
         const uint32_t args[]={offset,w,h,motion,transform,moments};
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
         cmd.dispatch(w/8,h/8,1);
+        const bool rmv=moments&&s->rmvMode&&pitch>=3&&rows>=3&&words>=VKCF_RMV_INDEX(cells)-cells;
+        if(rmv){
+            const uint32_t cfg[]={offset+pixels/2,w,h,8*blocks};
+            cmd.bindPipeline(cp,*s->rmvPipe);
+            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(cfg),cfg);
+            cmd.dispatch(pitch,rows,1);
+        }
         g.finish();
         auto scores=static_cast<const uint32_t*>(g.output.ptr);
         const bool reuse=map&&s->reconMode&&pitch==w/16&&rows==h/16&&words>=cells+1&&
@@ -1281,6 +1318,13 @@ int vkcf_tip_extended(void* opaque,unsigned w,unsigned h,const uint16_t* src,uns
                 auto target=map+1+cells;
                 std::memcpy(target,&identity,sizeof(identity));
                 std::memcpy(target+VKCF_MOMENT_WORDS,scores+4*blocks,16*blocks);
+                if(rmv){
+                    auto ranking=target+VKCF_MOMENT_WORDS+16*cells;
+                    std::memcpy(ranking,scores+8*blocks,cells*sizeof(uint32_t));
+                    // Tile zero is always invalid. Use its word as a publication marker.
+                    ranking[0]=VKCF_RMV_TAG|s->rmvMode;
+                    ++s->rmvMaps;s->rmvTiles+=(pitch-2)*(rows-2);
+                }
                 ++s->momentMaps;s->momentTiles+=blocks;
                 extra=VKCF_MOMENTS_PRESENT|(moments==2?VKCF_MOMENTS_AUDIT:0u);
             }
@@ -1408,7 +1452,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -1875,11 +1919,12 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
             unsigned extra=fused?s->scratchBytes(w,h):0,minOut=fused?av2::Gdf::outBytes:0;
+            if(s->rmvMode&&fused)minOut=std::max(minOut,33u*4*(w/16)*(h/16));
             if(s->cacheGdf())minOut=std::max(minOut,av2::Gdf::applyBytes);
             if(s->combinedCdef())minOut=std::max(minOut,(s->mode>=52?124u:44u)*(w/8)*(h/8));
             if(s->filter()){

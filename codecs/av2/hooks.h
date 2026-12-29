@@ -52,6 +52,17 @@ typedef struct VkcfMomentSource {
     unsigned stride[3];
 } VkcfMomentSource;
 #define VKCF_MOMENT_WORDS ((unsigned)(sizeof(VkcfMomentSource)/sizeof(uint32_t)))
+#define VKCF_RMV_TAG 0x524d5600u
+#define VKCF_RMV_INDEX(cells) (1u+VKCF_MOMENT_WORDS+19u*(cells))
+typedef struct VkcfRmvView {
+    VkcfMomentSource source;
+    const uint32_t* table;
+    const void* worker;
+    unsigned nx,ny,mode;
+    unsigned queries,aligned,pairs,matched,reversed,errors;
+} VkcfRmvView;
+VKCF_ME unsigned vkcf_rmv_policy(void*);
+VKCF_ME void vkcf_rmv_record(void*,const VkcfRmvView*);
 typedef struct VkcfTplPlane {
     const uint16_t* pixels;
     uint32_t stride,view;
