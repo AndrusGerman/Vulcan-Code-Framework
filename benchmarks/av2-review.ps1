@@ -1,3 +1,14 @@
+function Assert-Av2Coherence($Profile,[int]$Mode){
+    $c=$Profile.coherence
+    if($Mode -ne [int]$c.mode -or $Mode -notin 0..3){throw 'Coherence mode mismatch'}
+    if(!$Mode){return}
+    if(!$c.frames -or $c.frames -ne $Profile.open_me.frames -or $Profile.open_me.tree_differences -or
+       $c.cells32 -lt 0 -or $c.cells64 -lt 0 -or $c.cells32%16 -or $c.cells64%16 -or
+       $c.cells32+$c.cells64+64*$Profile.field.regions128 -ne 16*$Profile.open_me.regions){
+        throw 'Inconsistent GPU partition coverage'
+    }
+}
+
 # Validate one-factor controls against the actual SVT shortcut counters.
 function Assert-Av2Review($Profile,[int]$Mode){
     $r=$Profile.review

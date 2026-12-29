@@ -45,6 +45,10 @@ foreach($row in @($base)+@($prior)){
 $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
+if($runMode -match '^(.+)-cohere([1-3])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.coherence.mode -ne [int]$Matches[2]){throw 'Mismatched coherence policy'}
+}elseif($gpu.coherence.mode){throw 'Missing coherence policy'}
 if($runMode -match '^(.+)-restore([1-4])$'){
     $runMode=$Matches[1]
     if([int]$gpu.restore_filters.mode -ne [int]$Matches[2]){throw 'Mismatched filter policy'}
@@ -107,6 +111,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_COHERENCE=[int]$gpu.coherence.mode
     VKCF_AV2_REVIEW=0
     VKCF_AV2_RESTORE=[int]$gpu.restore_filters.mode
     VKCF_AV2_GATE=[int]$gpu.gate_gpu.mode
@@ -152,6 +157,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or
        [int]$p.host_timing.requested_mini_gop -ne $gop -or
+       [int]$p.coherence.mode -ne $settings.VKCF_AV2_COHERENCE -or
        [int]$p.restore_filters.mode -ne $settings.VKCF_AV2_RESTORE -or
        ($settings.VKCF_AV2_RESTORE -and !$p.restore_filters.highest) -or
        [int]$p.gate_gpu.mode -ne $settings.VKCF_AV2_GATE -or [int]$p.pools.policy -ne $settings.VKCF_AV2_POOLS -or

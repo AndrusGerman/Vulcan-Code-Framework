@@ -66,6 +66,12 @@ struct Session {
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_POOLS",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
     }();
+    const unsigned coherence=[](){
+        char b[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_COHERENCE",b,2)==1&&b[0]>='1'&&b[0]<='3'?unsigned(b[0]-'0'):0u;
+    }();
+    unsigned coherenceMode()const{return (mode==69||mode==71)?coherence:0u;}
+    uint64_t coherenceFrames=0,smallCells=0,mediumCells=0;
     const unsigned reviewMode=[](){
         char b[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_REVIEW",b,2)==1&&b[0]>='1'&&b[0]<='6'?unsigned(b[0]-'0'):0u;
@@ -362,6 +368,8 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(coherenceMode())j["coherence"]={{"mode",coherenceMode()},{"frames",coherenceFrames},
+            {"cells32",smallCells},{"cells64",mediumCells}};
         if(reviewMode&&(mode==69||mode==71)){
             auto& stats=j["review"];
             stats["mode"]=reviewMode;
@@ -1409,7 +1417,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0);
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode());
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -1547,7 +1555,16 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         s->checks+=s->open->compoundChecked-pairChecks;s->errors+=s->open->compoundErrors-pairErrors;
         s->checks+=s->open->treeChecks-prior;s->errors+=s->open->treeErrors-errors;
         if(s->route>=23){
-            s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
+            if(s->coherenceMode()){
+                uint32_t histogram[4]={};
+                for(unsigned j=0;j<cells;j++){
+                    const unsigned side=map[cells+j]&255u;
+                    ++histogram[side==128?3:side==64?2:side==32?1:0];
+                }
+                ++s->coherenceFrames;
+                s->smallCells+=histogram[1];s->mediumCells+=histogram[2];
+                s->largeRegions+=histogram[3]/64;
+            }else s->largeRegions+=std::count_if(map+cells,map+cells*2,[](uint32_t v){return (v&255)==128;})/64;
             s->cells+=cells;++s->adaptive;
             if(capacity>2*cells)map[2*cells]=0;
             *level=s->route==27?0:s->mode>=58?56:s->mode>=54?s->mode:s->combinedCdef()?39:s->mode>=31?s->mode:s->route;

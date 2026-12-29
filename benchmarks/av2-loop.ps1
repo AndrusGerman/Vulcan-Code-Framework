@@ -51,6 +51,12 @@ for($round=0;$round -lt $Rounds;$round++){
             $mode=$Matches[1]
             $reviewMode=[int]$Matches[2]
         }
+        $priorCoherence=$env:VKCF_AV2_COHERENCE
+        $coherenceMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-cohere([1-3])$'){
+            $mode=$Matches[1]
+            $coherenceMode=[int]$Matches[2]
+        }
         $priorRestore=$env:VKCF_AV2_RESTORE
         $restoreMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-restore([1-4])$'){
@@ -162,6 +168,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
             $env:VKCF_AV2_REVIEW="$reviewMode"
+            $env:VKCF_AV2_COHERENCE="$coherenceMode"
             $env:VKCF_AV2_RESTORE="$restoreMode"
             $env:VKCF_AV2_GATE="$gateMode"
             $env:VKCF_AV2_TPL="$tplMode"
@@ -194,6 +201,7 @@ for($round=0;$round -lt $Rounds;$round++){
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
             $env:VKCF_AV2_REVIEW=$priorReview
+            $env:VKCF_AV2_COHERENCE=$priorCoherence
             $env:VKCF_AV2_RESTORE=$priorRestore
             $env:VKCF_AV2_GATE=$priorGate
             $env:VKCF_AV2_TPL=$priorTpl
@@ -279,6 +287,7 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         Assert-Av2Review $p $reviewMode
+        Assert-Av2Coherence $p $coherenceMode
         $restore=$p.restore_filters
         if([int]$restore.mode -ne $restoreMode -or ($restoreMode -and
            (!$restore.highest -or $restore.highest -gt $restore.pictures -or
@@ -620,6 +629,7 @@ for($round=0;$round -lt $Rounds;$round++){
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
+            coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
             reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
             restoreMode=$restoreMode;restorePictures=[int]$restore.pictures;restoreHighest=[int]$restore.highest;
             gateMode=$gateMode;gateWarp=$gate.warp;gatePairs=$gate.pairs;gatePixels=$gate.pixels;

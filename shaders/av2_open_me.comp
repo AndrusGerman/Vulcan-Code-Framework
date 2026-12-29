@@ -4,7 +4,7 @@
 layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Src { uint src[]; };
 layout(set=0,binding=1,std430) buffer Out { uint outData[]; };
-layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree;} p;
+layout(push_constant) uniform PC {uint base,w,h,plane,slots,refs,tree,coherence;} p;
 shared uint winner;
 shared uint sad8[10*64];
 
@@ -34,6 +34,7 @@ ivec2 candidate(ivec2 center,uint k){return k==0?ivec2(0):center+offsetXY(k-1,3)
 shared uint coverage[4];
 shared uint tileCost[4],tileMv[4],children[4],worst[4];
 shared uint wants128,spatial[4],guidance[4];
+shared uint preferredRef[4],prefer32[4];
 // Sample 16x16 regularly spaced pixels in each 64x64 region. Compare the
 // best motion SAD with a DC predictor and two directional extrapolations
 // from PA samples. This is a ranking estimate, never a reconstructed cost.
@@ -94,6 +95,7 @@ void makeTree(){
     if(i<4){
         children[i]=0;worst[i]=0;coverage[i]=0;
         spatial[i]=0;guidance[i]=0;
+        preferredRef[i]=0;prefer32[i]=0;
         tileCost[i]=0xffffffffu;tileMv[i]=0;
     }
     if(i==0)wants128=1;
@@ -110,6 +112,7 @@ void makeTree(){
             if(c==0 && (outData[rec]&0xfffffu)<cost){
                 cost=outData[rec]&0xfffffu;
                 mv=outData[rec]>>20;
+                preferredRef[q]=r;
             }
         }
         if(p.tree==3||p.tree>=11){
@@ -143,7 +146,17 @@ void makeTree(){
         }
         atomicAdd(children[q],err);
         atomicMax(worst[q],err);
-        if(c==0){tileCost[q]=cost;tileMv[q]=mv;}
+        if(c==0){
+            tileCost[q]=cost;tileMv[q]=mv;
+            // Four independent 32x32 predictions must save more than a
+            // fixed allowance and 1/16 of the cost of the parent block.
+            if(p.coherence>=3u){
+                uvec4 sub=uvec4(0xfffffu);
+                for(uint r=0;r<p.refs;r++)for(uint k=0;k<4;k++)
+                    sub[k]=min(sub[k],outData[addr+85*r+1+k]&0xfffffu);
+                if(cost>sub.x+sub.y+sub.z+sub.w+512u+cost/16u)prefer32[q]=1;
+            }
+        }
     }
     barrier();
     if(i<4){
@@ -151,7 +164,11 @@ void makeTree(){
         uint slack=p.tree==1?1536:3072;
         if(p.tree==3||p.tree>=11){
             uint best=tileCost[i];
-            if(best>14336 || best>children[i]+3584 || worst[i]>1920)atomicAnd(wants128,0u);
+            // Low independent costs do not imply a common translation.
+            if(best>14336 || best>children[i]+3584 || worst[i]>1920 ||
+               (p.coherence!=0u && tileMv[i]!=tileMv[0]) ||
+               (p.coherence>=2u && preferredRef[i]!=preferredRef[0]) || prefer32[i]!=0u)
+                atomicAnd(wants128,0u);
             if(best<=16384 && best<=children[i]+4096 && worst[i]<=2048){
                 uint flags=(best<=6144 || 4*best<=3*spatial[i])?1u:0u;
                 if(best<=4096 && worst[i]<=640 && tileMv[i]==0)flags=3u;
@@ -187,7 +204,7 @@ void makeTree(){
         size=wants128!=0?128:(split||worst[q]>2048?32:64);
         if(err>2048 && p.tree==1)size=16;
         if(p.tree==3||p.tree>=11){
-            size=wants128!=0?128:(worst[q]>2560 || tileCost[q]>children[q]+6144?32:64);
+            size=wants128!=0?128:(prefer32[q]!=0u || worst[q]>2560 || tileCost[q]>children[q]+6144?32:64);
             size|=guidance[q]|(votes<<10);
         }
     }

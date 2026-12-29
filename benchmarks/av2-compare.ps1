@@ -113,14 +113,21 @@ $cases=foreach($directory in $Directories){
             if(($review -and ($Mode -ne "$withoutReview-review$review" -or
                $row.reviewCalls -ne ($p.review.calls -join ','))) -or
                (!$review -and $withoutReview -ne $Mode)){throw "Invalid review label $base"}
-            $withoutRestore=$withoutReview -replace '-restore[1-4]$',''
+            $withoutCoherence=$withoutReview -replace '-cohere[1-3]$',''
+            $coherence=[int]$row.coherenceMode
+            Assert-Av2Coherence $p $coherence
+            if(($coherence -and ($withoutReview -ne "$withoutCoherence-cohere$coherence" -or
+                [long]$row.cells32 -ne $p.coherence.cells32 -or [long]$row.cells64 -ne $p.coherence.cells64 -or
+                [long]$row.regions128 -ne $p.field.regions128)) -or
+               (!$coherence -and $withoutCoherence -ne $withoutReview)){throw "Invalid motion coherence label $base"}
+            $withoutRestore=$withoutCoherence -replace '-restore[1-4]$',''
             $policy=[int]$row.restoreMode
             $filter=$p.restore_filters
             if($policy -notin 0,1,2,3,4 -or $policy -ne [int]$filter.mode -or
-               ($policy -and ($withoutReview -ne "$withoutRestore-restore$policy" -or !$filter.highest -or
+               ($policy -and ($withoutCoherence -ne "$withoutRestore-restore$policy" -or !$filter.highest -or
                 $filter.pictures -lt $filter.highest -or ($policy -ne 4 -and $filter.pictures -ne $filter.highest) -or
                 [int]$row.restorePictures -ne $filter.pictures -or [int]$row.restoreHighest -ne $filter.highest)) -or
-               (!$policy -and $withoutRestore -ne $withoutReview)){throw "Invalid filter policy $base"}
+               (!$policy -and $withoutRestore -ne $withoutCoherence)){throw "Invalid filter policy $base"}
             $withoutGate=$withoutRestore -replace '-gate[1-4]$',''
             $gate=[int]$row.gateMode
             $g=$p.gate_gpu

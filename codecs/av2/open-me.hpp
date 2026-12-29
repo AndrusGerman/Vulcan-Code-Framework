@@ -198,21 +198,31 @@ struct OpenMe {
         return cost;
     }
     void auditTree(const MotionTable& table,const uint32_t* out,unsigned w,unsigned h,
-                   unsigned tree,const VkcfMePlane& pic){
+                   unsigned tree,const VkcfMePlane& pic,unsigned coherence=0){
         unsigned pitch=(w+15)/16,rows=(h+15)/16;
         for(unsigned y=0;y<rows;y+=8)for(unsigned x=0;x<pitch;x+=8){
             uint32_t expected[64];
             bool merge=true;
-            uint32_t mv=0;
+            uint32_t mv=0,ref=0;
             std::fill_n(expected,64,16u);
             for(unsigned q=0;q<4;q++){
                 auto block=table.block(x/4+q%2,y/4+q/2);
                 if(!block){merge=false;continue;}
-                uint32_t err[16],best=UINT32_MAX,bestMv=0,sum=0,peak=0;
+                uint32_t err[16],best=UINT32_MAX,bestMv=0,bestRef=0,sum=0,peak=0;
                 for(unsigned r=0;r<table.refs;r++)if(MotionTable::cost(block[r*85])<best){
-                    best=MotionTable::cost(block[r*85]);bestMv=MotionTable::vectorBits(block[r*85]);
+                    best=MotionTable::cost(block[r*85]);bestMv=MotionTable::vectorBits(block[r*85]);bestRef=r;
                 }
-                if(!q)mv=bestMv;
+                if(!q){mv=bestMv;ref=bestRef;}
+                bool prefer32=false;
+                if(coherence>=3){
+                    unsigned split=0;
+                    for(unsigned i=1;i<=4;i++){
+                        unsigned cost=UINT32_MAX;
+                        for(unsigned r=0;r<table.refs;r++)cost=std::min(cost,MotionTable::cost(block[r*85+i]));
+                        split+=cost;
+                    }
+                    prefer32=split<best && best-split>512+best/16;
+                }
                 for(unsigned k=0;k<16;k++){
                     err[k]=UINT32_MAX;
                     for(unsigned r=0;r<table.refs;r++)err[k]=std::min(err[k],MotionTable::cost(block[r*85+5+k]));
@@ -220,7 +230,8 @@ struct OpenMe {
                 }
                 uint32_t guide=0;
                 if(tree==3){
-                    merge&=best<=14336&&best<=sum+3584&&peak<=1920;
+                    merge&=best<=14336&&best<=sum+3584&&peak<=1920&&
+                           (!coherence||bestMv==mv)&&(coherence<2||bestRef==ref)&&!prefer32;
                     if(best<=16384&&best<=sum+4096&&peak<=2048){
                         unsigned spatial=spatialCost(pic,x*16+(q%2)*64,y*16+(q/2)*64);
                         unsigned mask=3,flags=best<=6144||best*4<=spatial*3?1:0;
@@ -232,7 +243,7 @@ struct OpenMe {
                 }else merge&=best<=11264&&best<=sum+1536&&peak<=1536&&bestMv==mv;
                 for(unsigned k=0;k<16;k++){
                     unsigned idx=(q/2*4+mortonX(k>>1))*8+q%2*4+mortonX(k);
-                    expected[idx]=tree==3?(guide|(peak>2560||best>sum+6144?32u:64u)):
+                    expected[idx]=tree==3?(guide|(prefer32||peak>2560||best>sum+6144?32u:64u)):
                         err[k]>2048?16:best>sum+2800||peak>2048?32:64;
                 }
             }
@@ -370,7 +381,7 @@ struct OpenMe {
         }
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -411,7 +422,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree;} pc{offset/4,w,h,size/4,slots,table.refs,0};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence};
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::OpenME);
@@ -463,7 +474,7 @@ struct OpenMe {
         std::memcpy(table.words.data(),g.output.ptr,table.words.size()*4);
         if(check){
             audit(table,planes,int(w),int(h));
-            if(tree)auditTree(table,decisions,w,h,tree,planes[0]);
+            if(tree)auditTree(table,decisions,w,h,tree,planes[0],coherence);
             if(probe)auditPrecision(table,planes,proposals,w,h,vectors);
             else if(angular)auditDirections(planes[0],proposals,w,h);
             else if(proposals)auditPairs(table,planes,proposals,w,h);

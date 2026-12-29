@@ -632,3 +632,22 @@ Una ronda de tipHD96 (1920×1088, 96 imágenes, preset 5, LP 0, CRF 132, políti
 | Las cinco | 16,829 | −1,36 % | 1,132 | 1,547 |
 
 La sustitución del árbol inicial fue la intervención individual con mayor diferencia de calidad. Cambiar las cinco decisiones recuperó 0,820 puntos frente a los 0,724 de esa intervención. Sus efectos no son aditivos. Pasaron las 13 pruebas de CTest y la comprobación de sincronización del filtro temporal.
+
+## 2.75. Coherencia espacial de los árboles PD0
+
+La opción VKCF_AV2_COHERENCE en dual y dual-flujo conserva el algoritmo base con 0. El sufijo -cohere1 exige el mismo vector en las cuatro regiones de 64 para unirlas en 128. Con -cohere2 también exige la misma referencia. Con -cohere3 se priorizan cuatro bloques de 32 si la reducción SAD supera 512 más un dieciseisavo del coste de 64. Los costes están ya en el shader. Se mantienen los envíos y las lecturas de resultados. Las cifras de regiones describen predicciones previas a la decisión final de SVT.
+
+Pasaron las 14 pruebas, el control de sincronización en av2_coherence_test y la validación de SPIR-V. Se contrastaron 8160 registros de movimiento y 900 entradas del árbol frente a C++ con dos referencias, bordes parciales y cambio de dirección. Una alteración de la cobertura se rechazó. El vídeo con la opción desactivada y el control CPU conservaron los hashes de 2.74.
+
+Prueba tipHD96 de 1920×1088 a 10 bits, 96 fotogramas, LP 0, POOLS 3, preset 5, CRF 132, TPL 7. Cada grupo tiene un control SIMD independiente. Se registró el VMAF tras el mapeo de tonos a 1080p. Los ocho archivos se decodificaron con 96 imágenes, 10 bits, 9/16/9, rango limitado y MDCV correcto. Una pasada por perfil.
+
+| Serie | Coherencia | Presupuesto | CPU s | Híbrido s | Velocidad | Tamaño | Pérdida VMAF | Uniones de 128 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 275 parcial | 0 | 1 | 28,063 | 16,041 | 1,749× | +2,37 % | 1,952 | 5718 |
+| 275 parcial | 1 | 1 | 28,063 | 16,263 | 1,726× | +1,98 % | 1,82 | 388 |
+| 275 parcial | 2 | 1 | 28,063 | 19,757 | 1,420× | +2,04 % | 1,83 | 336 |
+| 275b | 3 | 1 | 25,165 | 20,055 | 1,255× | +2,96 % | 1,735 | 319 |
+| 275b | 3 | 5 | 25,165 | 16,647 | 1,512× | +3,80 % | 1,541 | 319 |
+| 275b | 3 | 0 | 25,165 | 16,807 | 1,497× | +6,55 % | 0,977 | 319 |
+
+El primer grupo se interrumpió con 3838 MiB disponibles de los 3900 MiB de compromiso mínimos. Se conservaron los archivos y la marca de serie incompleta. El segundo grupo se ejecutó íntegro con su propia CPU. La alternativa de mayor calidad todavía excede el objetivo de tamaño. Las cifras son diagnósticas y no acreditan la meta de 4K.
