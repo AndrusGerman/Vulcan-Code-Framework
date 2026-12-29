@@ -1907,3 +1907,60 @@ En 95 imágenes inter, final7 cerró 2 931 de 11 606 nodos consultados, con un �
 La ruta stop9 añadió el 4,28 % de bytes y perdió 0,542 puntos VMAF frente a SIMD. Final7 añadió el 4,36 % y perdió 0,553 puntos. VMAF evalúa una copia convertida a SDR 1080p. AVM verificó los 96 fotogramas de ambos archivos híbridos con 10 bits, CICP 9/16/9, rango limitado y el MDCV esperado, sin errores. El vídeo CPU conserva la huella de 3.01 y stop9 la de 3.10.
 
 **Se conserva stop9 como referencia.** La prueba no demuestra una mejora sostenida del doble. Faltan 6,63 s en la mejor ruta para alcanzar los 35,95 s requeridos, además de repeticiones y pasadas de 60 s o más en distintas escenas. La regla nueva queda como opción experimental y Shang-Chi sigue sin convertirse.
+
+## 3.13 · Consistencia del movimiento afín y reutilización de WARP_DELTA
+
+La selección de modelos de movimiento recibe dos políticas experimentales tras `-rank17-contest5-angle1-key3`. `-stop11` usa la regla conservadora y `-stop13` la amplia. `-stop12` y `-stop14` auditan sus propuestas sobre la trayectoria sin stop, con un control obligatorio. Las reglas no están activadas por defecto.
+
+En el mismo grupo de trabajo de la búsqueda Vulkan, cada invocación evalúa una referencia y un cuadrante de 32 × 32. El shader separa los 16 vectores de 8 × 8 en dos grupos alternos tipo tablero de ajedrez. Ambas muestras están centradas en el mismo punto. Para cada componente de desplazamiento y dirección calcula la suma normal y la suma alterna de las proyecciones. La diferencia entre sus normas al cuadrado equivale a cuatro veces el producto escalar de las pendientes de ambas muestras. La implementación C++ de auditoría forma las dos muestras por separado. Se reutilizan el mismo mapa de siete referencias, el mismo envío y la misma lectura de stop9.
+
+Se conserva la protección de stop9 ante una pendiente marcada y coherente. La regla adicional compara la concordancia de ambas muestras con la energía centrada y limita la mejora que consiguen las subdivisiones. La versión conservadora exige un SAD principal de hasta 32 768 y una mejora de los hijos de hasta la mitad del SAD más 128. La amplia admite hasta 49 152 y tres cuartos más 256. Se mantiene la primera alternativa viable de la clase. El umbral de distorsión de luma ya medido en las referencias reconstruidas es 64 por píxel para stop11 y 512 para stop13. El criterio sobre los originales es heurístico.
+
+La sección `warp_motion` del perfil detallado desglosa las predicciones simples complejas en seis grupos disjuntos. El banco coteja el número de pruebas, rechazos y píxeles con el total anterior. Para WARP_NEWMV con WARP_DELTA se recuerdan hasta ocho varianzas por clase y bloque en la primera evaluación rápida. La coincidencia requiere los mismos parámetros de deformación, vector de 64 bits, referencia y filtro. Se excluyen modos con otras herramientas, búsquedas de filtro, croma y predicciones compuestas. El cálculo de tasa sigue en SVT. Si sobrevive un candidato, se generan los píxeles que necesitarán las etapas posteriores. En auditoría se mide de nuevo cada predicción repetida y se compara su varianza. Los campos de rechazos y píxeles de la caché en auditoría son oportunidades, no ahorros efectivos.
+
+El módulo SPIR-V de 125 832 bytes extraído del código generado pasó `spirv-val` con Vulkan 1.1. Los ensayos de C++ incluyeron un límite exacto de SAD, una decisión exclusiva de la política amplia y una pendiente con ruido. Con SwiftShader y validación de sincronización se cotejaron 90 regiones sintéticas por política. Las pruebas del banco rechazaron 376 perfiles de parada incoherentes.
+
+### Resultados de la muestra detallada de 16 fotogramas
+
+Clip 3840 × 2160 HDR10 de tip96, LP 3, CRF 132, preset 5, CDEF directo, SwiftShader y validación de sincronización. Las medidas de tiempo en esta tabla corresponden a la predicción dentro de la fase rápida, acumuladas entre trabajadores. No representan el tiempo de conversión.
+
+| Familia de predicción simple | Consultas en auditoría | Rechazos rápidos | Predicción acumulada |
+| --- | ---: | ---: | ---: |
+| WARPMV de la pila | 75 641 | 69 733 | 356,53 ms |
+| WARPMV con diferencia de vector | 22 223 | 20 109 | 95,59 ms |
+| WARP_CAUSAL | 22 546 | 16 507 | 172,28 ms |
+| WARP_DELTA | 214 643 | 177 863 | 1 009,83 ms |
+| WARP_EXTEND | 18 954 | 15 397 | 111,44 ms |
+| Otros | 0 | 0 | 0 ms |
+
+La auditoría stop14 conservó los 297 054 bytes de la referencia sin stop, con idéntica huella y contadores de trabajo. Comprobó 122 400 cuadrantes sin discrepancias. De las 27 982 predicciones que el filtro heurístico habría omitido, 606 ganaron la decisión local (2,17 %). La caché de varianza se evaluó por separado sobre ese recorrido. En sus 98 138 coincidencias, SVT obtuvo exactamente el mismo valor. La auditoría no demuestra que toda poda de candidatos sea exacta.
+
+En stop13 la caché encontró 93 501 coincidencias en 199 173 consultas. Se evitaron 76 162 predicciones y 217 316 352 píxeles, el 39,48 % de los píxeles de WARP_DELTA evaluados en ese recorrido. Incluyendo predicción, distorsión y decisión, WARP_DELTA acumuló 659,27 ms frente a 1 065,73 ms en la auditoría. Los supervivientes regenerados se contabilizan en decisión. La diferencia del 38,14 % incluye el cambio de candidatos y la instrumentación de la auditoría. No aísla el efecto de la caché. En el total de PD1 los tiempos de los trabajadores fueron 18,75 s en modo activo y 17,51 s en auditoría.
+
+| Medida | stop9 | stop13 |
+| --- | ---: | ---: |
+| Descartes por la política de movimiento | 29 899 | 37 679 |
+| Predicciones simples complejas evaluadas | 335 358 | 326 280 |
+| Evaluaciones rápidas de PD1 inter | 2 100 492 | 2 094 633 |
+| Evaluaciones finales de PD1 inter | 56 631 | 56 622 |
+| Bytes de vídeo | 297 607 | 298 599 |
+| VMAF SDR 1080p | 97,888 | 97,898 |
+| PSNR 4K | 50,701 dB | 50,704 dB |
+
+En la RTX 5070 Laptop se repitió stop13 con el mismo resultado y los mismos contadores de reutilización. La prueba física completó 420 de 420 lotes, 360 envíos de mapas CDEF, 8 selecciones conjuntas y un máximo de 16,80 ms por lote. El SHA-256 del vídeo en ambos dispositivos fue `F36B23B04BF2313FE656F05369004D1D21C0FBEE009E66649164514A6E36E474`. AVM verificó 16 imágenes sin errores, CICP 9/16/9, rango limitado, 10 bits y MDCV de origen.
+
+### Prueba en la RTX con 96 fotogramas
+
+Se descartaron dos series incompletas. En `loop313-96` no había RAM suficiente para iniciar CPU tras 155 s. En `loop313-48` la escena tip48 no activó los momentos de TIP. El banco interrumpió la comparación antes de probar stop13. No se mezclaron controles de distintas series. Con memoria suficiente se ejecutó `loop313b-96`, una ronda con tip96 3840 × 2160, CRF 132, preset 5, LP 0, API de fotogramas, GOP normal y CDEF por bandas. Se mantuvo el plan de energía. El tiempo incluye inicialización y excluye la espera previa por memoria.
+
+| Ruta | Tiempo | fps | Ventaja en fps | Bytes | VMAF SDR 1080p | PSNR 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 100,256 s | 0,958 | — | 1 047 909 | 97,226 | 53,035 dB |
+| Vulkan stop9 | 54,928 s | 1,748 | +82,52 % | 1 092 716 | 96,684 | 52,425 dB |
+| Vulkan stop13 | 52,516 s | 1,828 | +90,91 % | 1 092 824 | 96,675 | 52,428 dB |
+
+Stop13 consiguió un 4,59 % más de fps que stop9 en esta ronda y redujo el tiempo frente a CPU en un 47,62 %. La nueva ruta produjo un 4,29 % más de bytes y perdió 0,551 puntos VMAF respecto de CPU. VMAF se evalúa en SDR 1080p tras mapeo tonal. AVM decodificó ambas salidas híbridas con 96 fotogramas, sin errores y con el rango limitado, 10 bits, CICP 9/16/9 y el MDCV esperado. Los controles CPU y stop9 conservaron las huellas históricas.
+
+Stop13 encontró 125 477 coincidencias en 243 010 consultas de la caché local, con 96 558 predicciones omitidas y 314 811 456 píxeles ahorrados. Los descartes de la regla afín sobre la máscara de Vulkan pasaron de 20 594 a 26 378. La selección de modos estuvo activa 29,88 s frente a 30,41 s en stop9. El tiempo GPU medido aumentó de 2,14 a 2,50 s y el tiempo de espera de envíos de 2,94 a 3,36 s. El uso global de la RTX fue del 5,04 % de media y 39 % máximo con stop13, frente al 3,45 % y 39 % con stop9. Ambas rondaron los 515 MiB máximos de memoria de la tarjeta según el muestreo.
+
+**Resultado experimental.** En el control CPU, 125 de 132 muestras de GPU fueron válidas y marcaron 0 %. El mínimo de RAM libre fue de 1 468 MiB, con tiempos de CPU muy variables entre sesiones (71,91 s en 3.12). La ruta híbrida tardó 2,39 s más que la mitad del tiempo de CPU. Ninguna de las dos completó 60 s de codificación y faltan repeticiones en distintas escenas. Se mantiene stop13 como candidato experimental. La siguiente comparación debe aislar la caché de varianza de las decisiones de poda y comprobar que la caché por sí sola conserva la salida bit a bit. Shang-Chi sigue pendiente.

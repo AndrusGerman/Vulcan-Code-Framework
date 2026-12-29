@@ -328,6 +328,8 @@ int norm2(ivec2 v){return v.x*v.x+v.y*v.y;}
 shared uint planar[28];
 uint translationOnly(uint start,uint rec,uint q,bool broad){
     ivec2 sum=ivec2(0),sx=ivec2(0),sy=ivec2(0);
+    ivec2 altX=ivec2(0),altY=ivec2(0);
+    bool crossCheck=(p.txMode&1048576u)!=0u;
     int energy=0;
     uint sad=0u;
     for(uint k=0u;k<16u;k++){
@@ -336,6 +338,10 @@ uint translationOnly(uint start,uint rec,uint q,bool broad){
         ivec2 xy=2*morton(k)-ivec2(3);
         energy+=norm2(mv);
         sum+=mv;sx+=xy.x*mv;sy+=xy.y*mv;
+        if(crossCheck){
+            int signXY=((k^(k>>1u))&1u)==0u?1:-1;
+            altX+=signXY*xy.x*mv;altY+=signXY*xy.y*mv;
+        }
         sad+=word&0xfffffu;
     }
     uint parent=outData[rec+1u+q]&0xfffffu;
@@ -350,6 +356,16 @@ uint translationOnly(uint start,uint rec,uint q,bool broad){
     // of the 8x8 searches, and to win in all four 16x16 subregions.
     if(explained>512 && 2*explained>total)return 0u;
     if(parent<=4096u && parent-sad<=1024u)return 1u;
+    if(crossCheck){
+        // Difference of squared norms gives four times the dot product
+        // of the two interleaved, centered 8x8 motion fields.
+        int sharedSlope=explained-norm2(altX)-norm2(altY);
+        bool wide=(p.txMode&2097152u)!=0u;
+        bool unstable=sharedSlope<=(wide?256:64) || sharedSlope*(wide?4:8)<=total;
+        bool bounded=wide?(parent-sad)*4u<=3u*parent+1024u:
+                           parent<=32768u && (parent-sad)*2u<=parent+256u;
+        if(unstable && bounded)return 1u;
+    }
     for(uint r=0u;r<p.refs;r++){
         uint other=start+85u*r;
         if(other==rec || (outData[other+1u+q]&0xfffffu)*8u+512u>=7u*sad)continue;

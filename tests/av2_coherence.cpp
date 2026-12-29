@@ -45,6 +45,22 @@ int main(){
             OpenMe::translationMask(rec,8,true,true) ||
             (OpenMe::translationMask(rec,2,true)&0x01010101u))return 79;
     }
+    {
+        // Boundary on child SAD, a wider-only decision, then a coherent
+        // gradient that both policies must protect even with noisy samples.
+        uint32_t rec[85]{};
+        for(unsigned q=0;q<4;q++){
+            rec[1+q]=q==1?32256u:q==2?32257u:32000u;
+            for(unsigned k=0;k<16;k++){
+                int x=int(OpenMe::mortonX(k)),y=int(OpenMe::mortonX(k>>1));
+                int dx=q==3?2*x-3+(((x+y)&1)?3:-3):0;
+                rec[21+16*q+k]=1000u|((unsigned(dx)&63u)<<20);
+            }
+        }
+        if(OpenMe::translationMask(rec,1,true,true)!=0 ||
+           OpenMe::translationMask(rec,1,true,true,12)!=0x101u ||
+           OpenMe::translationMask(rec,1,true,true,14)!=0x10101u)return 83;
+    }
     constexpr unsigned w=392,h=140,pitch=404,cols=(w+15)/16,cells=cols*((h+15)/16);
     compute::Search gpu(true,OpenMe::inBytes(w,h),OpenMe::outBytes(w,h));
     OpenMe me(gpu);
@@ -267,14 +283,14 @@ int main(){
         if(!supported||OpenMe::finishMask(nullptr,7,true))return 82;
         std::printf("Final policy=%u tiles=%u supported=%u\n",policy,nt,supported);
     }
-    for(unsigned policy:{6u,8u,10u}){
+    for(unsigned policy:{6u,8u,10u,12u,14u}){
         std::fill(out.begin(),out.end(),~0u);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
                  false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,policy);
         unsigned nonzero=0;
         for(unsigned y=0;y<ty;++y)for(unsigned x=0;x<tx;++x){
             const unsigned packed=out[tc+12*nt+y*tx+x];
-            const auto expected=OpenMe::translationMask(tm.block(x,y),7,policy>=8,policy==10);
+            const auto expected=OpenMe::translationMask(tm.block(x,y),7,policy>=8,policy>=10,policy>=12?policy:0u);
             if(packed!=expected || (packed&0x80808080u))return 76;
             nonzero+=packed!=0;
         }

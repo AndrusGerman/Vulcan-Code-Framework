@@ -149,7 +149,7 @@ struct Session {
     unsigned poolRefs[4]{};
     struct Pool { unsigned count=0; uint64_t commit=0,resident=0; };
     Pool pool[11]{};
-    CandidateProfile fast[2][2][32];
+    CandidateProfile fast[2][2][38];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
     int mode,route;
@@ -435,7 +435,7 @@ struct Session {
     const unsigned stopMode=[](){
         char v[3]{};
         const auto n=GetEnvironmentVariableA("VKCF_AV2_STOP",v,3);
-        if(n==2&&v[0]=='1'&&v[1]=='0')return 10u;
+        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='4')return 10u+unsigned(v[1]-'0');
         return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned stopPolicy()const{return rank()==17&&!tx()&&contest()==5&&!early()?stopMode:0u;}
@@ -447,6 +447,7 @@ struct Session {
     unsigned finishKernel()const{return finishPolicy()>4?finishPolicy()-4:finishPolicy();}
     struct FinalLayer {Counter eligible{0},votes{0},removed{0},changed{0},ns{0};} finalLayers[8]{};
     uint64_t finalChecked=0,finalErrors=0;
+    Counter warpQueries{0},warpHits{0},warpRejected{0},warpAvoided{0},reuseErrors{0};
     struct StopClass {
         Counter blocks{0},trials{0},excluded{0},rejected{0},better{0},missed{0},ns{0};
     } stopClasses[3]{};
@@ -718,6 +719,9 @@ struct Session {
             auto& t=j["stop_gpu"];
             t={{"mode",stopPolicy()},{"frames",contestFrames},{"quadrants",4*contestTiles},
                {"checked",stopChecked},{"errors",stopErrors}};
+            if(stopPolicy()>=11)t["reuse"]={{"queries",warpQueries.load()},{"matches",warpHits.load()},
+                {"checked",(stopPolicy()&1u)?0ull:warpHits.load()},{"errors",reuseErrors.load()},
+                {"rejected",warpRejected.load()},{"pixels",warpAvoided.load()}};
             for(auto& l:stopClasses)t["classes"].push_back({{"blocks",l.blocks.load()},
                 {"trials",l.trials.load()},{"excluded",l.excluded.load()},{"rejected",l.rejected.load()},
                 {"better",l.better.load()},{"missed",l.missed.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
@@ -871,6 +875,9 @@ struct Session {
             const char* pairs[]={"skip","refinemv","other_motion","deferred_opfl","fractional","integer","rank_proposed"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<7;g++)
                 j["compound_motion"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][pairs[g]]=fast[p][i][g+25].dump();
+            const char* warpKinds[]={"stack","stack_mvd","causal","delta","extend","other"};
+            for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<6;g++)
+                j["warp_motion"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][warpKinds[g]]=fast[p][i][g+32].dump();
             const char* kinds[]={"tools","other_ref","unaligned","zero","integer","half_axis","half_diag",
                                  "quarter","eighth","anchor_match","within_one","tip","bawp","interintra",
                                  "warped_or_other","refinemv","skip","other_mode","filter_search"};
@@ -1070,6 +1077,14 @@ void vkcf_screen_check(void* opaque,unsigned error){
     auto s=static_cast<Session*>(opaque);
     ++s->checks;++s->screenChecks;
     if(error){++s->screenErrors;++s->errors;}
+}
+void vkcf_warp_reuse(void* opaque,unsigned queries,unsigned hits,unsigned rejected,unsigned errors,unsigned area){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||s->stopPolicy()<11)return;
+    if(hits>queries||rejected>hits||!area||area>65536u||errors>hits){++s->errors;return;}
+    s->warpQueries+=queries;s->warpHits+=hits;s->warpRejected+=rejected;
+    s->warpAvoided+=uint64_t(rejected)*area;
+    if(errors){s->reuseErrors+=errors;s->errors+=errors;}
 }
 void vkcf_screen_result(void* opaque,unsigned pixels,unsigned rejected){
     auto s=static_cast<Session*>(opaque);
@@ -1976,7 +1991,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                     unsigned bad=0;
                     if(s->stopPolicy()>=5){
                         for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
-                            const unsigned expected=av2::OpenMe::translationMask(table->block(x,y),n,s->stopPolicy()>=7,s->stopPolicy()>=9);
+                            const unsigned expected=av2::OpenMe::translationMask(table->block(x,y),n,s->stopPolicy()>=7,s->stopPolicy()>=9,s->stopPolicy()>=11?s->stopPolicy():0u);
                             const unsigned diff=map[12*tiles+y*nx+x]^expected;
                             for(unsigned k=0;k<4;++k)bad+=((diff>>(8*k))&255u)!=0;
                         }
@@ -2253,7 +2268,7 @@ void vkcf_av2_open_release(void* opaque,const void* key){
 }
 int vkcf_av2_md_enabled(void* opaque){return opaque&&static_cast<Session*>(opaque)->detailed;}
 void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned group,const uint64_t* totals){
-    if(!opaque||group>=32||!totals)return;
+    if(!opaque||group>=38||!totals)return;
     auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
     for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
 }

@@ -64,7 +64,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorDirect=$env:VKCF_AV2_CDEF_DIRECT
         $direct=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[579](?:-final[1357])?)?)-direct1$'){
+        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop(?:[57]|9(?:-final[1357])?|1[13]))?)-direct1$'){
             $mode=$Matches[1]
             $direct=1
         }
@@ -76,7 +76,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         $priorStop=$env:VKCF_AV2_STOP
         $stopMode=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13])-stop([1-9]|10)$'){
+        if($mode -match '^(.+-rank17-contest5-angle1-key[13])-stop([1-9]|1[0-4])$'){
             $mode=$Matches[1]
             $stopMode=[int]$Matches[2]
         }

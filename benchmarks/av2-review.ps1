@@ -242,7 +242,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|10)|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
     }
 }
@@ -409,7 +409,7 @@ function Assert-Av2Final($Profile,[ValidateRange(0,8)][int]$Mode){
     }
     if(!$votes){throw 'No final refinement opportunity'}
 }
-function Assert-Av2Stop($Profile,[ValidateRange(0,10)][int]$Mode){
+function Assert-Av2Stop($Profile,[ValidateRange(0,14)][int]$Mode){
     $s=$Profile.stop_gpu
     if(!$Mode){
         if($null -ne $s){throw 'Unexpected shortlist stop profile'}
@@ -441,6 +441,19 @@ function Assert-Av2Stop($Profile,[ValidateRange(0,10)][int]$Mode){
     if($Mode -ge 5 -and ($s.classes[0].trials -or $Profile.seed_gpu)){
         throw 'Affine policy mixed with intra or seed'
     }
+    if($Mode -ge 11){
+        $r=$s.reuse
+        foreach($key in 'queries','matches','checked','errors','rejected','pixels'){
+            if(($r.$key -isnot [int] -and $r.$key -isnot [long]) -or $r.$key -lt 0){
+                throw "Missing warp reuse counter $key"
+            }
+        }
+        if($r.matches -gt $r.queries -or $r.checked -ne [int]($Mode%2 -eq 0)*$r.matches -or
+           $r.errors -or $r.rejected -gt $r.matches -or $r.pixels -lt 16L*$r.rejected -or
+           $r.pixels -gt 65536L*$r.rejected -or $r.pixels%16){
+            throw 'Invalid warp reuse coverage'
+        }
+    }elseif($null -ne $s.reuse){throw 'Unexpected warp reuse'}
     if(!$total){throw 'No shortlist stop opportunities'}
 }
 function Assert-Av2Direct($Profile,[ValidateRange(0,1)][int]$Mode,[switch]$ExpectFallback){

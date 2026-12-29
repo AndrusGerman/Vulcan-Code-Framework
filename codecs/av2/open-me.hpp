@@ -188,7 +188,7 @@ struct OpenMe {
         }
         return votes;
     }
-    static unsigned translationMask(const uint32_t* block,unsigned refs,bool broad,bool rival=false){
+    static unsigned translationMask(const uint32_t* block,unsigned refs,bool broad,bool rival=false,unsigned check=0){
         if(!block||refs>7)return 0;
         unsigned mask=0;
         for(unsigned q=0;q<4;++q)for(unsigned r=0;r<refs;++r){
@@ -221,6 +221,24 @@ struct OpenMe {
             bool accept=base<=(broad?24576:12288)&&(base-sad)*(broad?4:8)<=base+256&&modest;
             if(!accept && rival && base<=49152 && (fit<=512||fit*2<=total)){
                 accept=base<=4096 && base-sad<=1024;
+                if(check){
+                    // Form the two samples independently of the shader's
+                    // alternating sum. Each grid has a zero spatial mean.
+                    int shared=0;
+                    for(const auto& axis:v){
+                        int dx[2]{},dy[2]{};
+                        for(unsigned k=0;k<16;++k){
+                            int x=int(mortonX(k)),y=int(mortonX(k>>1));
+                            dx[(x+y)&1]+=(2*x-3)*axis[k];
+                            dy[(x+y)&1]+=(2*y-3)*axis[k];
+                        }
+                        shared+=4*(dx[0]*dx[1]+dy[0]*dy[1]);
+                    }
+                    const bool wide=check>=13;
+                    const bool bounded=wide?4*(base-sad)<=3*base+1024:
+                        base<=32768&&2*(base-sad)<=base+256;
+                    accept|=bounded&&(shared<=(wide?256:64)||shared*(wide?4:8)<=total);
+                }
                 for(unsigned i=0;i<refs&&!accept;++i){
                     const auto* other=block+i*85;
                     if(i==r || 8*int(MotionTable::cost(other[1+q]))+512>=7*sad)continue;
@@ -768,7 +786,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?(stopMode>=5?32768u:16384u):0u)|(stopMode>=7?65536u:0u)|(stopMode>=9?131072u:0u)|(finishMode?262144u:0u)|(finishMode>=3?524288u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?(stopMode>=5?32768u:16384u):0u)|(stopMode>=7?65536u:0u)|(stopMode>=9?131072u:0u)|(finishMode?262144u:0u)|(finishMode>=3?524288u:0u)|(stopMode>=11?1048576u:0u)|(stopMode>=13?2097152u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);

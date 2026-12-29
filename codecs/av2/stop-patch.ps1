@@ -88,7 +88,7 @@ Update-Source $path '            const bool rejected=fast_loop_core(cand_bf, pcs
                     ++sc->trials;
                     // Keep the first viable candidate in each class. A
                     // measured survivor must also have a small luma error.
-                    if(tot_processed_cand && stop_dist<=(uint64_t)gate_area*(stop->policy>=7?64u:16u) &&
+                    if(tot_processed_cand && stop_dist<=(uint64_t)gate_area*(stop->policy>=13?512u:stop->policy>=7?64u:16u) &&
                        ctx->mds0_best_cost_per_class[gate_class]!=UINT64_MAX){
                         ++sc->excluded;
                         if(stop->policy&1u)continue;

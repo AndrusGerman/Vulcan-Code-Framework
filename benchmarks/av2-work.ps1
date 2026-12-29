@@ -60,6 +60,27 @@ foreach($file in @($Baseline)+$Candidates){
         finalists=Get-WorkCount $rd finalists}
     if($entry.warpedRejected -gt $entry.warped -or $entry.warped -gt $entry.tested -or
        $entry.warpedPixels -gt $entry.pixels){throw 'Invalid motion counts'}
+    if($p.warp_motion -or $policy -ge 11){
+        $families=$p.warp_motion.pd1.inter_picture
+        $stats=[ordered]@{}
+        foreach($key in 'stack','stack_mvd','causal','delta','extend','other'){
+            $part=$families.$key
+            if(!$part -or $part.pruned -gt $part.tested){throw "Invalid warp family $key"}
+            foreach($field in 'prediction_ms','distortion_ms','decision_ms','pruned_ms'){
+                $val=$part.$field
+                if($val -isnot [ValueType] -or $val -is [bool] -or ![double]::IsFinite($val) -or $val -lt 0){
+                    throw "Invalid warp family time $key/$field"
+                }
+            }
+            $stats[$key]=$part
+        }
+        foreach($field in 'tested','pixels','pruned'){
+            if((Get-WorkCount $stats.Values $field) -ne (Get-WorkCount @($complex) $field)){
+                throw "Incomplete warp counts $field"
+            }
+        }
+        $entry.warpFamilies=$stats
+    }
     if($policy -ge 5){
         $entry.excluded=Get-WorkCount $p.stop_gpu.classes excluded
         if($audit -and !$Final){

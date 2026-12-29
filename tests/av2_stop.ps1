@@ -11,16 +11,19 @@ function New-StopTrace([int]$mode){
     if($mode -ge 5){
         foreach($k in @($r.classes[0].Keys)){$r.classes[0][$k]=0}
     }
+    if($mode -ge 11){
+        $r.reuse=@{queries=10;matches=6;checked=6*[int]$audit;errors=0;rejected=5;pixels=1280}
+    }
     @{open_me=@{frames=3};contest_gpu=@{mode=5;frames=3;tiles=6120};rank_gpu=@{mode=17;tiles=6120};stop_gpu=$r}
 }
 Assert-Av2Stop @{} 0
 $count=0
 Assert-Av2LoopInputs @('test','test-stop10','test-stop9','test-stop9-direct1') '1' '1' '1'
-foreach($mode in 'test-stop10','test-stop9-direct1'){
+foreach($mode in 'test-stop10','test-stop12','test-stop14','test-stop9-direct1','test-stop11-direct1','test-stop13-direct1'){
     try{Assert-Av2LoopInputs @($mode) '1' '1' '1'}catch{continue}
     throw "Required peer missing for $mode"
 }
-foreach($mode in 1..10){
+foreach($mode in 1..14){
     Assert-Av2Stop (New-StopTrace $mode) $mode
     if($mode -ge 5){
         $fake=New-StopTrace $mode
@@ -66,6 +69,26 @@ foreach($mode in 1..10){
         try{Assert-Av2Stop $p $policy}catch{$caught=$true}
         if(!$caught){throw "Accepted invalid shortlist trace for $mode/$case"}
         ++$count
+    }
+}
+foreach($mode in 11..14){
+    foreach($case in 'missing','empty','excess','checks','mismatch','exclusion','area','fraction','small','type'){
+        $p=New-StopTrace $mode
+        $r=$p.stop_gpu.reuse
+        switch($case){
+            missing {$p.stop_gpu.Remove('reuse')}
+            empty {$r.Remove('pixels')}
+            excess {$r.queries=1}
+            checks {$r.checked++}
+            mismatch {$r.errors++}
+            exclusion {$r.rejected=7}
+            area {$r.pixels=1000000}
+            fraction {$r.pixels++}
+            small {$r.pixels=16}
+            type {$r.matches='6'}
+        }
+        try{Assert-Av2Stop $p $mode}catch{$count++;continue}
+        throw "Invalid reuse accepted $mode/$case"
     }
 }
 "Rejected $count inconsistent stop profiles"
