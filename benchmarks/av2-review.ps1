@@ -260,7 +260,7 @@ function Assert-Av2Angle($Profile,[ValidateRange(0,4)][int]$Mode){
     }
     if(!$total){throw 'Unused angular shortcut'}
 }
-function Assert-Av2Stop($Profile,[ValidateRange(0,4)][int]$Mode){
+function Assert-Av2Stop($Profile,[ValidateRange(0,8)][int]$Mode){
     $s=$Profile.stop_gpu
     if(!$Mode){
         if($null -ne $s){throw 'Unexpected shortlist stop profile'}
@@ -288,6 +288,9 @@ function Assert-Av2Stop($Profile,[ValidateRange(0,4)][int]$Mode){
            $l.missed+$l.rejected -gt $l.excluded -or (!$l.excluded -and $ms) -or
            ($Mode%2 -and ($ms -or $l.rejected -or $l.better -or $l.missed))){throw 'Invalid stop outcome'}
         $total+=$l.excluded
+    }
+    if($Mode -ge 5 -and ($s.classes[0].trials -or $Profile.seed_gpu)){
+        throw 'Affine policy mixed with intra or seed'
     }
     if(!$total){throw 'No shortlist stop opportunities'}
 }

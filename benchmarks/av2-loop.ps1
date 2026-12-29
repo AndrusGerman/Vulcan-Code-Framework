@@ -59,13 +59,13 @@ for($round=0;$round -lt $Rounds;$round++){
         $mode=$label
         $priorDirect=$env:VKCF_AV2_CDEF_DIRECT
         $direct=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13])-direct1$'){
+        if($mode -match '^(.+-rank17-contest5-angle1-key[13](?:-stop[57])?)-direct1$'){
             $mode=$Matches[1]
             $direct=1
         }
         $priorStop=$env:VKCF_AV2_STOP
         $stopMode=0
-        if($mode -match '^(.+-rank17-contest5-angle1-key[13])-stop([1-4])$'){
+        if($mode -match '^(.+-rank17-contest5-angle1-key[13])-stop([1-8])$'){
             $mode=$Matches[1]
             $stopMode=[int]$Matches[2]
         }
@@ -840,7 +840,7 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop[24]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
+    if($row.mode -match '^(.+)-(?:(?:tx|dip)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop[2468]|direct1|seed[246]|early[24]|contest(?:[2468]|10))$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or

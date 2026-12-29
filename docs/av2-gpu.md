@@ -1620,3 +1620,49 @@ De 98 preparaciones, 86 realizaron pruebas de croma, 79 con vistas directas y si
 La RTX registró 144 y 147 muestras, con medias del 7,51 % y 8,48 %, máximos del 40 % y 52 % y picos de 506 MiB en las dos rutas. La suma de intervalos de GPU pasó de 5010 a 5476 ms. El muestreo del dispositivo durante CPU cubrió un 38,80 %. Los mínimos de RAM libre fueron 556, 3730 y 3377 MiB. La presión de memoria fue mayor en CPU y su tiempo creció respecto a la versión anterior. El incremento sobre SIMD no puede atribuirse solo a la optimización de CDEF.
 
 En los dos clips juntos, 258,138 s en CPU y 137,533 s en híbrido directo equivalen a 1,877×. Es una comparación de una ronda por escena en orden fijo. Ningún perfil supera el requisito de 2× reproducible en ambas escenas. Shang-Chi permanece pendiente. El siguiente trabajo se centra en el coste de las predicciones de la segunda etapa de selección de modos en los bloques inter.
+
+## 3.06 · Selección de movimiento afín en la segunda etapa de decisión
+
+Se extendió la pasada de movimiento de Vulkan para estimar, por referencia, si compensa evaluar una deformación. En cada región de 64 × 64, 28 invocaciones procesan hasta siete referencias en cuatro cuadrantes. Cada una lee los 16 vectores de los bloques de 8 × 8 de un cuadrante de 32 × 32. El shader calcula cuánta variación explica un modelo afín después de quitar el desplazamiento medio y cuánto mejora el error al subdividir. Si la señal afín es débil y la división gana poco, propone limitar las deformaciones de esa referencia. La decisión se basa en originales y es aproximada.
+
+El resultado ocupa un bit por referencia y cuadrante. Se reutiliza el espacio del mapa de terminación anticipada. No se añade otro envío a Vulkan. La selección requiere acuerdo en todos los cuadrantes del bloque y un candidato superviviente de la misma clase con error de luma bajo. Se protegen el primer candidato, las predicciones compuestas, los bloques sin pérdidas, los bordes parciales y los modos de copia interna. El filtro no afecta a candidatos intra.
+
+| Opción de sesión VKCF_AV2_STOP | Selección | Uso |
+| --- | --- | --- |
+| 5 | Conservadora | Descarte activo |
+| 6 | Conservadora | Auditoría sin descartar |
+| 7 | Amplia | Descarte activo |
+| 8 | Amplia | Auditoría sin descartar |
+
+Las políticas nuevas reemplazan la terminación anticipada anterior mientras están activas. Se usan tras `-rank17-contest5-angle1-key3` con `-stop5` o `-stop7`. Ambos modos activos pueden añadir `-direct1`. El banco exige el control de la misma ronda para contrastar cada auditoría y cada ejecución de CDEF directo. La ruta base sigue disponible sin los sufijos.
+
+### Validación de los cálculos
+
+El cálculo independiente de C++ utiliza diferencias por parejas en lugar de la identidad de varianza que usa el shader. Las dos variantes coincidieron en las 90 regiones sintéticas, incluidas 18 de borde. Las pruebas de integridad rechazaron 192 perfiles de terminación inconsistentes y descartes intra indebidos. El shader pasó la validación SPIR-V para Vulkan 1.1.
+
+En la prueba de 642 × 362 con SwiftShader y CDEF a cargo de SVT, las dos auditorías comprobaron 3960 cuadrantes cada una. La regla conservadora habría omitido 20 candidatos y ningún ganador local. La amplia habría omitido 126 candidatos y un ganador local. Control, auditorías y modos activos generaron el mismo archivo. Un ganador local puede formar parte de una partición que el codificador termina descartando.
+
+### Muestra 4K de 16 fotogramas
+
+En la auditoría amplia, 122 400 cuadrantes coincidieron con C++. Se propuso omitir 18 139 candidatos. SVT rechazó 14 068 de ellos por distorsión, 1451 mejoraron el coste de su clase y 420 acabaron ganando la decisión local. Los trabajadores dedicaron 64,72 ms en conjunto a los candidatos señalados. La auditoría conservó la salida de control y todos los recuentos de trabajo.
+
+| Medida de PD1 en imágenes inter | Control | Opción 7 |
+| --- | ---: | ---: |
+| Candidatos evaluados | 2 110 606 | 2 081 553 |
+| Predicciones con deformación u otros modos complejos | 354 007 | 334 351 |
+| Píxeles evaluados en estos modos | 1 001 838 336 | 984 168 704 |
+| Bloques evaluados | 49 607 | 49 425 |
+| Finalistas | 56 335 | 56 226 |
+| Bytes de vídeo | 297 054 | 298 859 |
+
+La opción 7 omitió directamente 25 710 candidatos en la selección de 16 imágenes. Al cambiar decisiones cambian también los bloques y candidatos posteriores. El descenso neto en predicciones complejas fue del 5,55 %, pero el de píxeles en esas predicciones fue solo del 1,76 %. La reducción total de candidatos fue del 1,38 %. Los contadores de ganadores perdidos solo se miden en las auditorías.
+
+SwiftShader y la RTX, tanto con CDEF directo como con copias, coincidieron en el archivo de la opción 7. En la RTX se validaron 420 lotes por ruta, con 360 envíos de mapa CDEF, ocho búsquedas conjuntas y máximos de 1 136 640 bytes de subida y 184 320 de lectura por envío. Los máximos de tiempo GPU fueron 13,09 y 13,91 ms. La salida directa pasó la decodificación AVM de los 16 fotogramas con BT.2020, PQ, rango limitado, 10 bits y MDCV. El equipo permaneció en Silent.
+
+### Calidad y límites de la medición
+
+En la muestra con LP 3, preset 5 y CRF 132, la versión anterior obtuvo 97,9758 VMAF y 50,7062 dB de PSNR. La opción 7 con CDEF directo obtuvo 97,9111 VMAF y 50,7078 dB. El tamaño aumentó un 0,608 %. VMAF se midió en 1080p tras mapear a SDR y PSNR en 4K. Esta comparación aislada usa el control híbrido y no certifica el objetivo frente a CPU SIMD.
+
+En loop306-96, la CPU SIMD con LP 0 completó las 96 imágenes en 104,531 s y generó el mismo archivo que en 3.05. El banco interrumpió la ronda antes de la primera prueba Vulkan. Tras 190 s de espera quedaban 4745 MiB de margen de memoria comprometida y 7488 MiB de RAM libre, frente a los 7700 y 7100 MiB previstos. La serie se conserva como incompleta. La RTX estaba libre después y no se encontró ningún proceso de conversión activo. La restricción fue la memoria del sistema. No se utiliza ese tiempo de CPU para calcular un cociente con otra ronda.
+
+Para reproducir el análisis, `tests/av2_cdef_isolation.ps1 -AffineAudit` compara el control y las cuatro políticas sobre el controlador Vulkan de software indicado por el usuario. `benchmarks/av2-work.ps1` con perfiles detallados permite separar la cantidad de candidatos señalados del cambio real de bloques, predicciones, píxeles y finalistas. Las opciones siguen desactivadas por defecto.

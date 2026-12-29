@@ -322,6 +322,29 @@ void directions(uvec2 tile,uint dest){
 // disagreement between vectors alone is weak evidence for a warp.
 shared uint fitVote[7];
 int norm2(ivec2 v){return v.x*v.x+v.y*v.y;}
+// One lane per reference and 32x32 quadrant. Compare the 16 translations
+// of 8x8 children against a least-squares affine field. The energy bound
+// alone cannot protect occlusions, so also cap the gain from splitting.
+shared uint planar[28];
+uint translationOnly(uint rec,uint q,bool broad){
+    ivec2 sum=ivec2(0),sx=ivec2(0),sy=ivec2(0);
+    int energy=0;
+    uint sad=0u;
+    for(uint k=0u;k<16u;k++){
+        uint word=outData[rec+21u+16u*q+k];
+        ivec2 mv=ivec2(bitfieldExtract(int(word),20,6),bitfieldExtract(int(word),26,6));
+        ivec2 xy=2*morton(k)-ivec2(3);
+        energy+=norm2(mv);
+        sum+=mv;sx+=xy.x*mv;sy+=xy.y*mv;
+        sad+=word&0xfffffu;
+    }
+    uint parent=outData[rec+1u+q]&0xfffffu;
+    if(sad>parent || parent>(broad?24576u:12288u))return 0u;
+    if((parent-sad)*(broad?4u:8u)>parent+256u)return 0u;
+    int total=5*(16*energy-norm2(sum));
+    int explained=norm2(sx)+norm2(sy);
+    return uint(explained<=(broad?512:128) || explained*(broad?3:6)<=total);
+}
 uint lowAffineGain(uint pos,bool rapid){
     ivec2 mean=ivec2(0),sx=ivec2(0),sy=ivec2(0);
     int energy=0;
@@ -544,6 +567,10 @@ void stopEstimate(ivec2 tile,uint start,uint dest){
 void probeSubpel(ivec2 tile,uint start,uint dest){
     if((p.txMode&16384u)!=0u)stopEstimate(tile,start,dest);
     uint lane=gl_LocalInvocationIndex;
+    if((p.txMode&32768u)!=0u && lane<28u){
+        uint refId=lane%7u;
+        planar[lane]=refId<p.refs?translationOnly(start+85u*refId,lane/7u,(p.txMode&65536u)!=0u):0u;
+    }
     if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u) && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if((p.txMode&256u)!=0u)contest(tile,start,dest);
     if(lane<63)phaseSad[lane]=0;
@@ -585,6 +612,11 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
                 early|=(weakRefs[q]>>8)<<(8u*q);
             }
             outData[dest+10u*tiles+1u]=warp;
+            if((p.txMode&32768u)!=0u){
+                uint mask=0u;
+                for(uint i=0u;i<28u;i++)mask|=planar[i]<<(i+i/7u);
+                outData[dest+12u*tiles+1u]=mask;
+            }
             if((p.txMode&4096u)!=0u)outData[dest+11u*tiles+1u]=early;
         }
         uint mask=0,minimum=65535;
@@ -688,7 +720,7 @@ void makePairs(){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
             if((p.txMode&4096u)!=0u&&!blend)outData[dest+11u*stride+1u]=0u;
-            if((p.txMode&16384u)!=0u&&!blend)outData[dest+12u*stride+1u]=0u;
+            if((p.txMode&(16384u|32768u))!=0u&&!blend)outData[dest+12u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
         }

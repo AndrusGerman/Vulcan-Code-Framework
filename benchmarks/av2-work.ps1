@@ -37,16 +37,30 @@ foreach($file in @($Baseline)+$Candidates){
     Assert-Av2Stop $p $policy
     $seed=[int]$p.seed_gpu.mode
     Assert-Av2Seed $p $seed
-    $audit=($policy -in 2,4) -or ($seed -in 2,4,6)
+    $audit=($policy -in 2,4,6,8) -or ($seed -in 2,4,6)
     $hash=(Get-FileHash -LiteralPath $path).Hash
     $fast=$p.shortlist.pd1.inter_picture.psobject.Properties.Value
     $rd=$p.decisions.pd1.inter_picture.psobject.Properties.Value
+    $complex=$p.single_motion.pd1.inter_picture.warped_or_other
     $entry=[ordered]@{video=$path;bytes=(Get-Item -LiteralPath $path).Length;stopMode=$policy;seedMode=$seed
         pd0=[long]$p.pd0.calls;replaced=[long]$p.field.pd0_replaced
         tested=Get-WorkCount $fast tested
         pixels=Get-WorkCount $fast pixels
+        warped=Get-WorkCount @($complex) tested
+        warpedPixels=Get-WorkCount @($complex) pixels
+        warpedRejected=Get-WorkCount @($complex) pruned
         blocks=Get-WorkCount $rd blocks
         finalists=Get-WorkCount $rd finalists}
+    if($entry.warpedRejected -gt $entry.warped -or $entry.warped -gt $entry.tested -or
+       $entry.warpedPixels -gt $entry.pixels){throw 'Invalid motion counts'}
+    if($policy -ge 5){
+        $entry.excluded=Get-WorkCount $p.stop_gpu.classes excluded
+        if($audit){
+            $entry.missed=Get-WorkCount $p.stop_gpu.classes missed
+            $entry.rejected=Get-WorkCount $p.stop_gpu.classes rejected
+            $entry.excludedWorkerMs=($p.stop_gpu.classes|Measure-Object excluded_worker_ms -Sum).Sum
+        }
+    }
     if(!$control){
         if($policy -or $seed){throw 'Select a baseline with seed and stop disabled'}
         $control=$entry
@@ -54,7 +68,7 @@ foreach($file in @($Baseline)+$Candidates){
     }
     if($audit -and $reference -ne $hash){throw 'Audit changed the bitstream'}
     if($entry.pd0+$entry.replaced -ne $control.pd0+$control.replaced){throw 'Different PD0 coverage'}
-    foreach($k in 'tested','pixels','blocks','finalists','bytes','pd0','replaced'){
+    foreach($k in 'tested','pixels','warped','warpedPixels','warpedRejected','blocks','finalists','bytes','pd0','replaced'){
         $entry["delta_$k"]=$entry[$k]-$control[$k]
         if($audit -and $entry["delta_$k"]){throw "Audit changed $k"}
     }

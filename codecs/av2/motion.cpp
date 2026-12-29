@@ -378,7 +378,7 @@ struct Session {
     uint64_t seedRoots=0,seedChecked=0,seedErrors=0;
     const unsigned stopMode=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_STOP",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_STOP",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
     }();
     unsigned stopPolicy()const{return rank()==17&&!tx()&&contest()==5&&!early()?stopMode:0u;}
     struct StopClass {
@@ -1846,7 +1846,13 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                 }
                 if(s->stopPolicy()&&!(s->stopPolicy()&1u)){
                     unsigned bad=0;
-                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
+                    if(s->stopPolicy()>=5){
+                        for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
+                            const unsigned expected=av2::OpenMe::translationMask(table->block(x,y),n,s->stopPolicy()>=7);
+                            const unsigned diff=map[12*tiles+y*nx+x]^expected;
+                            for(unsigned k=0;k<4;++k)bad+=((diff>>(8*k))&255u)!=0;
+                        }
+                    }else for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
                         const unsigned packed=(map[12*tiles+y*nx+x]>>(8*q))&255u;
                         bad+=packed!=av2::OpenMe::stopVote(*table,planes,w,h,x,y,q);
                     }

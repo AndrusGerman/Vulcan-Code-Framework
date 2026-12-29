@@ -17,6 +17,7 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$ExpectFallback,
       [switch]$SeedAudit,
       [switch]$StopAudit,
+      [switch]$AffineAudit,
       [switch]$AngleAudit,
       [switch]$WarpAudit)
 $ErrorActionPreference='Stop'
@@ -25,6 +26,7 @@ $transfer=if($StreamBands){2}else{[int][bool]$Stage}
 if($StreamBands -and !$FusedBatch){throw 'Streamed CDEF requires a fused batch'}
 if($Compact -and !$FusedBatch){throw 'Compact CDEF requires a fused batch'}
 if(([int][bool]$MotionAudit+[int][bool]$WarpAudit+[int][bool]$AngleAudit+[int][bool]$KeyAudit+[int][bool]$EarlyAudit+[int][bool]$StopAudit+[int][bool]$SeedAudit+[int][bool]$DirectAudit) -gt 1){throw 'Select one motion audit at a time'}
+if($AffineAudit){$StopAudit=$true}
 if($ExpectFallback -and !$DirectAudit){throw 'Fallback check needs direct audit'}
 if($DirectAudit -and !$StreamBands){throw 'Direct audit needs streamed CDEF'}
 $icd=(Resolve-Path -LiteralPath $Driver).Path
@@ -82,7 +84,7 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($DirectAudit){0,1}elseif($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
+    $runs=if($AffineAudit){0,6,8,5,7}elseif($DirectAudit){0,1}elseif($SeedAudit){0,2,4,6,1,3,5}elseif($AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit){0,2,4,1,3}elseif($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,18,13,15,17}else{3,2,1,0}
     foreach($run in $runs){
         $case=if($DirectAudit){0}elseif($MotionAudit -or $WarpAudit -or $AngleAudit -or $KeyAudit -or $EarlyAudit -or $StopAudit -or $SeedAudit){3}else{$run}
         if($StopAudit){$env:VKCF_AV2_STOP="$run"}

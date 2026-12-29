@@ -8,12 +8,22 @@ function New-StopTrace([int]$mode){
              @{blocks=2;trials=12;excluded=6;rejected=4*[int]$audit;better=[int]$audit
                missed=[int]$audit;excluded_worker_ms=2.7*[int]$audit}
          })}
+    if($mode -ge 5){
+        foreach($k in @($r.classes[0].Keys)){$r.classes[0][$k]=0}
+    }
     @{open_me=@{frames=3};contest_gpu=@{mode=5;frames=3;tiles=6120};rank_gpu=@{mode=17;tiles=6120};stop_gpu=$r}
 }
 Assert-Av2Stop @{} 0
 $count=0
-foreach($mode in 1..4){
+foreach($mode in 1..8){
     Assert-Av2Stop (New-StopTrace $mode) $mode
+    if($mode -ge 5){
+        $fake=New-StopTrace $mode
+        $fake.stop_gpu.classes[0]=$fake.stop_gpu.classes[1]
+        $caught=$false
+        try{Assert-Av2Stop $fake $mode}catch{$caught=$true}
+        if(!$caught){throw 'Affine stop should never discard intra predictions'}
+    }
     foreach($case in 'mode','coverage','check','errors','rank','tx','tiles','classes','tooMany',
                      'exclude','unused','overlap','missing','disable','miss','time','negative','badTime',
                      'contest','early','audit','badType','missOverlap','unreported'){

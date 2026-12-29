@@ -5,6 +5,24 @@
 int main(){
     using namespace vkcf;
     using av2::OpenMe;
+    {
+        // A constant displacement, a horizontal slope and a vertical
+        // slope must be distinguishable even with identical SADs.
+        uint32_t words[85*7]{};
+        for(unsigned r=0;r<7;r++)for(unsigned q=0;q<4;q++){
+            auto rec=words+85*r;
+            rec[1+q]=r==3?20000:r==4?1248:r==5?3000:r==6?50:1024;
+            for(unsigned i=0;i<16;i++){
+                const int x=r==1?2*int(OpenMe::mortonX(i))-3:-19;
+                const int y=r==2?2*int(OpenMe::mortonX(i>>1))-3:15;
+                const unsigned sad=r==3?1250:64;
+                rec[21+16*q+i]=sad|((unsigned(x)&63u)<<20)|(unsigned(y)<<26);
+            }
+        }
+        if(OpenMe::translationMask(nullptr,7,true)!=0 ||
+           OpenMe::translationMask(words,7,false)!=0x01010101u ||
+           OpenMe::translationMask(words,7,true)!=0x19191919u)return 78;
+    }
     constexpr unsigned w=392,h=140,pitch=404,cols=(w+15)/16,cells=cols*((h+15)/16);
     compute::Search gpu(true,OpenMe::inBytes(w,h),OpenMe::outBytes(w,h));
     OpenMe me(gpu);
@@ -212,6 +230,20 @@ int main(){
         }
         if(!suggested)return 37;
         std::printf("warp policy=%u supported=%u\n",policy,suggested);
+    }
+    for(unsigned policy:{6u,8u}){
+        std::fill(out.begin(),out.end(),~0u);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,17,0,nullptr,nullptr,5,1,0,policy);
+        unsigned nonzero=0;
+        for(unsigned y=0;y<ty;++y)for(unsigned x=0;x<tx;++x){
+            const unsigned packed=out[tc+12*nt+y*tx+x];
+            const auto expected=OpenMe::translationMask(tm.block(x,y),7,policy==8);
+            if(packed!=expected || (packed&0x80808080u))return 76;
+            nonzero+=packed!=0;
+        }
+        if(!nonzero)return 77;
+        std::printf("Affine policy=%u tiles=%u supported=%u\n",policy,nt,nonzero);
     }
     for(unsigned pass=0;pass<2;pass++){
         if(pass)std::swap(refs[1],refs[7]);

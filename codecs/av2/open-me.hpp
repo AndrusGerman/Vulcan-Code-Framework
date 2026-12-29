@@ -156,6 +156,39 @@ struct OpenMe {
         }
         return bits;
     }
+    static unsigned translationMask(const uint32_t* block,unsigned refs,bool broad){
+        if(!block)return 0;
+        unsigned mask=0;
+        for(unsigned q=0;q<4;++q)for(unsigned r=0;r<refs;++r){
+            const auto* rec=block+85*r;
+            int v[2][16]{},sad=0;
+            for(unsigned k=0;k<16;++k){
+                const auto word=rec[21+16*q+k];
+                const auto vec=MotionTable::vectorBits(word);
+                v[0][k]=int16_t(vec);
+                v[1][k]=int16_t(vec>>16);
+                sad+=int(MotionTable::cost(word));
+            }
+            const int base=int(MotionTable::cost(rec[q+1]));
+            if(base>(broad?24576:12288)||sad>base||(base-sad)*(broad?4:8)>base+256)continue;
+            // Independently sum pairwise squared differences for centered energy.
+            int total=0,fit=0;
+            for(const auto& axis:v){
+                int dx=0,dy=0;
+                for(unsigned i=0;i<16;++i){
+                    dx+=axis[i]*(int(2*mortonX(i))-3);
+                    dy+=axis[i]*(int(2*mortonX(i>>1))-3);
+                    for(unsigned j=0;j<i;++j){
+                        const int d=axis[i]-axis[j];
+                        total+=5*d*d;
+                    }
+                }
+                fit+=dx*dx+dy*dy;
+            }
+            if(fit<=(broad?512:128)||fit*(broad?3:6)<=total)mask|=1u<<(8*q+r);
+        }
+        return mask;
+    }
     static unsigned weakMask(const uint32_t* block,unsigned refs,bool broad){
         if(!block)return 0;
         unsigned word=0;
@@ -689,7 +722,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?16384u:0u)};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)|(contestMode>=7?512u:0u)|(contestMode>=9?1024u:0u)|(angleMode&&contestMode?2048u:0u)|(earlyMode?4096u:0u)|(earlyMode>=3?8192u:0u)|((stopMode||seedMode)?(stopMode>=5?32768u:16384u):0u)|(stopMode>=7?65536u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);

@@ -19,6 +19,22 @@ static void vkcf_stop_bounds(const PictureParentControlSet* p,const ModeDecision
     if(!p->vkcf_map || !tiles || cells<=14*tiles || p->vkcf_capacity<2*cells ||
        w<16 || h<16 || x+w>p->enhanced_pic->width || y+h>p->enhanced_pic->height ||
        x+w>64*nx || y+h>64*ny || !ctx->hbd_md || ctx->shut_fast_rate)return;
+    if(mode>=5){
+        // Each bit stands for a reference whose 8x8 field gives little
+        // support for affine motion throughout every touched quadrant.
+        if(ctx->num_total_refs_md<1 || ctx->num_total_refs_md>7)return;
+        unsigned mask=127u;
+        for(unsigned j=y/32;j<=(y+h-1)/32 && mask;j++)for(unsigned i=x/32;i<=(x+w-1)/32;i++){
+            const unsigned q=(i&1)+2*(j&1);
+            mask&=p->vkcf_map[12*tiles+(j/2)*nx+i/2]>>(8*q);
+        }
+        if(!mask)return;
+        trace->policy=mode;
+        trace->temporal=0;
+        trace->ceiling=mask;
+        memset(trace->classes,0,sizeof(trace->classes));
+        return;
+    }
     unsigned ceiling=0,temporal=1;
     for(unsigned j=y/32;j<=(y+h-1)/32;j++)for(unsigned i=x/32;i<=(x+w-1)/32;i++){
         unsigned q=(i&1)+2*(j&1);
@@ -61,7 +77,26 @@ Update-Source $path '    uint64_t gate_translation=UINT64_MAX;' @'
 '@
 Update-Source $path '            const bool rejected=fast_loop_core(cand_bf, pcs, ctx, input_pic, loc, measure?samples:NULL);' @'
             uint64_t stop_start=0;
-            if(sc && cand_idx<512 && !cand->mbmi.use_intrabc[0] &&
+            if(sc && stop->policy>=5 && cand_idx<512){
+                const MB_MODE_INFO* m=&cand->mbmi;
+                const unsigned ref=(unsigned)m->ref_frame[0];
+                if(ref<7 && ref<(unsigned)ctx->num_total_refs_md && (stop->ceiling&(1u<<ref)) &&
+                   m->ref_frame[1]==NONE_FRAME && is_inter_mode(m->mode) && !m->skip_mode &&
+                   !m->use_intrabc[0] && !m->bawp_flag[0] && !m->refinemv_flag &&
+                   !is_tip_ref_frame(ref) && (m->mode==WARPMV ||
+                   (m->motion_mode!=SIMPLE_TRANSLATION && m->motion_mode!=INTERINTRA))){
+                    ++sc->trials;
+                    // Keep the first viable candidate in each class. A
+                    // measured survivor must also have a small luma error.
+                    if(tot_processed_cand && stop_dist<=(uint64_t)gate_area*(stop->policy>=7?64u:16u) &&
+                       ctx->mds0_best_cost_per_class[gate_class]!=UINT64_MAX){
+                        ++sc->excluded;
+                        if(stop->policy&1u)continue;
+                        sc->tags[cand_idx/32]|=1u<<(cand_idx%32);
+                        stop_start=vkcf_me_clock();
+                    }
+                }
+            }else if(sc && stop->policy<=4 && cand_idx<512 && !cand->mbmi.use_intrabc[0] &&
                (gate_class==CAND_CLASS_0 || (is_inter_mode(cand->mbmi.mode) && !cand->mbmi.skip_mode &&
                  !is_tip_ref_frame(cand->mbmi.ref_frame[0])))){
                 ++sc->trials;
