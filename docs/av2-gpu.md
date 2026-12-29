@@ -651,3 +651,9 @@ Prueba tipHD96 de 1920×1088 a 10 bits, 96 fotogramas, LP 0, POOLS 3, preset 5, 
 | 275b | 3 | 0 | 25,165 | 16,807 | 1,497× | +6,55 % | 0,977 | 319 |
 
 El primer grupo se interrumpió con 3838 MiB disponibles de los 3900 MiB de compromiso mínimos. Se conservaron los archivos y la marca de serie incompleta. El segundo grupo se ejecutó íntegro con su propia CPU. La alternativa de mayor calidad todavía excede el objetivo de tamaño. Las cifras son diagnósticas y no acreditan la meta de 4K.
+
+## 2.76. Espera por memoria antes de cada medición
+
+El parámetro opcional -MemoryWaitSeconds permite esperar hasta 3600 segundos a que se cumplan ambos umbrales. Por defecto la espera es cero. Se registra admissionMs antes de iniciar telemetría y se mantienen la comprobación final de memoria y las exclusiones de series incompletas. El control negativo con un umbral imposible de 1 TiB se detuvo sin iniciar el codificador con dos plazos, 0 y 2 segundos. Las esperas registradas fueron 0 y 2002 ms.
+
+En loop276 se usó el mismo clip reducido con 40 s de plazo y 4300 MiB de compromiso libre mínimo. Pasaron la comprobación temporal y la decodificación HDR10 de los tres archivos. Los tiempos previos fueron 10, 1 y 0 ms. El control CPU tardó 21,312 s. Con cohere1 sin ajuste de presupuesto se midieron 15,227 s, 1,400×, +5,75 % de tamaño y −1,151 VMAF. Al mantener en SVT la primera decisión de partición mediante review1 con presupuesto 5 se obtuvieron 14,159 s, 1,505×, +1,17 % y −1,046 VMAF. Ningún perfil cumple el conjunto de objetivos. La variación del control CPU entre series requiere cautela al comparar velocidades.

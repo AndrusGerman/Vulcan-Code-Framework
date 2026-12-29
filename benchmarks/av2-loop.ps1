@@ -14,7 +14,8 @@ param(
     [ValidateRange(0,1048576)][int]$MinFreeRamMiB=0,
     [switch]$Nvidia,
     [switch]$PQ,
-    [ValidateRange(-1,255)][int]$ReferenceCrf=-1
+    [ValidateRange(-1,255)][int]$ReferenceCrf=-1,
+    [ValidateRange(0,3600)][int]$MemoryWaitSeconds=0
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
@@ -154,6 +155,23 @@ for($round=0;$round -lt $Rounds;$round++){
         $runMode=if($mode -eq 'cpu-reference'){'cpu'}else{$mode}
         $runCrf=if($mode -eq 'cpu-reference'){$ReferenceCrf}else{$Crf}
         $prefix=Join-Path $dir "$round-$label"
+        # Allow transient memory pressure to clear before starting telemetry.
+        # The admission check below remains mandatory even after a successful probe.
+        $admissionMs=0
+        if($MemoryWaitSeconds -and ($MinFreeCommitMiB -or $MinFreeRamMiB)){
+            $admission=[Diagnostics.Stopwatch]::StartNew()
+            do{
+                $probe=[VkcfBench.ClockGuard]::new()
+                try{
+                    $ready=$probe.InitialCommitFree -ge 1MB*[long]$MinFreeCommitMiB -and
+                           $probe.InitialFree -ge 1MB*[long]$MinFreeRamMiB
+                }finally{$probe.Dispose()}
+                $left=1000*$MemoryWaitSeconds-$admission.ElapsedMilliseconds
+                if($ready -or $left -le 0){break}
+                Start-Sleep -Milliseconds ([int][math]::Min([long]1000,$left))
+            }while($true)
+            $admissionMs=$admission.ElapsedMilliseconds
+        }
         $sensor=$null
         $clockGuard=$null
         $validSamples=$null
@@ -188,7 +206,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $clockGuard=[VkcfBench.ClockGuard]::new()
             if($clockGuard.InitialCommitFree -lt 1MB*[long]$MinFreeCommitMiB -or
                $clockGuard.InitialFree -lt 1MB*[long]$MinFreeRamMiB){
-                $state=[pscustomobject]@{mode=$mode;round=$round;
+                $state=[pscustomobject]@{mode=$label;round=$round;admissionMs=$admissionMs;
                     freeCommitMiB=$clockGuard.InitialCommitFree/1MB;freeRamMiB=$clockGuard.InitialFree/1MB;
                     requiredCommitMiB=$MinFreeCommitMiB;requiredRamMiB=$MinFreeRamMiB}
                 $state|ConvertTo-Json|Set-Content -LiteralPath "$dir/memory-incomplete.json"
@@ -585,7 +603,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
-            initialFree=$clockGuard.InitialFree;minFree=$clockGuard.MinFree;
+            admissionMs=$admissionMs;initialFree=$clockGuard.InitialFree;minFree=$clockGuard.MinFree;
             initialCommitFree=$clockGuard.InitialCommitFree;minCommitFree=$clockGuard.MinCommitFree;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
