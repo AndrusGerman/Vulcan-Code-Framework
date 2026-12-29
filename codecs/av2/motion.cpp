@@ -357,7 +357,7 @@ struct Session {
     const unsigned rankMode=[](){
         char v[3]{};
         auto n=GetEnvironmentVariableA("VKCF_AV2_RANK",v,3);
-        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='2')return 10u+unsigned(v[1]-'0');
+        if(n==2&&v[0]=='1'&&v[1]>='0'&&v[1]<='6')return 10u+unsigned(v[1]-'0');
         return n==1&&v[0]>='1'&&v[0]<='9'?unsigned(v[0]-'0'):0u;
     }();
     unsigned rank()const{return (mode==69||mode==71)&&!gateMode?rankMode:0u;}
@@ -1707,7 +1707,9 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                 if(!(s->rank()&1u)){
                     unsigned bad=0;
                     for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++){
-                        const unsigned expected=s->rank()>=9?av2::OpenMe::blendMask(planes,table->refs,w,h,x,y,
+                        const unsigned expected=s->rank()>=13?
+                            av2::OpenMe::warpMask(table->block(x,y),table->refs,s->rank()>=15):
+                            s->rank()>=9?av2::OpenMe::blendMask(planes,table->refs,w,h,x,y,
                             map+tiles+7*(y*nx+x),s->rank()>=11):av2::OpenMe::weakMask(table->block(x,y),table->refs,s->rank()>=3);
                         bad+=expected!=map[10*tiles+y*nx+x];
                     }

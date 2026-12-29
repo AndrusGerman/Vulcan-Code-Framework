@@ -86,7 +86,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         $priorRank=$env:VKCF_AV2_RANK
         $rankMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rank([1-9]|1[0-2])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-rank([1-9]|1[0-6])$'){
             $mode=$Matches[1]
             $rankMode=[int]$Matches[2]
         }
@@ -784,8 +784,8 @@ foreach($row in $rows){
         }
         continue
     }
-    if($row.mode -match '^(.+)-rank(?:[2468]|10|12)$'){
-        $target=$Matches[1]
+    if($row.mode -match '-rank(?:[2468]|1[0246])(?=-|$)'){
+        $target=$row.mode -replace '-rank(?:[2468]|1[0246])(?=-|$)',''
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
            $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits){

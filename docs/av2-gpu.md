@@ -1179,3 +1179,13 @@ $env:VK_LAYER_SYNCVAL_FULL_VALIDATION = '1'
 & ./bin/av2_cdef_map_test.exe --uhd
 & ./tests/av2_cdef_software.ps1 -Stage -FusedBatch 4 -Driver $rutaIcdSoftware -Source $clip -OutputDir $dirNuevo
 ```
+
+## 2.94 · Selección de predicciones de movimiento deformable
+
+El shader de búsqueda abierta calcula un voto de siete bits por cuadrante de 32×32 a partir de la estabilidad de las cuatro traslaciones de 16×16, el residuo y la dominancia de otra referencia. Usa la misma ejecución y el espacio de resultados ya reservado. SVT intersecta las máscaras de todos los cuadrantes que toca el bloque y exige una traslación previa aceptada y un candidato válido en la clase. Se protegen bloques menores de 16 en cualquier dimensión, bordes sin cobertura, raíces, regiones intra, segmentos sin pérdida y reutilización de modos inter. Las variantes 13 y 14 requieren la misma referencia. Las variantes 15 y 16 admiten una referencia distinta con error bajo en capas superiores. Se mantiene desactivado por defecto.
+
+Los modos pares de VKCF_AV2_RANK calculan la máscara también en C++ y registran los candidatos que habrían sido descartados y ganaron el bloque antes de resolver el árbol de particiones. Estos modos exigen un control sin ranking con el mismo SHA-256 y quedan fuera de la validación de velocidad. Los impares omiten las propuestas. Las decisiones posteriores pueden cambiar y con ellas el recuento de candidatos.
+
+Pruebas con SwiftShader y validación de sincronización, sin usar la RTX. El contraste sintético verificó de una a siete referencias (1, 2 y 7), empates y bordes. En 642×362 las dos auditorías verificaron 990 regiones cada una y reprodujeron el control de 20 891 bytes. En los primeros 24 cuadros UHD de tip96 con preset 5, CRF 132, LP automático, TPL7, contest5 y CDEF en CPU, el modo 16 verificó 46 920 regiones sin diferencias y reprodujo el control de 443 984 bytes. Propuso 9 805 descartes de 572 479 candidatos de movimiento deformable u otros modos afines. SVT rechazó 3 868 de esos candidatos y eligió 82 como ganadores locales.
+
+El modo 15 evitó directamente 9 096 evaluaciones. En total se evaluaron 533 937 candidatos del grupo. AVM confirmó 24 cuadros sin errores, 10 bits PQ y masterización. Resultado de 443 885 bytes frente a 423 707 en SIMD (+4,76 %), PSNR de 50,867 dB y VMAF de 98,279 frente a 98,563 con mapeo a SDR 1080p. La calidad HDR nativa y el rendimiento físico sostenido siguen pendientes.

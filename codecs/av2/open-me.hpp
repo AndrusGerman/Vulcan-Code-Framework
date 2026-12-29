@@ -127,6 +127,35 @@ struct OpenMe {
         }
         return mask;
     }
+    static unsigned warpMask(const uint32_t* block,unsigned refs,bool fast){
+        if(!block||!refs||refs>maxRefs)return 0;
+        unsigned bits=0;
+        for(unsigned q=0;q<4;q++){
+            unsigned best=0xfffffu,mins[4]={0xfffffu,0xfffffu,0xfffffu,0xfffffu};
+            for(unsigned r=0;r<refs;r++){
+                const auto ref=block+85*r;
+                best=std::min(best,MotionTable::cost(ref[1+q]));
+                for(unsigned i=0;i<4;i++)mins[i]=std::min(mins[i],MotionTable::cost(ref[5+4*q+i]));
+            }
+            for(unsigned r=0;r<refs;r++){
+                const auto ref=block+85*r;
+                const unsigned parent=MotionTable::cost(ref[q+1]);
+                unsigned different=0,competitive=0,total=0;
+                for(unsigned i=0;i<4;i++){
+                    const auto v=ref[5+4*q+i];
+                    different+=MotionTable::vectorBits(v)!=MotionTable::vectorBits(ref[1+q]);
+                    competitive+=MotionTable::cost(v)<=mins[i]+mins[i]/8+24;
+                    total+=MotionTable::cost(v);
+                }
+                if(total>parent)continue;
+                bool weak=best<=12288&&parent>best+best/4+192&&competitive<=unsigned(fast);
+                bool stable=parent<=(fast?32768u:16384u)&&(different<=1||parent-total<=128)&&
+                    parent-total<=(parent+512)/(fast?5u:10u);
+                if(stable||weak)bits|=1u<<(q*8+r);
+            }
+        }
+        return bits;
+    }
     static unsigned weakMask(const uint32_t* block,unsigned refs,bool broad){
         if(!block)return 0;
         unsigned word=0;
@@ -591,7 +620,7 @@ struct OpenMe {
                 if(pc.tree==10 && fit)pc.tree=fit>=3?19u:18u;
                 g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                 g.cb.dispatch((w+63)/64,(h+63)/64,1);
-                if(rankMode>=9){
+                if(rankMode>=9&&rankMode<=12){
                     g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
                     pc.tree=23;
                     g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);

@@ -353,6 +353,30 @@ uint weakMask(uint start,uint quadrant){
         for(uint j=0u;j<4u;j++)
             children[j]=min(children[j],outData[pos+5u+quadrant*4u+j]&0xfffffu);
     }
+    if(p.rankMode>=13u){
+        // Test each 32x32 against its own four 16x16 translations.
+        // Large gains from changing vector are a reason to keep warp.
+        bool fast=p.rankMode>=15u;
+        uint result=0u;
+        for(uint r=0u;r<p.refs;r++){
+            uint pos=start+85u*r;
+            uint word=outData[pos+1u+quadrant],parent=word&0xfffffu;
+            uint sum=0u,agree=0u,weak=0u;
+            for(uint k=0u;k<4u;k++){
+                uint child=outData[pos+5u+4u*quadrant+k];
+                uint cost=child&0xfffffu;
+                sum+=cost;
+                agree+=uint((word>>20)==(child>>20));
+                weak+=uint(cost>children[k]+children[k]/8u+24u);
+            }
+            if(sum>parent)continue;
+            bool dominated=best<=12288u && parent>best+best/4u+192u && weak>=uint(fast?3:4);
+            bool stableVector=parent<=(fast?32768u:16384u) && (agree>=3u || parent-sum<=128u)
+                   && (parent-sum)*(fast?5u:10u)<=parent+512u;
+            if(stableVector || dominated)result|=1u<<r;
+        }
+        return result;
+    }
     bool broad=p.rankMode>=3u;
     if(best>(broad?12288u:6144u))return 0u;
     uint mask=0u;
@@ -446,7 +470,7 @@ void contest(ivec2 tile,uint start,uint dest){
 }
 void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
-    if(p.rankMode!=0u && p.rankMode<=8u && lane<4u)weakRefs[lane]=weakMask(start,lane);
+    if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u) && lane<4u)weakRefs[lane]=weakMask(start,lane);
     if((p.txMode&256u)!=0u)contest(tile,start,dest);
     if(lane<63)phaseSad[lane]=0;
     if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
@@ -479,7 +503,7 @@ void probeSubpel(ivec2 tile,uint start,uint dest){
     }
     barrier();
     if(lane==0){
-        if(p.rankMode!=0u && p.rankMode<=8u){
+        if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u)){
             uint tiles=gl_NumWorkGroups.x*gl_NumWorkGroups.y;
             outData[dest+10u*tiles+1u]=weakRefs[0]|(weakRefs[1]<<8)|(weakRefs[2]<<16)|(weakRefs[3]<<24);
         }
@@ -584,7 +608,7 @@ void makePairs(){
         if(lane==0){
             if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
             outData[dest]=0;
-            if(p.rankMode!=0u && p.rankMode<=8u)outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
+            if(p.rankMode!=0u && (p.rankMode<=8u || p.rankMode>=13u))outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
         }
         return;
     }

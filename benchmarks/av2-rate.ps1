@@ -67,7 +67,7 @@ if($runMode -match '^(.+)-rmv([13])$'){
     $runMode=$Matches[1]
     if([int]$gpu.refinemv_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched refinement policy'}
 }elseif($gpu.refinemv_gpu.mode){throw 'Missing or diagnostic refinement policy'}
-if($runMode -match '^(.+)-rank([13579]|11)$'){
+if($runMode -match '^(.+)-rank([13579]|1[135])$'){
     $runMode=$Matches[1]
     if([int]$gpu.rank_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched rank policy'}
 }elseif($gpu.rank_gpu.mode){throw 'Missing or diagnostic rank policy'}

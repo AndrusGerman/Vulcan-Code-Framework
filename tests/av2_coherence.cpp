@@ -92,6 +92,34 @@ int main(){
             else if((word&0x01010101u)||!(word&64u)||bool(word&2u)!=(policy>=3))return 8;
         }
     }
+    // Stable translations are retained by the warp screen even when
+    // the reference is the best one. Test the 7-bit lane boundaries.
+    for(unsigned policy:{13u,16u})for(unsigned n:{1u,2u,7u}){
+        av2::MotionTable warp(rw,rh,n);
+        std::fill(tmp.begin(),tmp.end(),~0u);
+        rankMe.run(rankGpu,0,warp,refs,rw,rh,false,3,tmp.data(),tmp.data()+count,
+                   false,true,true,10,3,5,true,3,true,3,policy);
+        if((tmp.back()>>24)!=0xb1u)return 38;
+        for(unsigned j=0;j<ny;j++)for(unsigned i=0;i<nx;i++){
+            const auto word=tmp[count+10*tiles+j*nx+i];
+            if(word!=OpenMe::warpMask(warp.block(i,j),n,policy>=15))return 39;
+            if(word&~(0x01010101u*((1u<<n)-1)))return 40;
+            if(i<rw/64&&j<rh/64){
+                if((word&0x01010101u)!=0x01010101u)return 41;
+            }else if(word)return 42;
+        }
+    }
+    // Costs with two different child vectors around the decision limit.
+    // 128 saved units pass the absolute guard, 129 require vector support.
+    std::array<uint32_t,85> boundary{};
+    boundary[1]=2048;
+    for(unsigned k=5;k<=8;k++)boundary[k]=480u|((k%2)<<20);
+    if(!(OpenMe::warpMask(boundary.data(),1,false)&1))return 43;
+    --boundary[5];
+    if(OpenMe::warpMask(boundary.data(),1,false)&1)return 44;
+    boundary[5]&=0xfffffu;
+    if(!(OpenMe::warpMask(boundary.data(),1,false)&1))return 45;
+    if(OpenMe::warpMask(nullptr,1,true)||OpenMe::warpMask(boundary.data(),8,true))return 46;
     // The blend pass consumes the preceding dispatch's selected phases,
     // and replaces only the optional rank word, including on partial tiles.
     for(unsigned policy:{9u,12u})for(unsigned n:{1u,2u,7u}){
@@ -170,6 +198,19 @@ int main(){
     std::printf("Motion agreement=%u protected=%u\n",agree,protectedBlocks);
     if(!grades||!agree||!protectedBlocks)return 33;
     if(!votes[0]||!votes[1]||!votes[2]||mask!=255)return 15;
+    for(unsigned policy:{14u,16u}){
+        unsigned suggested=0;
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,policy,8,nullptr,nullptr,5);
+        for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
+            const unsigned result=out[tc+10*nt+y*tx+x];
+            if(result!=OpenMe::warpMask(tm.block(x,y),7,policy==16))return 35;
+            if(result&0x80808080u)return 36;
+            suggested+=result!=0;
+        }
+        if(!suggested)return 37;
+        std::printf("warp policy=%u supported=%u\n",policy,suggested);
+    }
     // Independent matrices exercise the fixed-point math, the transpose
     // and deterministic ties without linking SVT into this test.
     std::array<uint16_t,6*11*64> coeff{};

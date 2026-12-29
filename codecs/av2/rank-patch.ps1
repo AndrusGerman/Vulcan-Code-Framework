@@ -4,7 +4,8 @@ Update-Source $path 'static void md_stage_0(PictureControlSet* pcs, ModeDecision
 // Local to one invocation of md_encode_block. Candidate buffers rotate, so
 // mark the original fast-array position, never a temporary buffer index.
 typedef struct VkcfRankTrace {
-    unsigned mode, mask, trials[4], rejected[4];
+    unsigned mode, mask, trials[4], rejected[4],translations;
+    uint64_t best_translation;
     uint8_t tag[512];
 } VkcfRankTrace;
 
@@ -51,11 +52,16 @@ Update-Source $path '    uint32_t fast_candidate_total_count;
     set_md_stage(ctx, MD_STAGE_0);' @'
     VkcfRankTrace trace;
     trace.mode=pcs->ppcs->vkcf_level==56 && ctx->pd_pass==PD_PASS_1 && ctx->hbd_md &&
-        pcs->slice_type!=I_SLICE && ctx->av2x->e_mbd.tree_type!=CHROMA_PART &&
-        (pcs->ppcs->is_highest_layer || pcs->ppcs->temporal_layer_index>=3)?
+        pcs->slice_type!=I_SLICE && ctx->av2x->e_mbd.tree_type!=CHROMA_PART ?
         vkcf_rank_policy(detail_owner):0;
+    if(trace.mode>=13){
+        if(intra_region_blk || pc_tree->is_region_root || ctx->inter_mode_cache[0] ||
+           svt_av2_is_lossless_segment(pcs,ctx->blk_ptr->segment_id))trace.mode=0;
+        trace.translations=0;
+        trace.best_translation=UINT64_MAX;
+    }else if(!pcs->ppcs->is_highest_layer && pcs->ppcs->temporal_layer_index<3)trace.mode=0;
     if(trace.mode){
-        trace.mask=trace.mode>=9?vkcf_blend_mask(pcs->ppcs,ctx,NULL):vkcf_weak_refs(pcs->ppcs,ctx);
+        trace.mask=trace.mode>=9 && trace.mode<=12?vkcf_blend_mask(pcs->ppcs,ctx,NULL):vkcf_weak_refs(pcs->ppcs,ctx);
         if(!trace.mask)trace.mode=0;
         else{
             memset(trace.trials,0,sizeof(trace.trials));
@@ -103,6 +109,19 @@ Update-Source $path '            bool gate_trial=false;' @'
             bool gate_trial=false;
 '@
 Update-Source $path '            if(gate_trial){' @'
+            if(rank && rank->mode>=13 && !rejected && !rank_tag &&
+               (gate_class==CAND_CLASS_1 || gate_class==CAND_CLASS_2)){
+                const MB_MODE_INFO* m=&cand->mbmi;
+                const unsigned ref=(unsigned)m->ref_frame[0];
+                if((m->mode==NEARMV || m->mode==NEWMV) && ref<7 && m->ref_frame[1]==NONE_FRAME &&
+                   !m->skip_mode && !m->bawp_flag[0] && !m->refinemv_flag && !m->use_intrabc[0] &&
+                   m->motion_mode==SIMPLE_TRANSLATION){
+                    const unsigned limit=rank->mode>=15?32u:12u;
+                    if(cand_bf->luma_fast_dist<=(uint64_t)limit*gate_area)
+                        rank->translations|=1u<<ref;
+                    rank->best_translation=MIN(rank->best_translation,cand_bf->luma_fast_dist);
+                }
+            }
             if(rank_tag && rejected)rank->rejected[rank_tag-1]++;
             if(rank && !rejected && !rank_tag && is_inter_mode(cand->mbmi.mode))
                 rank_best=MIN(rank_best,cand_bf->luma_fast_dist);

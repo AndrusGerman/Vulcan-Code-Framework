@@ -8,9 +8,11 @@ param([Parameter(Mandatory)][string]$Driver,
       [switch]$Stage,
       [string]$Build="$PSScriptRoot/../build",
       [ValidateRange(0,60)][int]$Seconds=0,
-      [switch]$MotionAudit)
+      [switch]$MotionAudit,
+      [switch]$WarpAudit)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
+if($MotionAudit -and $WarpAudit){throw 'Select one motion audit at a time'}
 $icd=(Resolve-Path -LiteralPath $Driver).Path
 $src=(Resolve-Path -LiteralPath $Source).Path
 $dir=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -35,6 +37,7 @@ $settings=@{
     VKCF_AV2_DIAGNOSTIC='1'
     VKCF_AV2_TIMELINE='1'
     VKCF_AV2_CONTEST='7'
+    VKCF_AV2_RANK='0'
     VKCF_AV2_LOCAL='3'
     VKCF_AV2_TIP='3'
     VKCF_AV2_RECON='1'
@@ -58,12 +61,13 @@ try{
         [Environment]::SetEnvironmentVariable($k,$settings[$k])
     }
     # For the motion audit leave CDEF on SVT in all three runs.
-    $runs=if($MotionAudit){0,10,9}else{3,2,1,0}
+    $runs=if($MotionAudit){0,10,9}elseif($WarpAudit){0,14,16,13,15}else{3,2,1,0}
     foreach($run in $runs){
-        $case=if($MotionAudit){3}else{$run}
-        $policy=if($MotionAudit){$run}else{7}
+        $case=if($MotionAudit -or $WarpAudit){3}else{$run}
+        if($WarpAudit){$env:VKCF_AV2_RANK="$run"}
+        $policy=if($MotionAudit){$run}elseif($WarpAudit){5}else{7}
         $env:VKCF_AV2_CONTEST="$policy"
-        $prefix=if($MotionAudit){"$dir/contest$run"}else{"$dir/route$case"}
+        $prefix=if($MotionAudit){"$dir/contest$run"}elseif($WarpAudit){"$dir/rank$run"}else{"$dir/route$case"}
         $env:VKCF_AV2_CDEF_ISOLATE="$case"
         & "$bin/vkcf.exe" --codec av2 $src "$prefix.ivf" --segundos $Seconds --modo dual-flujo --lp 3 --preset 5 --crf 132 --perfil --av2-frames *> "$prefix.log"
         if($LASTEXITCODE -or (Select-String -LiteralPath "$prefix.log" -Pattern 'VUID|SYNC-HAZARD|Validation Error') -or
@@ -84,6 +88,13 @@ try{
            [bool]$joint -eq [bool]($case -band 2) -or $p.cdef_gpu.incomplete_rows -or
            $p.queue_timing.cdef.samples -ne $map+$joint){throw "Routing mismatch in $case"}
         $hash=(Get-FileHash -LiteralPath "$prefix.ivf").Hash
+        if($WarpAudit){
+            Assert-Av2Rank $p $run
+            if(!$run){$reference=$hash;continue}
+            if(!($run%2) -and $reference -ne $hash){throw "Warp audit changed video in $run"}
+            & "$PSScriptRoot/../benchmarks/av2-rank.ps1" -Profile "$prefix.json"
+            continue
+        }
         if($MotionAudit){continue}
         if($reference -and $hash -ne $reference){throw "CDEF changed video in $case"}
         $reference=$hash

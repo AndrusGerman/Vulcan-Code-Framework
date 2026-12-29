@@ -197,7 +197,7 @@ function Assert-Av2Rmv($Profile,[int]$Mode){
 }
 function Assert-Av2Rank($Profile,[int]$Mode){
     $r=$Profile.rank_gpu
-    if([int]$r.mode -ne $Mode -or $Mode -notin 0..12){throw 'Rank mode mismatch'}
+    if([int]$r.mode -ne $Mode -or $Mode -notin 0..16){throw 'Rank mode mismatch'}
     if(!$Mode){return}
     $audit=($Mode%2 -eq 0)
     if($r.frames -le 0 -or $r.frames -ne $Profile.open_me.frames -or $r.errors -ne 0 -or
@@ -216,6 +216,7 @@ function Assert-Av2Rank($Profile,[int]$Mode){
             if($null -eq $n -or $null -eq $bad -or $null -eq $won -or $n -lt 0 -or $bad -lt 0 -or $won -lt 0 -or
                $bad+$won -gt $n -or (!$audit -and ($bad -or $won)) -or ($Mode -in 5..8 -and $i -eq 2 -and $n) -or
                ($Mode -in 9,10 -and $i -in 1,3 -and $n) -or
+               ($Mode -in 13,14 -and $i -ge 2 -and $n) -or
                (!$layer.blocks -and $n)){throw 'Inconsistent rank candidates'}
             $total+=$n;$wins+=$won
         }
