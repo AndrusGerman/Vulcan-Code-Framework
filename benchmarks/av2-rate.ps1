@@ -46,6 +46,12 @@ $gopArgs=if($gop){@('--mini-gop','16')}else{@()}
 if($gpu.review.mode -or $Mode -match '-review'){throw 'Search controls are diagnostic only'}
 $runMode=$Mode
 . "$PSScriptRoot/av2-review.ps1"
+$contestMode=0
+if($runMode -match '^(.+)-contest([135])$'){
+    $runMode=$Matches[1]
+    $contestMode=[int]$Matches[2]
+}
+Assert-Av2Contest $gpu $contestMode
 $tip8Mode=0
 if($runMode -match '^(.+)-tip8x1$'){
     $runMode=$Matches[1]
@@ -126,6 +132,7 @@ if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
 }
 $settings=[ordered]@{
     VKCF_AV2_PLANES=[int][bool]$gpu.planes_saved
+    VKCF_AV2_CONTEST=$contestMode
     VKCF_AV2_TIP8=$tip8Mode
     VKCF_AV2_RMV=[int]$gpu.refinemv_gpu.mode
     VKCF_AV2_RANK=[int]$gpu.rank_gpu.mode
@@ -173,6 +180,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
         foreach($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key])}
     }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
+    Assert-Av2Contest $p $contestMode
     Assert-Av2Tip8 $p $tip8Mode
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
        [int][bool]$p.planes_saved -ne $settings.VKCF_AV2_PLANES -or

@@ -983,3 +983,38 @@ Vulkan preparó 6 868 800 grupos de 8×8 en 53 fotogramas. SVT consultó 5 702 4
 El trabajo de TIP en GPU subió de 299 a 483 ms y el de construcción por filas de 1984 a 2182 ms. En TIP8 se registraron 106 muestras del dispositivo, con una media de 4,40 %, pico de 37 % y 446 MiB de memoria máxima registrada. En TPL7 fueron 104 muestras, 5,20 %, 42 % y 446 MiB. Del control CPU solo se leyeron 32 de 93 muestras, todas al 0 %.
 
 TIP8 tardó un 0,98 % más que TPL7 en esta ronda. Falta repetir la medición antes de atribuir una diferencia tan pequeña al algoritmo. Se mantiene desactivado de serie. Para alcanzar 2× en este fragmento haría falta bajar a 43,43 s. La evaluación sostenida requiere además dos rondas por escena y varias escenas. Queda por medir el coste de volver a interpolar al ganador para el flujo óptico y reducir el trabajo de la segunda pasada de decisión de modos, donde SVT generó más de nueve millones de propuestas inter e intra en imágenes inter.
+
+
+## 2.86. Comparación espacial y temporal antes de PD1
+
+VKCF_AV2_CONTEST compara el mejor SAD disponible de movimiento de 32×32 con tres estimaciones intra sobre la luminancia original de 8 bits de preanálisis. Usa el promedio de los bordes superior e izquierdo y las proyecciones horizontal y vertical. Los 128 hilos del sondeo existente procesan las cuatro regiones en paralelo y reutilizan la memoria compartida de la búsqueda entera. Cada región de 64×64 añade cuatro bytes al mapa de salida, sin envíos nuevos.
+
+Es una heurística. El borde original puede diferir del reconstruido que usará SVT. La confianza de un bloque es el mínimo entre los cuadrantes cubiertos. Una región parcial o sin vecinos cancela la propuesta. Solo se consideran bloques de al menos 16×16 en PD1 de imágenes inter, de capa alta o de índice temporal 2 en adelante. Se conserva el cálculo de SVT en regiones intra forzadas, en el árbol de croma y en segmentos sin pérdida. Debe quedar al menos una clase inter disponible.
+
+El perfil normal usa cero. Los sufijos finales -contest1, -contest3 y -contest5 omiten la búsqueda intra y sus líneas adicionales para confianza alta, media o superior, y cualquiera positiva, respectivamente. Los pares -contest2, -contest4 y -contest6 miden los tres grupos sin excluir candidatos y cotejan cada valor con C++. El sufijo de auditoría se verifica contra el vídeo del control y queda excluido de la validación de velocidad. benchmarks/av2-contest.ps1 recibe -Baseline, -Audit y -Active como rutas IVF y comprueba los perfiles correspondientes. Los candidatos generados son propuestas en la clase intra antes de la criba. El tiempo de los trabajadores se puede solapar.
+
+La auditoría sobre tip96 en UHD comprobó 775 200 cuadrantes en 95 imágenes inter y reprodujo el SHA-256 de TPL7. La tabla indica qué habría perdido el bloque local si se hubiera prescindido de la predicción espacial. El ganador del bloque aún puede cambiar al seleccionar el árbol definitivo.
+
+| Confianza | Bloques | Propuestas intra | Ganadores intra | Proporción | Tiempo de criba acumulado |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baja | 25 950 | 466 046 | 6627 | 25,54 % | 596,80 ms |
+| Media | 6051 | 108 730 | 1138 | 18,81 % | 138,83 ms |
+| Alta | 473 | 8502 | 75 | 15,86 % | 10,34 ms |
+
+### Comparación de AV2 2.86 en 4K con la RTX 5070 Laptop
+
+Una ronda de 96 fotogramas de Shang-Chi en 3840×2160, con el equipo en ahorro de energía y las pruebas en serie. Se usó preset 5, CRF 132, LP automático y CDEF en grupos de 15 filas. El índice que imprime SVT es 180 por el desplazamiento de 48 unidades que aplica internamente a las entradas de 10 bits. El tiempo incluye la entrada FFV1, la codificación y el vaciado. El VMAF se midió después de mapear a SDR de 1080p.
+
+| Ruta | Segundos | fps | Rendimiento vs. CPU | Bytes | VMAF |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD AVX-512 | 98,373 | 0,976 | Referencia | 1 047 377 | 97,206 |
+| Híbrido TPL7 | 58,498 | 1,641 | +68,16 % | 1 073 228 | 96,644 |
+| TPL7 con contest5 | 52,958 | 1,813 | +85,76 % | 1 086 151 | 96,647 |
+
+Contest5 omitió la criba intra en 33 034 bloques con 593 362 propuestas. Frente al control TPL7 de esta ronda ganó un 10,46 % en fps. El tiempo acumulado de PD1 pasó de 86,64 a 80,77 s y el del proceso hijo de 216,06 a 200,97 s de CPU. El trabajo de búsqueda abierta en GPU pasó de 332,94 a 339,22 ms. La variación entre rondas es importante. La CPU tardó 86,87 s en la versión 2.85 con el mismo vídeo, y varias etapas ajenas al cambio también fueron más rápidas que en el control TPL7 de 2.86.
+
+El vídeo experimental ocupa un 3,70 % más que el de CPU y pierde 0,559 puntos VMAF. Se verificaron los 96 cuadros con AVM, CICP 9/16/9, rango limitado, 10 bits y masterización HDR10 idéntica a la fuente. Ambos controles coinciden por SHA-256 con sus versiones anteriores. Pasaron las 15 pruebas CTest, la verificación SPIR-V, la validación de sincronización Khronos y los controles de contadores.
+
+La telemetría de contest5 registró 103 muestras, con una media de 3,74 %, pico de 37 % y 448 MiB en el dispositivo. Para TPL7 fueron 113 muestras, 3,15 %, 26 % y 448 MiB. En el control CPU se leyeron 40 de 106 muestras, todas al 0 %. Estas cifras de dispositivo no separan procesos.
+
+La auditoría previa comprobó 775 200 resultados de Vulkan sin discrepancias con la implementación escalar. En 7840 de 32 474 oportunidades SVT eligió un ganador intra para ese bloque. Se mantiene el descarte como opción experimental. Una sola ronda corta no demuestra 2× sostenido. En este ensayo habría hecho falta bajar a 49,19 s.

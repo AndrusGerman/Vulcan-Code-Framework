@@ -117,9 +117,9 @@ int main(){
     rankMe.run(rankGpu,0,costs,refs,rw,rh,false,3,tmp.data(),tmp.data()+count,
                false,true,true,10,3,5,true,3,true,3,2,2);
     if(tmp[count+11*tiles]!=~0u || (tmp.back()>>24)!=0xb1u)return 10;
-    constexpr unsigned tw=580,th=516,tx=(tw+63)/64,ty=(th+63)/64,nt=tx*ty;
+    constexpr unsigned tw=628,th=564,tx=(tw+63)/64,ty=(th+63)/64,nt=tx*ty;
     constexpr unsigned tc=((tw+15)/16)*((th+15)/16),ts=tw+24;
-    static_assert(tc>13*nt);
+    static_assert(tc>14*nt);
     compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th,true));
     OpenMe txMe(txGpu);
     av2::MotionTable tm(tw,th,7);
@@ -140,10 +140,14 @@ int main(){
     for(unsigned iter=0;iter<2;iter++){
         if(iter)std::swap(refs[1],refs[7]);
         txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
-                 false,true,true,10,3,5,true,3,true,3,2,8);
+                 false,true,true,10,3,5,true,3,true,3,2,8,nullptr,nullptr,2);
         if((out.back()>>24)!=0xb1u)return 11;
         for(unsigned y=0;y<ty;y++)for(unsigned x=0;x<tx;x++){
             const unsigned tile=y*tx+x;
+            for(unsigned q=0;q<4;q++){
+                const unsigned v=(out[tc+13*nt+tile]>>(8*q))&255u;
+                if(v!=OpenMe::contestVote(tm,refs[0],x,y,q))return 32;
+            }
             if(out[tc+10*nt+tile]!=OpenMe::weakMask(tm.block(x,y),7,false))return 12;
             for(unsigned k=0;k<16;k++){
                 const unsigned v=(out[tc+11*nt+2*tile+k/8]>>(4*(k%8)))&15u;

@@ -322,6 +322,13 @@ struct Session {
     struct DipReport {
         Counter blocks{0},trials{0},removed{0},rejected{0},wins{0},misses{0},ns{0};
     } dipReport[8]{};
+    const unsigned contestMode=[](){
+        char v[2]={};
+        return GetEnvironmentVariableA("VKCF_AV2_CONTEST",v,2)==1&&v[0]>='1'&&v[0]<='6'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned contest()const{return mode==71||mode==69?contestMode:0u;}
+    struct Contest {Counter blocks{0},generated{0},intra{0},ns{0};} contestBins[3]{};
+    uint64_t contestFrames=0,contestTiles=0,contestChecked=0,contestErrors=0;
     const unsigned txMode=[](){
         char v[2]={};
         return GetEnvironmentVariableA("VKCF_AV2_TX",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
@@ -512,6 +519,13 @@ struct Session {
             for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
+        if(contest()){
+            auto& r=j["contest_gpu"];
+            r={{"mode",contest()},{"frames",contestFrames},{"tiles",contestTiles},
+               {"checked",contestChecked},{"errors",contestErrors}};
+            for(auto& b:contestBins)r["bins"].push_back({{"blocks",b.blocks.load()},
+                {"generated",b.generated.load()},{"intra",b.intra.load()},{"ms",b.ns.load()/1e6}});
         }
         if(tx()){
             auto& r=j["tx_gpu"];
@@ -1656,7 +1670,7 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix);
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix,s->contest());
         if(dipVotes){
             const unsigned count=av2::Dip::words(w,h);
             ++s->dipFrames;s->dipBlocks+=count;
@@ -1665,6 +1679,20 @@ void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* p
                 s->dipVerified+=count;s->dipErrors+=bad;s->checks+=count;s->errors+=bad;
             }
             dipVotes[-1]=VKCF_DIP_TAG|s->dip();
+        }
+        if(s->contest()){
+            const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
+            if(cells>14*tiles){
+                ++s->contestFrames;s->contestTiles+=tiles;
+                if(!(s->contest()&1u)){
+                    unsigned bad=0;
+                    for(unsigned y=0;y<ny;y++)for(unsigned x=0;x<nx;x++)for(unsigned q=0;q<4;q++){
+                        auto vote=(map[13*tiles+y*nx+x]>>(8*q))&255u;
+                        bad+=vote!=av2::OpenMe::contestVote(*table,planes[0],x,y,q);
+                    }
+                    s->contestChecked+=4*tiles;s->checks+=4*tiles;s->contestErrors+=bad;s->errors+=bad;
+                }
+            }
         }
         if(s->tx()){
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
@@ -2076,6 +2104,16 @@ void vkcf_dip_record(void* opaque,unsigned layer,unsigned trials,unsigned remove
     if(layer>=8||removed>trials||rejected>removed||miss>win||((s->dip()&1u)&&miss)){++s->errors;return;}
     auto& l=s->dipReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_contest_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->contest():0u;
+}
+void vkcf_contest_record(void* opaque,unsigned vote,unsigned generated,unsigned intra,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!vote||vote>3)return;
+    auto& b=s->contestBins[vote-1];
+    ++b.blocks;b.generated+=generated;b.intra+=intra;b.ns+=ns;
 }
 unsigned vkcf_tx_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

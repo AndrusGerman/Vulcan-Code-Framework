@@ -86,3 +86,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/blend-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/refinemv-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/tip8-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/contest-patch.ps1" -AV2 $AV2

@@ -147,7 +147,7 @@ void makeTree(){
     uint addr=(coord.y*nx+coord.x)*p.refs*85;
     if(i<4){
         children[i]=0;worst[i]=0;coverage[i]=0;
-        if(p.txMode!=0u){txVotes[i*2]=0;txVotes[i*2+1]=0;}
+        if((p.txMode&255u)!=0u){txVotes[i*2]=0;txVotes[i*2+1]=0;}
         spatial[i]=0;guidance[i]=0;
         preferredRef[i]=0;prefer32[i]=0;
         tileCost[i]=0xffffffffu;tileMv[i]=0;
@@ -199,7 +199,7 @@ void makeTree(){
             // Three independent 5-bit counts per complete 64x64 region.
             atomicAdd(coverage[q],uint((votes&15u)==15u)+32u*uint((votes&16u)!=0u)+1024u*uint((votes&32u)!=0u));
         }
-        if(p.txMode!=0u){
+        if((p.txMode&255u)!=0u){
             ivec2 xy=ivec2(coord*64u+16u*uvec2(c%4,c/4));
             uint v=residualVote(xy,outData[addr+85*selected+5+id],selected);
             atomicOr(txVotes[q*2+c/8],v<<(4*(c%8)));
@@ -247,7 +247,7 @@ void makeTree(){
     if(i>=64)return;
     uvec2 cell=coord*4+uvec2(c%4,c/4);
     if(cell.x>=pitch || cell.y>=(p.h+15)/16)return;
-    if(p.txMode!=0u && c==0u){
+    if((p.txMode&255u)!=0u && c==0u){
         uint stride=(p.w+63)/64,tiles=stride*((p.h+63)/64);
         uint dst=nx*ny*p.refs*85+pitch*((p.h+15)/16)+11u*tiles+1u+2u*(coord.y*stride+coord.x);
         outData[dst]=txVotes[2*q];
@@ -370,9 +370,55 @@ uint weakMask(uint start,uint quadrant){
     return mask;
 }
 shared uint phaseSad[7*9];
+// Compare PA motion against independent horizontal, vertical and DC
+// predictions on 32x32 quadrants. The edges come from the source, so
+// the result is only an effort hint, never an actual reconstructed cost.
+// Reuse scratch of the (separate) integer motion dispatch.
+void contest(ivec2 tile,uint start,uint dest){
+    uint i=gl_LocalInvocationIndex,q=i/32u,x=i%32u;
+    ivec2 o=tile*64+ivec2(q&1u,q>>1)*32;
+    int top=load8(p.base,o+ivec2(x,-1));
+    int left=load8(p.base,o+ivec2(-1,x));
+    sad8[i]=uint(top+left);
+    barrier();
+    if(x==0u){
+        uint sum=32u;
+        for(uint j=0;j<32u;j++)sum+=sad8[i+j];
+        sad16[q]=sum>>6;
+    }
+    barrier();
+    int dc=int(sad16[q]);
+    uvec3 sad=uvec3(0);
+    for(int y=0;y<32;y++){
+        int h=load8(p.base,o+ivec2(-1,y));
+        int v=load8(p.base,o+ivec2(x,y));
+        sad+=uvec3(abs(ivec3(v)-ivec3(h,top,dc)));
+    }
+    sad8[i]=sad.x;sad8[128+i]=sad.y;sad8[256+i]=sad.z;
+    barrier();
+    if(x==0u){
+        uvec3 sum=uvec3(0);
+        for(uint j=0;j<32u;j++)sum+=uvec3(sad8[i+j],sad8[i+j+128],sad8[i+j+256]);
+        uint intra=min(sum.x,min(sum.y,sum.z));
+        uint inter=0xffffffffu;
+        for(uint r=0;r<p.refs;r++)
+            inter=min(inter,outData[start+r*85+1+q]&0xfffffu);
+        // Never infer spatial costs from clamped borders.
+        uint vote=0;
+        if(o.x>0 && o.y>0 && inter<=8192u && inter<=intra+256u){
+            vote=1u+uint(inter<=4096u && 4u*inter+256u<=3u*intra);
+            if(vote==2u && inter<=2048u && 2u*inter+512u<=intra)vote=3u;
+        }
+        sad32[q]=vote;
+    }
+    barrier();
+    if(i==0u)outData[dest+13u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=
+        sad32[0]|(sad32[1]<<8)|(sad32[2]<<16)|(sad32[3]<<24);
+}
 void probeSubpel(ivec2 tile,uint start,uint dest){
     uint lane=gl_LocalInvocationIndex;
     if(p.rankMode!=0u && p.rankMode<=8u && lane<4u)weakRefs[lane]=weakMask(start,lane);
+    if((p.txMode&256u)!=0u)contest(tile,start,dest);
     if(lane<63)phaseSad[lane]=0;
     if(p.tree>=18u && lane<p.refs)fitVote[lane]=lowAffineGain(start+85u*lane,p.tree==19u);
     barrier();
@@ -507,6 +553,7 @@ void makePairs(){
     }
     if(tile.x>=nx || tile.y>=ny || (p.tree==4 && p.refs<2)){
         if(lane==0){
+            if((p.txMode&256u)!=0u&&!blend)outData[dest+13u*stride+1u]=0u;
             outData[dest]=0;
             if(p.rankMode!=0u && p.rankMode<=8u)outData[dest+10u*gl_NumWorkGroups.x*gl_NumWorkGroups.y+1u]=0u;
         }

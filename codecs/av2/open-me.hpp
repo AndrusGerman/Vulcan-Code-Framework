@@ -28,7 +28,7 @@ struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h+Dip::matrixBytes;}
     std::unique_ptr<Dip> dip;
-    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+13*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+14*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -477,9 +477,27 @@ struct OpenMe {
         if(total>5120||peak>640)return 0;
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
+    static unsigned contestVote(const MotionTable& table,const VkcfMePlane& src,unsigned bx,unsigned by,unsigned q){
+        auto block=table.block(bx,by);
+        const unsigned x=bx*64+(q&1)*32,y=by*64+(q>>1)*32;
+        if(!block||!x||!y)return 0;
+        auto at=[&](unsigned a,unsigned b){return int(src.data[b*src.stride+a]);};
+        unsigned mean=32;
+        for(unsigned i=0;i<32;i++)mean+=at(x+i,y-1)+at(x-1,y+i);
+        int dc=0,h=0,v=0;
+        for(unsigned j=y;j<y+32;j++)for(unsigned i=x;i<x+32;i++){
+            int val=at(i,j);
+            dc+=std::abs(val-int(mean/64));h+=std::abs(val-at(x-1,j));v+=std::abs(val-at(i,y-1));
+        }
+        unsigned inter=~0u,intra=std::min({dc,h,v});
+        for(unsigned r=0;r<table.refs;r++)inter=std::min(inter,block[85*r+1+q]&0xfffffu);
+        if(inter>8192||inter>intra+256)return 0;
+        if(inter>4096||4*inter+256>3*intra)return 1;
+        return inter<=2048&&2*inter+512<=intra?3:2;
+    }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
              unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
-             uint32_t* dipVotes=nullptr,const void* matrix=nullptr){
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr,unsigned contestMode=0){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -489,6 +507,7 @@ struct OpenMe {
         mosaic=mosaic&&local&&tree==3&&proposals&&vectors&&warp==10&&count>10*tiles;
         if(!proposals||!vectors||tree!=3||warp!=10||count<=11*tiles)rankMode=0;
         if(!proposals||!vectors||tree!=3||warp!=10||count<=13*tiles)txMode=0;
+        if(!proposals||!vectors||tree!=3||warp!=10||count<=14*tiles)contestMode=0;
         if(rate)proposals[count-1]=0;
         const unsigned size=w*h;
         auto dst=static_cast<uint8_t*>(g.input.ptr)+offset;
@@ -522,7 +541,7 @@ struct OpenMe {
             used|=1u<<choice;
             slots|=(choice+1)<<(4*r);
         }
-        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode};
+        struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode|(contestMode?256u:0u)};
         if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
         if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);
@@ -572,6 +591,7 @@ struct OpenMe {
             if(proposals){
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
+                if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
                 if(txMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,tiles*8);
                 if(rankMode)std::memcpy(proposals+10*tiles,map+cells+10*tiles+1,tiles*4);
                 if(mosaic)std::memcpy(proposals+9*tiles,map+cells+9*tiles+1,tiles*4);

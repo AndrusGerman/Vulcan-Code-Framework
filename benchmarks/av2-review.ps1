@@ -54,6 +54,29 @@ function Assert-Av2Tx($Profile,[int]$Mode){
     }
     if(!$t.strict.calls -and !$t.matched.calls){throw 'No GPU transform recommendations consumed'}
 }
+function Assert-Av2Contest($Profile,[int]$Mode){
+    $r=$Profile.contest_gpu
+    if([int]$r.mode -ne $Mode -or $Mode -lt 0 -or $Mode -gt 6){throw 'Contest policy mismatch'}
+    if(!$Mode){return}
+    foreach($key in 'mode','frames','tiles','checked','errors'){
+        if($null -eq $r.$key -or $r.$key -lt 0 -or $r.$key -ne [long]$r.$key){throw 'Invalid contest counters'}
+    }
+    $audit=!($Mode%2)
+    if(!$r.frames -or $r.frames -ne $Profile.open_me.frames -or $r.errors -or $r.tiles -lt $r.frames -or
+       $r.checked -ne 4*[int]$audit*$r.tiles -or $r.bins.Count -ne 3){throw 'Spatial map coverage or audit mismatch'}
+    $blocks=0
+    for($i=0;$i -lt 3;$i++){
+        $b=$r.bins[$i]
+        foreach($key in 'blocks','generated','intra'){
+            if($null -eq $b.$key -or $b.$key -lt 0 -or $b.$key -ne [long]$b.$key){throw 'Invalid contest bin'}
+        }
+        if($null -eq $b.ms -or ![double]::IsFinite($b.ms) -or $b.ms -lt 0 -or $b.blocks -gt $b.generated -or
+           $b.intra -gt $b.blocks -or (!$b.blocks -and ($b.ms -or $b.generated)) -or
+           (!$audit -and ($b.ms -or $b.intra -or ($b.blocks -and $i -lt (5-$Mode)/2)))){throw 'Inconsistent spatial decisions'}
+        $blocks+=$b.blocks
+    }
+    if(!$blocks){throw 'Missing spatial decisions'}
+}
 function Assert-Av2Tip8($Profile,[int]$Mode){
     $r=$Profile.tip8_gpu
     if([int]$r.mode -ne $Mode -or $Mode -notin 0,1,2){throw 'TIP8 mode mismatch'}
