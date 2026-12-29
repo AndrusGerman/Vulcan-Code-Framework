@@ -803,3 +803,41 @@ Se consiguieron 1,8320× (+83,20 % de rendimiento, −45,41 % de tiempo), con un
 Los 2070 envíos para 115 imágenes de CDEF se completaron. La categoría de medición incluye 115 selecciones conjuntas adicionales. Su máximo individual fue 6,21 ms. La suma de las marcas de GPU de todas las categorías fue 4,82 s. La telemetría de la RTX dio 4,80 % medio, 41 % de pico y 447 MiB máximos en 223 lecturas válidas. En CPU únicamente se pudieron leer 94 de las 230 muestras, todas al 0 %. Las decisiones de modo estuvieron activas 67,69 s y ocuparon 30,68 s en exclusiva entre las etapas instrumentadas. Es preferible trasladar más trabajo de selección de candidatos que reducir el tiempo de los envíos actuales.
 
 La decodificación independiente mostró las 240 imágenes de ambas salidas. El verificador de color confirmó 10 bits, rango limitado, CICP 9/16/9, dos mensajes de metadatos MDCV coincidentes con el origen por vídeo y cero errores. La diferencia de calidad está a solo 0,042 puntos del límite del ensayo, que usa VMAF sobre imágenes convertidas a SDR de 1080p. El archivo de prueba contiene únicamente el vídeo en IVF. Se conserva el original de Shang-Chi y la conversión de la película sigue pendiente de una ventaja reproducible de 2×.
+
+## 2.81. Predicción matricial intra en Vulkan
+
+La prueba evalúa las seis matrices DIP de SVT-AV2 y sus transpuestas sobre siete cuadrículas alineadas. Los bloques son de 16×16, 32×32, 64×64, 16×32, 32×16, 32×64 y 64×32. El shader recibe los pesos del codificador en ejecución, forma 11 entradas a partir de los bordes de luma de preanálisis y mide la suma de diferencias absolutas en las 64 posiciones nativas de la matriz. Los pesos ocupan 8448 bytes. La tabla de clasificación usa una palabra de 32 bits por bloque. Los siete despachos comparten el envío y las superficies de la búsqueda de movimiento. Las imágenes recicladas invalidan la marca de disponibilidad antes del análisis.
+
+Estos costes son aproximaciones a la decisión final de SVT. El preanálisis usa luma original de 8 bits, muestras anteriores a la interpolación y prolongación de bordes. El codificador usa vecinos reconstruidos y considera la señalización, la transformación y la cuantización. El filtro experimental actúa solo en la primera selección de PD1 de imágenes inter, con al menos un candidato previo. Se respetan los modos preservados por la caché, regiones intra, segmentos sin pérdidas, croma separado y bloques sin cobertura.
+
+VKCF_AV2_DIP vale cero de forma predeterminada. En dual y dual-flujo los sufijos del banco de pruebas activan las siguientes variantes.
+
+| Ensayo | Auditoría | Decisión propuesta |
+| --- | --- | --- |
+| -dip1 | -dip2 | Conservar las cuatro mejores, restringido a capas altas |
+| -dip3 | -dip4 | Conservar las dos mejores, restringido a capas altas |
+| -dip5 | -dip6 | Conservar la mejor en todas las capas elegibles |
+| -dip7 | -dip8 | Como el anterior y suprimir DIP cuando la aproximación DC empata o gana |
+
+Las auditorías comprueban la clasificación de todas las cuadrículas con un producto matricial escalar independiente y mantienen todas las opciones nativas. Guardan por capa temporal la cantidad de candidatos evaluados, exclusiones propuestas, descartes nativos y ganadores afectados. El ganador de una decisión de bloque puede quedar fuera del árbol definitivo. El banco de pruebas exige igualdad SHA-256 con el control de la misma ronda y excluye auditorías de los resultados de rendimiento aceptados. benchmarks/av2-dip-check.ps1 permite repetir la comprobación con -Directory, -Baseline y -Audit 6.
+
+### Diagnóstico de 96 imágenes en Silent
+
+Se usaron el mismo preset 5, LP automático, CRF 132 y TPL7 de la versión anterior. Se probó una ronda de tipHD96 con 31 filas de CDEF por envío. Los tiempos incluyen la entrada, la codificación y el vaciado del vídeo AV02.
+
+| Variante | Segundos | fps | Bytes | VMAF tras mapeo a SDR |
+| --- | ---: | ---: | ---: | ---: |
+| CPU SIMD | 25,511 | 3,763 | 481 948 | 90,145 |
+| TPL7 | 17,411 | 5,514 | 493 349 | 88,194 |
+| DIP6 con verificación escalar | 30,082 | 3,191 | 493 349 | 88,194 |
+| DIP3 | 19,714 | 4,870 | 494 332 | 88,137 |
+
+DIP6 verificó 1 986 450 bloques sin diferencias y reprodujo el SHA-256 de TPL7. La propuesta de conservar solo la primera predicción habría descartado 11 141 de los 25 953 ganadores DIP. DIP3 omitió 513 160 de 615 792 predicciones elegibles. Tardó más que TPL7 y perdió 2,008 puntos VMAF frente a CPU en esa ronda. El coste acumulado en Vulkan de movimiento abierto, incluidas sus etapas adicionales, pasó de 48,20 ms con TPL7 a 141,67 ms con DIP3.
+
+### Auditoría UHD
+
+audit281-uhd utilizó tip96 con 15 filas de CDEF, DIP6 y VKCF_AV2_DETAIL=1. La salida coincide por SHA-256 con la ruta TPL7 de loop280-uhd. De 95 imágenes inter se comprobaron 7 854 600 entradas de la tabla, sin discrepancias. Se registraron 1 889 748 candidatos DIP en 157 479 decisiones de bloque. Conservar solo el primero habría excluido 25 243 de 57 292 ganadores DIP (44,06 %). Los candidatos que se proponía omitir consumieron 1209,08 ms de trabajadores, un 1,34 % de los 90 252,22 ms medidos en las decisiones PD1 de imágenes inter. Esta auditoría con doble cálculo no mide la velocidad de producción.
+
+La selección inicial acumuló 33 316,95 ms de trabajadores. Los bloques de más de 1024 píxeles concentraron 25 889,96 ms (77,71 %). Entre las predicciones de una referencia, el grupo de movimiento deformado y otros modos complejos consumió 4891 ms y SVT descartó 700 750 de 797 251 candidatos al realizar la selección inicial. Las predicciones compuestas acumularon 7724 ms. Se priorizarán las decisiones sobre bloques grandes. DIP permanece desactivado en el perfil de conversión.
+
+Pasaron 15 pruebas de CTest, la validación de sincronización de Khronos, spirv-val y la comprobación de 18 perfiles manipulados. Las pruebas sintéticas usan matrices independientes, empates, rectángulos, bordes, relleno y centinelas de memoria.

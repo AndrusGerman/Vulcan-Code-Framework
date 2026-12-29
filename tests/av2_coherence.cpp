@@ -102,7 +102,7 @@ int main(){
     constexpr unsigned tw=580,th=516,tx=(tw+63)/64,ty=(th+63)/64,nt=tx*ty;
     constexpr unsigned tc=((tw+15)/16)*((th+15)/16),ts=tw+24;
     static_assert(tc>13*nt);
-    compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th));
+    compute::Search txGpu(true,OpenMe::inBytes(tw,th),OpenMe::outBytes(tw,th,true));
     OpenMe txMe(txGpu);
     av2::MotionTable tm(tw,th,7);
     std::vector<uint8_t> images(8*ts*th);
@@ -136,5 +136,25 @@ int main(){
         }
     }
     if(!votes[0]||!votes[1]||!votes[2]||mask!=255)return 15;
+    // Independent matrices exercise the fixed-point math, the transpose
+    // and deterministic ties without linking SVT into this test.
+    std::array<uint16_t,6*11*64> coeff{};
+    for(auto& v:coeff)v=uint16_t(850+rng()%360);
+    const unsigned entries=av2::Dip::words(tw,th);
+    if(entries>3*tc)return 16;
+    std::vector<uint32_t> grid(entries+2,0xffffffffu);
+    for(unsigned pass=0;pass<2;pass++){
+        if(pass)std::fill_n(images.data(),ts*th,0);
+        txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                 false,true,true,10,3,5,true,3,true,3,2,8,grid.data()+1,coeff.data());
+        if(!txMe.dip || txMe.dip->verify(refs[0],tw,th,grid.data()+1))return 17;
+        if(grid.front()!=~0u||grid.back()!=~0u||(out.back()>>24)!=0xb1u)return 18;
+        unsigned valid=0;
+        for(unsigned j=1;j<=entries;j++)if(grid[j]){
+            if(pass && grid[j]!=0x1000f003u)return 19;
+            ++valid;
+        }
+        if(!valid)return 20;
+    }
     return 0;
 }

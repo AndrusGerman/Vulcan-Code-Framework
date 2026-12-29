@@ -1,5 +1,6 @@
 #pragma once
 #include "hooks.h"
+#include "dip.hpp"
 #include "../../compute/motion/search.hpp"
 #include <array>
 #include <algorithm>
@@ -25,8 +26,9 @@ struct MotionTable {
 
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
-    static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h;}
-    static unsigned outBytes(unsigned w,unsigned h){return ((w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+13*((w+63)/64)*((h+63)/64)+1)*4;}
+    static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h+Dip::matrixBytes;}
+    std::unique_ptr<Dip> dip;
+    static unsigned outBytes(unsigned w,unsigned h,bool withDip=false){return ((withDip?Dip::words(w,h):0)+(w/64)*(h/64)*85*maxRefs+((w+15)/16)*((h+15)/16)+13*((w+63)/64)*((h+63)/64)+1)*4;}
     struct Resident {
         uint64_t id=0,stamp=0;
         const uint8_t* address=nullptr;
@@ -440,7 +442,8 @@ struct OpenMe {
         return (best+1)|((sad<=512&&peak<=256&&total<=2048)?8u:0u);
     }
     void run(compute::Search& g,unsigned offset,MotionTable& table,const VkcfMePlane* planes,
-             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0){
+             unsigned w,unsigned h,bool check,unsigned tree,uint32_t* decisions,uint32_t* proposals,bool angular,bool probe,bool vectors,unsigned warp=0,unsigned local=0,unsigned budget=0,bool mosaic=false,unsigned fit=0,bool split=false,unsigned coherence=0,unsigned rankMode=0,unsigned txMode=0,
+             uint32_t* dipVotes=nullptr,const void* matrix=nullptr){
         const unsigned tiles=((w+63)/64)*((h+63)/64);
         vectors=vectors && 8*tiles<=((w+15)/16)*((h+15)/16);
         const bool dualSpace=9*tiles<=((w+15)/16)*((h+15)/16);
@@ -484,6 +487,8 @@ struct OpenMe {
             slots|=(choice+1)<<(4*r);
         }
         struct {uint32_t base,w,h,plane,slots,refs,tree,coherence,rankMode,txMode;} pc{offset/4,w,h,size/4,slots,table.refs,0,coherence,rankMode,txMode};
+        if(dipVotes&&!matrix)throw std::invalid_argument("Missing DIP matrix");
+        if(dipVotes&&!dip)dip=std::make_unique<Dip>(g,matrix);
         g.device->resetCommandPool(*g.commands);
         g.cb.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
         g.startTiming(compute::Search::OpenME);
@@ -514,7 +519,10 @@ struct OpenMe {
                 }
             }
         }
+        const unsigned dipBase=outBytes(w,h)/4;
+        if(dipVotes)dip->record(g,offset,w,h,offset+(cacheSize+1)*size,dipBase);
         g.finish();
+        if(dipVotes)std::memcpy(dipVotes,static_cast<const uint32_t*>(g.output.ptr)+dipBase,Dip::words(w,h)*4);
         if(tree){
             auto map=static_cast<const uint32_t*>(g.output.ptr)+table.words.size();
             unsigned cells=((w+15)/16)*((h+15)/16);

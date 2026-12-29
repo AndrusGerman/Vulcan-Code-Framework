@@ -301,6 +301,15 @@ struct Session {
     bool mosaic()const{return (mode==69||mode==71)&&(localMode&1u)&&mosaicMode;}
     Counter mosaicTiles{0},mosaicWrong{0},mosaicTried{0},mosaicAccepted{0},mosaicLow{0},mosaicWeak{0};
     Counter localDropped[4]{};
+    const unsigned dipMode=[](){
+        char v[2]={};
+        return GetEnvironmentVariableA("VKCF_AV2_DIP",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned dip()const{return mode==71||mode==69?dipMode:0u;}
+    uint64_t dipFrames=0,dipBlocks=0,dipVerified=0,dipErrors=0;
+    struct DipReport {
+        Counter blocks{0},trials{0},removed{0},rejected{0},wins{0},misses{0},ns{0};
+    } dipReport[8]{};
     const unsigned txMode=[](){
         char v[2]={};
         return GetEnvironmentVariableA("VKCF_AV2_TX",v,2)==1&&v[0]>='1'&&v[0]<='8'?unsigned(v[0]-'0'):0u;
@@ -471,6 +480,14 @@ struct Session {
         if(recon)j["recon_cache"]={{"dense",dense},{"hits",recon->hits},{"uploads",recon->copies},
             {"queries",recon->queries.load()},{"potential",recon->potential},{"empty",recon->empty},
             {"reserved_bytes",recon->resident},{"slots",av2::ReconWindow::slots}};
+        if(dip()){
+            auto& r=j["dip_gpu"];
+            r={{"mode",dip()},{"frames",dipFrames},{"blocks",dipBlocks},{"checked",dipVerified},
+               {"errors",dipErrors},{"matrix_bytes",av2::Dip::matrixBytes},{"map_bytes",4*dipBlocks}};
+            for(auto& l:dipReport)r["layers"].push_back({{"blocks",l.blocks.load()},{"trials",l.trials.load()},
+                {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
+                {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
+        }
         if(tx()){
             auto& r=j["tx_gpu"];
             r={{"mode",tx()},{"frames",txFrames},{"audit",!(tx()&1u)},
@@ -588,7 +605,7 @@ struct Session {
                 {"checked",open->verified},{"differences",open->differences},{"pending",tables.size()},
                 {"tree_checked",open->treeChecks},{"tree_differences",open->treeErrors},{"table_bytes",open->tableBytes},
                 {"resident_bytes",av2::OpenMe::inBytes(field->w,field->h)},
-                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h)}};
+                {"max_table_bytes",av2::OpenMe::outBytes(field->w,field->h,dip()!=0)}};
         }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
@@ -1496,6 +1513,11 @@ int vkcf_av2_open_enabled(void* opaque){
 }
 void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* planes,
                            unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level){
+    vkcf_av2_open_prepare_dip(opaque,key,planes,n,w,h,map,capacity,level,nullptr);
+}
+void vkcf_av2_open_prepare_dip(void* opaque,const void* key,const VkcfMePlane* planes,
+                              unsigned n,unsigned w,unsigned h,uint32_t* map,unsigned capacity,unsigned* level,
+                              const void* matrix){
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_av2_open_enabled(s)||!n||n>av2::OpenMe::maxRefs||w%4||w<64||h<64)return;
     try{
@@ -1514,11 +1536,23 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         auto dirChecks=s->open->dirChecks,dirErrors=s->open->dirErrors;
         auto anchors=s->open->anchorChecks,anchorErrors=s->open->anchorErrors;
         auto probes=s->open->probeChecks,probeErrors=s->open->probeErrors;
+        uint32_t* dipVotes=s->dip()&&matrix&&tree==3&&map&&capacity>=VKCF_DIP_WORDS(cells)?
+            map+VKCF_DIP_START(cells)+1:nullptr;
+        if(dipVotes)dipVotes[-1]=0;
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
                      s->mode==69||s->mode==71?s->localMode:0u,
-                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx());
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u,s->mosaic()||s->plan()||s->split(),s->fit(),s->split()!=0,s->coherenceMode(),s->rank(),s->tx(),dipVotes,matrix);
+        if(dipVotes){
+            const unsigned count=av2::Dip::words(w,h);
+            ++s->dipFrames;s->dipBlocks+=count;
+            if(!(s->dip()&1u)){
+                unsigned bad=s->open->dip->verify(planes[0],w,h,dipVotes);
+                s->dipVerified+=count;s->dipErrors+=bad;s->checks+=count;s->errors+=bad;
+            }
+            dipVotes[-1]=VKCF_DIP_TAG|s->dip();
+        }
         if(s->tx()){
             const unsigned nx=(w+63)/64,ny=(h+63)/64,tiles=nx*ny;
             if(cells>13*tiles){
@@ -1847,7 +1881,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             }
             if(s->route>=20){
                 extra+=av2::OpenMe::inBytes(w,h);
-                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h));
+                minOut=std::max(minOut,av2::OpenMe::outBytes(w,h,s->dip()!=0));
             }
             if(s->recon){
                 s->recon->reset();
@@ -1914,6 +1948,18 @@ void vkcf_av2_pair_stats(void* opaque,unsigned pairs,unsigned singles){
     s->pairBlocks.fetch_add(1,std::memory_order_relaxed);
     if(pairs)s->pairRejected.fetch_add(pairs,std::memory_order_relaxed);
     if(singles)s->singleRejected.fetch_add(singles,std::memory_order_relaxed);
+}
+unsigned vkcf_dip_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->dip():0u;
+}
+void vkcf_dip_record(void* opaque,unsigned layer,unsigned trials,unsigned removed,unsigned rejected,
+                     unsigned win,unsigned miss,uint64_t ns){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!s->dip()||!trials)return;
+    if(layer>=8||removed>trials||rejected>removed||miss>win||((s->dip()&1u)&&miss)){++s->errors;return;}
+    auto& l=s->dipReport[layer];
+    ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
 }
 unsigned vkcf_tx_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

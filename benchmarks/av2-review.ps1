@@ -6,6 +6,31 @@ function Assert-Av2Storage($Profile,[int]$Expected){
        $s.allocations -lt $s.chunks -or $s.assigned -lt 131072 -or $s.reserved -gt 12GB -or
        $s.reserved -lt $s.assigned -or !$s.peak_working_set){throw 'Incomplete mapped picture storage'}
 }
+function Assert-Av2Dip($Profile,[int]$Mode){
+    $d=$Profile.dip_gpu
+    if([int]$d.mode -ne $Mode -or $Mode -notin 0..8){throw 'DIP mode mismatch'}
+    if(!$Mode){return}
+    $audit=$Mode%2 -eq 0
+    if(!$d.frames -or $d.frames -ne $Profile.open_me.frames -or !$d.blocks -or
+       $d.errors -ne 0 -or $d.matrix_bytes -ne 8448 -or $d.map_bytes -ne 4*$d.blocks -or
+       ($audit -and $d.checked -ne $d.blocks) -or (!$audit -and $d.checked) -or
+       $d.layers.Count -ne 8){throw 'Incomplete DIP map'}
+    $total=0
+    foreach($l in $d.layers){
+        foreach($name in 'blocks','trials','excluded','wins','misses','rejected','excluded_worker_ms'){
+            if($null -eq $l.$name -or ![double]::IsFinite([double]$l.$name) -or $l.$name -lt 0){throw 'Invalid DIP count'}
+        }
+        if($l.trials -lt $l.blocks -or $l.trials -gt 12*$l.blocks -or
+           $l.excluded -gt $l.trials -or $l.excluded -lt 0 -or $l.wins -gt $l.blocks -or
+           $l.misses -gt $l.wins -or $l.misses -lt 0 -or $l.rejected -lt 0 -or
+           $l.misses+$l.rejected -gt $l.excluded -or $l.excluded_worker_ms -lt 0 -or
+           (!$audit -and ($l.misses -or $l.rejected -or $l.excluded_worker_ms))){
+            throw 'Inconsistent DIP decision trace'
+        }
+        $total+=$l.excluded
+    }
+    if(!$total){throw 'No DIP predictions evaluated by the shortcut'}
+}
 function Assert-Av2Tx($Profile,[int]$Mode){
     $t=$Profile.tx_gpu
     if([int]$t.mode -ne $Mode -or $Mode -notin 0..8){throw 'GPU transform policy mismatch'}

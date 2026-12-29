@@ -47,6 +47,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorDip=$env:VKCF_AV2_DIP
+        $dipMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-dip([1-8])$'){
+            $mode=$Matches[1]
+            $dipMode=[int]$Matches[2]
+        }
         $priorTx=$env:VKCF_AV2_TX
         $txMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tx([1-8])$'){
@@ -199,6 +205,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_DIP="$dipMode"
             $env:VKCF_AV2_TX="$txMode"
             $env:VKCF_AV2_RANK="$rankMode"
             $env:VKCF_AV2_REVIEW="$reviewMode"
@@ -235,6 +242,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_DIP=$priorDip
             $env:VKCF_AV2_TX=$priorTx
             $env:VKCF_AV2_RANK=$priorRank
             $env:VKCF_AV2_REVIEW=$priorReview
@@ -330,6 +338,7 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        Assert-Av2Dip $p $dipMode
         Assert-Av2Tx $p $txMode
         Assert-Av2Rank $p $rankMode
         Assert-Av2Review $p $reviewMode
@@ -679,6 +688,7 @@ for($round=0;$round -lt $Rounds;$round++){
             tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             coherenceMode=$coherenceMode;cells32=$p.coherence.cells32;cells64=$p.coherence.cells64;regions128=$p.field.regions128;
             cdefRows=[int]$p.cdef_gpu.band_rows;cdefSubmits=$cdefSubmits;
+            dipMode=$dipMode;dipBlocks=[long]$p.dip_gpu.blocks;
             txMode=$txMode;txFrames=[long]$p.tx_gpu.frames;scheme=$clockGuard.Scheme;
             rankMode=$rankMode;rankTiles=[long]$p.rank_gpu.tiles;
             reviewMode=$reviewMode;reviewCalls=($p.review.calls -join ',');
@@ -719,12 +729,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
-    if($row.mode -match '^(.+)-tx[2468]$'){
+    if($row.mode -match '^(.+)-(?:tx|dip)[2468]$'){
         $target=$Matches[1]
         $peer=@($rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round})
         if($peer.Count -ne 1 -or $row.sha256 -ne $peer[0].sha256 -or
            $row.cdefRows -ne $peer[0].cdefRows -or $row.cdefSubmits -ne $peer[0].cdefSubmits){
-            throw "Missing or mismatched transform control $target"
+            throw "Missing or mismatched transform or DIP control $target"
         }
         continue
     }

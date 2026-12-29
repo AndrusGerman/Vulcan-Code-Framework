@@ -1,0 +1,72 @@
+#version 450
+// One workgroup per block. AV2 matrix predictors are compared on their
+// native 8x8 grid before upsampling, using the preanalysis luma plane.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer Src { uint words[]; };
+layout(set=0,binding=1,std430) writeonly buffer Dst { uint ranks[]; };
+layout(push_constant) uniform PC { uint base,width,height,weights,dest,bw,bh; } p;
+shared int edge[11];
+shared uint partial[13*65];
+shared uint cost[13];
+int sample8(uint x,uint y){
+    uint i=min(x,p.width-1u)+min(y,p.height-1u)*p.width;
+    return int((words[p.base+i/4]>>((i%4)*8))&255u);
+}
+void main(){
+    uint i=gl_LocalInvocationIndex;
+    uvec2 shape=uvec2(p.bw,p.bh);
+    uvec2 o=gl_WorkGroupID.xy*shape;
+    uint outIndex=p.dest+gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    if(o.x==0u||o.y==0u){
+        if(i==0u)ranks[outIndex]=0;
+        return;
+    }
+    if(i==0u)edge[0]=sample8(o.x-1,o.y-1);
+    if(i<10u){
+        bool top=i<5u;
+        uint n=(top?p.bw:p.bh)/4u;
+        uint start=(i%5u)*n;
+        int sum=0;
+        for(uint j=0;j<n;j++)sum+=top?sample8(o.x+start+j,o.y-1):sample8(o.x-1,o.y+start+j);
+        uint pos=i%5u==4u?(top?9u:10u):(top?1u:5u)+i%5u;
+        edge[pos]=(sum+int(n/2))/int(n);
+    }
+    barrier();
+    uvec2 a=uvec2(i%8u,i/8u);
+    uvec2 xy=o+(a+1u)*(shape/8u)-1u;
+    uvec2 yx=o+(a.yx+1u)*(shape/8u)-1u;
+    int v=sample8(xy.x,xy.y),t=sample8(yx.x,yx.y);
+    int dc=0;
+    for(int j=1;j<=8;j++)dc+=edge[j];
+    partial[12*65+i]=uint(abs(v-((dc+4)/8)));
+    const int order[11]=int[11](0,5,6,7,8,1,2,3,4,10,9);
+    for(uint m=0;m<6;m++){
+        ivec2 dot2=ivec2(512);
+        for(uint j=0;j<11;j++){
+            uint packed=words[p.weights+(m*11+j)*32+i/2];
+            int w=int((packed>>(16*(i%2)))&65535u)-1024;
+            dot2+=w*ivec2(edge[j],edge[order[j]]);
+        }
+        ivec2 err=abs(ivec2(v,t)-clamp(dot2>>10,ivec2(0),ivec2(255)));
+        partial[m*65+i]=uint(err.x);
+        partial[(m+6)*65+i]=uint(err.y);
+    }
+    barrier();
+    if(i<13u){
+        uint sum=0;
+        for(uint j=0;j<64;j++)sum+=partial[i*65+j];
+        cost[i]=sum;
+    }
+    barrier();
+    if(i==0u){
+        uint mask=0,word=0;
+        for(uint k=0;k<4;k++){
+            uint best=0xffffffffu,id=0;
+            for(uint m=0;m<12;m++)if(cost[m]<best && (mask&(1u<<m))==0u){best=cost[m];id=m;}
+            if(k==0)word=(id<<24)|(cost[12]<=best?0x10000000u:0u);
+            mask|=1u<<id;
+            if(k==1)word|=mask;
+        }
+        ranks[outIndex]=word|(mask<<12);
+    }
+}

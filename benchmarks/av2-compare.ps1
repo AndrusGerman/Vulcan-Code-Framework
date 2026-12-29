@@ -80,6 +80,11 @@ $cases=foreach($directory in $Directories){
         $geometry=$dimensions
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
         Assert-Av2Storage $p ([int]$row.storageMapped)
+        $dip=[int]$row.dipMode
+        Assert-Av2Dip $p $dip
+        if([long]$row.dipBlocks -ne [long]$p.dip_gpu.blocks -or ($row.mode -in 'cpu','cpu-reference' -and $dip)){
+            throw "Invalid DIP coverage $base"
+        }
         $tx=[int]$row.txMode
         Assert-Av2Tx $p $tx
         if([long]$row.txFrames -ne [long]$p.tx_gpu.frames -or ($row.mode -in 'cpu','cpu-reference' -and $tx)){
@@ -129,8 +134,18 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutTx=$Mode -replace '-tx[1-8]$',''
-            if(($tx -and $Mode -ne "$withoutTx-tx$tx") -or (!$tx -and $withoutTx -ne $Mode)){throw "Invalid TX label $base"}
+            $withoutDip=$Mode -replace '-dip[1-8]$',''
+            if(($dip -and $Mode -ne "$withoutDip-dip$dip") -or (!$dip -and $withoutDip -ne $Mode)){throw "Invalid DIP label $base"}
+            if($dip){
+                $dim=$geometry.Split('x')
+                $tiles=0
+                foreach($pair in @(@(16,16),@(32,32),@(64,64),@(16,32),@(32,16),@(32,64),@(64,32))){
+                    $tiles+=[math]::Floor([int]$dim[0]/$pair[0])*[math]::Floor([int]$dim[1]/$pair[1])
+                }
+                if($p.dip_gpu.blocks -ne $tiles*$p.dip_gpu.frames){throw "Incorrect DIP grid size $base"}
+            }
+            $withoutTx=$withoutDip -replace '-tx[1-8]$',''
+            if(($tx -and $withoutDip -ne "$withoutTx-tx$tx") -or (!$tx -and $withoutTx -ne $withoutDip)){throw "Invalid TX label $base"}
             $withoutRank=$withoutTx -replace '-rank[1-8]$',''
             $rank=[int]$row.rankMode
             Assert-Av2Rank $p $rank
@@ -351,7 +366,7 @@ $cases=foreach($directory in $Directories){
         storageMapped=[int]$cpu[0].storageMapped
         geometry=$geometry;miniGop=[int]$cpu[0].miniGop;poolPolicy=[int]$cpu[0].poolPolicy
         scheme=$scheme
-        passed=[int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
+        passed=[int]$gpu[0].dipMode -notin 2,4,6,8 -and [int]$gpu[0].txMode -notin 2,4,6,8 -and [int]$gpu[0].rankMode -notin 2,4,6,8 -and ![int]$gpu[0].reviewMode -and [int]$cpu[0].miniGop -eq 0 -and $geometry -eq '3840x2160' -and [int]$cpu[0].lp -eq 0 -and [int]$cpu[0].poolPolicy -in 0,1,2 -and $stable -and $quiet -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 $totalCpu=($cases|Measure-Object cpuSeconds -Sum).Sum
 $totalHybrid=($cases|Measure-Object hybridSeconds -Sum).Sum

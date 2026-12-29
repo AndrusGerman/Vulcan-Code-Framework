@@ -89,6 +89,21 @@ typedef struct VkcfMePlane {
     uint64_t id;
 } VkcfMePlane;
 VKCF_ME int vkcf_av2_open_enabled(void*);
+// Compact grids in the tail of the picture map. Each grid stores one
+// 32-bit vote per complete aligned block. Together they fit in 3*cells.
+#define VKCF_DIP_GRIDS 7u
+#define VKCF_DIP_START(cells) (1u+VKCF_MOMENT_WORDS+20u*(cells))
+#define VKCF_DIP_WORDS(cells) (VKCF_DIP_START(cells)+1u+3u*(cells))
+#define VKCF_DIP_TAG 0xD1900000u
+static inline unsigned vkcf_dip_shape(unsigned i,unsigned *bw,unsigned *bh){
+    static const unsigned char sizes[7][2]={{16,16},{32,32},{64,64},{16,32},{32,16},{32,64},{64,32}};
+    if(i>=VKCF_DIP_GRIDS)return 0;
+    *bw=sizes[i][0];*bh=sizes[i][1];return 1;
+}
+VKCF_ME unsigned vkcf_dip_policy(void*);
+VKCF_ME void vkcf_dip_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,uint64_t);
+VKCF_ME void vkcf_av2_open_prepare_dip(void*,const void*,const VkcfMePlane*,unsigned,unsigned,unsigned,
+                                      uint32_t*,unsigned,unsigned*,const void*);
 VKCF_ME void vkcf_av2_open_prepare(void*,const void*,const VkcfMePlane*,unsigned,unsigned,unsigned,
                                    uint32_t*,unsigned,unsigned*);
 VKCF_ME const void* vkcf_av2_open_segment(void*,const void*);
