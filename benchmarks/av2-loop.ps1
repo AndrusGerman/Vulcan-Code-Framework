@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorTpl=$env:VKCF_AV2_TPL
+        $tplMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-[a-z0-9]+)*)-tpl([12])$'){
+            $mode=$Matches[1]
+            $tplMode=[int]$Matches[2]
+        }
         $priorSplit=$env:VKCF_AV2_SPLIT
         $splitMode=0
         if($mode -match '^(dual(?:-flujo)?-local[13](?:-[a-z0-9]+)*)-split([1-4])$'){
@@ -133,6 +139,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_TPL="$tplMode"
             $env:VKCF_AV2_SPLIT="$splitMode"
             $env:VKCF_AV2_PLAN="$planMode"
             $env:VKCF_AV2_RD="$rdMode"
@@ -152,6 +159,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_TPL=$priorTpl
             $env:VKCF_AV2_SPLIT=$priorSplit
             $env:VKCF_AV2_PLAN=$priorPlan
             $env:VKCF_AV2_RD=$priorRd
@@ -198,6 +206,7 @@ for($round=0;$round -lt $Rounds;$round++){
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
                $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
                $t.tip.samples -ne [int]$p.tip_gpu.compute.calls -or
+               [int]$t.tpl.samples -ne [int]$p.tpl_gpu.submits -or
                [int]$t.restoration.samples -ne [int]$p.lr_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
             }
@@ -214,6 +223,14 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $tpl=$p.tpl_gpu
+        if([int]$tpl.mode -ne $tplMode -or ($tplMode -and (
+           !$tpl.consumed -or !$tpl.compute.calls -or !$tpl.uploaded_bytes -or
+           $tpl.compute.calls -gt $tpl.submits -or $tpl.submits -gt $tpl.references -or
+           $tpl.differences -or ($tplMode -eq 2 -and $tpl.checked -ne $tpl.consumed) -or
+           ($tplMode -eq 1 -and $tpl.checked)))){
+            throw "Invalid Vulkan TPL search $label"
         }
         $split=$p.split_gpu
         if([int]$split.mode -ne $splitMode -or ($splitMode -and (
@@ -523,6 +540,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            tplMode=$tplMode;tplUsed=$tpl.consumed;tplFallback=$tpl.fallback;tplSubmits=$tpl.submits;tplUploads=$tpl.uploaded_bytes;
             splitMode=$splitMode;splitBlocks=$split.accepted;splitPixels=$split.pixels;
             planMode=$planMode;planBlocks=$planBlocks;planPixels=$plan.pixels;
             rdMode=$rdMode;rdGpu=$rd.gpu_predictions;rdEmpty=$rd.empty_residuals;rdSaved=$rd.skipped_luma_pixels;
@@ -554,6 +572,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-tpl[12]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "TPL search changed output for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-split[24]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

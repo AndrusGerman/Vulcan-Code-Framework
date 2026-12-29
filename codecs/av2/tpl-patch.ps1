@@ -1,0 +1,138 @@
+param([string]$AV2)
+$ErrorActionPreference='Stop'
+$f="$AV2/Source/Lib/Codec"
+$src="$f/src_ops_process.c"
+Update-Source "$f/pcs.h" '    uint32_t *vkcf_map;' @'
+    uint32_t *vkcf_map;
+    void *vkcf_tpl;
+'@
+Update-Source "$f/pcs.c" '    object_ptr->vkcf_map = NULL;' @'
+    object_ptr->vkcf_map = NULL;
+    object_ptr->vkcf_tpl = NULL;
+'@
+Update-Source $src 'static void tpl_mc_flow_dispenser_sb_generic(EncodeContext* enc_ctx, SequenceControlSet* scs,' @'
+#include "vkcf_hooks.h"
+#include <stdlib.h>
+// TPL searches use the original packed luma, not the 8-bit PA pictures.
+// Publish one immutable table before scheduling workers. Its lifetime ends
+// at the frame barrier, including when the picture recurs in another group.
+typedef struct VkcfTplFrame {
+    unsigned w,h,cells,refs,mode;
+    VkcfTplPlane planes[8];
+    uint32_t* starts;
+    VkcfTplScore* scores;
+} VkcfTplFrame;
+static void vkcf_tpl_release(PictureParentControlSet* p){
+    free(p->vkcf_tpl);
+    p->vkcf_tpl=NULL;
+}
+static VkcfTplFrame* vkcf_tpl_prepare(PictureParentControlSet* p,SequenceControlSet* scs){
+    void* owner=scs->static_config.vkcf_session;
+    const TplControls* tc=&p->tpl_ctrls;
+    if(!vkcf_tpl_mode(owner)||scs->static_config.encoder_bit_depth!=SVT_TEN_BIT||
+       p->tpl_src_data_ready||p->slice_type==I_SLICE||p->tpl_data.tpl_slice_type==I_SLICE||
+       tc->dispenser_search_level!=0||tc->subpel_depth!=HALF_PEL||tc->max_mv_starts!=1||
+       tc->subpel_search_type!=USE_2_TAPS||!p->pa_me_data||!p->tpl_data.base_pcs)return NULL;
+    PictureBufferDesc* src=tpl_source_picture(p);
+    const unsigned w=p->enhanced_pic->width,h=p->enhanced_pic->height;
+    const unsigned n=p->av2_cm->ref_frames_info.num_total_refs;
+    if(!src||!src->packed_flag||!src->y_buffer||!w||!h||w>8192||h>8192||((w|h)&15u)||
+       src->width<w||src->height<h||src->y_stride<w||!n||n>7||n>p->pa_me_data->max_cand)return NULL;
+    const unsigned cells=(w/16)*(h/16),slots=cells*n;
+    VkcfTplFrame* t=(VkcfTplFrame*)calloc(1,sizeof(*t)+slots*(sizeof(uint32_t)+sizeof(VkcfTplScore)));
+    if(!t)return NULL;
+    t->w=w;t->h=h;t->cells=cells;t->refs=n;
+    t->starts=(uint32_t*)(t+1);
+    t->scores=(VkcfTplScore*)(t->starts+slots);
+    for(unsigned i=0;i<slots;i++)t->starts[i]=0x80008000u;
+    t->planes[0].pixels=(const uint16_t*)src->y_buffer;t->planes[0].stride=src->y_stride;
+    unsigned valid=0;
+    for(unsigned r=0;r<n;r++){
+        const int group=p->tpl_data.ref_tpl_group_idx[r];
+        if(group>0&&!p->tpl_data.base_pcs->tpl_valid_pic[group])continue;
+        const PictureBufferDesc* ref=(const PictureBufferDesc*)p->tpl_data.tpl_ref_ds_ptr_array[r].picture_ptr;
+        if(!ref||!ref->packed_flag||!ref->y_buffer||ref->width<w||ref->height<h||ref->y_stride<w)continue;
+        t->planes[r+1].pixels=(const uint16_t*)ref->y_buffer;t->planes[r+1].stride=ref->y_stride;
+        valid|=1u<<r;
+    }
+    unsigned used=0;
+    for(unsigned sb=0;sb<p->b64_total_count && valid;sb++){
+        const MeCandidate* list=p->pa_me_data->me_results[sb];
+        if(!list)continue;
+        unsigned bx=get_b64_org_x(p,sb),by=get_b64_org_y(p,sb);
+        for(unsigned y=by;y<by+64&&y<h;y+=16)for(unsigned x=bx;x<bx+64&&x<w;x+=16){
+            unsigned off=svt_aom_get_me_block_offset(x,y,BLOCK_16X16,p->enable_me_8x8,p->enable_me_16x16);
+            const MeCandidate* cand=list+off*p->pa_me_data->max_cand;
+            for(unsigned r=0;r<n;r++){
+                if(!(valid&(1u<<r))||!svt_aom_me_cand_valid(&cand[r]))continue;
+                int dx=cand[r].mv.x,dy=cand[r].mv.y;
+                int rx=(int)x+dx,ry=(int)y+dy;
+                // Only use samples fully inside the visible picture, including the halo.
+                if(rx<1||ry<1||rx+16>=(int)w||ry+16>=(int)h||dx<-4096||dx>4095||dy<-4096||dy>4095)continue;
+                t->starts[r*cells+(y/16)*(w/16)+x/16]=(uint16_t)dx|((uint32_t)(uint16_t)dy<<16);
+                used|=1u<<r;
+            }
+        }
+    }
+    for(unsigned r=0;r<n;r++)if(!(used&(1u<<r)))t->planes[r+1].pixels=NULL;
+    t->mode=used?vkcf_tpl_search(owner,w,h,t->planes,n,t->starts,t->scores):0;
+    if(!t->mode){free(t);return NULL;}
+    return t;
+}
+static void tpl_mc_flow_dispenser_sb_generic(EncodeContext* enc_ctx, SequenceControlSet* scs,
+'@
+Update-Source $src '    uint32_t size      = size_array[dispenser_search_level];' @'
+    const VkcfTplFrame* const gpu_tpl=(const VkcfTplFrame*)pcs->vkcf_tpl;
+    unsigned tpl_used=0,tpl_diff=0,tpl_native=0;
+    uint32_t size      = size_array[dispenser_search_level];
+'@
+Update-Source $src '                    unsigned int err;
+                    const MV     rel = tpl_av2_subpel_search(
+                        pcs->av2_cm, tpl_xd, &pcs->tpl_ctrls, vfp, ref_patch, ref_stride, src16, size, &limits, &err);' @'
+                    unsigned int err;
+                    MV rel;
+                    const VkcfTplScore* match=NULL;
+                    if(gpu_tpl && cand_count==1 && size==16 && (unsigned)ref<gpu_tpl->refs &&
+                       mb_origin_x+16<=gpu_tpl->w && mb_origin_y+16<=gpu_tpl->h &&
+                       !((mb_origin_x|mb_origin_y)&15u) &&
+                       gpu_tpl->planes[0].pixels==(const uint16_t*)src_pic->y_buffer &&
+                       gpu_tpl->planes[0].stride==src_pic->y_stride &&
+                       gpu_tpl->planes[1+ref].pixels==(const uint16_t*)ref_pic_ptr->y_buffer &&
+                       gpu_tpl->planes[1+ref].stride==ref_pic_ptr->y_stride){
+                        const unsigned slot=ref*gpu_tpl->cells+(mb_origin_y/16)*(gpu_tpl->w/16)+mb_origin_x/16;
+                        const uint32_t key=(uint16_t)(cand_x[i]>>3)|((uint32_t)(uint16_t)(cand_y[i]>>3)<<16);
+                        const VkcfTplScore* score=gpu_tpl->scores+slot;
+                        if(key!=0x80008000u && gpu_tpl->starts[slot]==key &&
+                           score->index<25 && score->err<=16777216u)match=score;
+                    }
+                    if(!match || gpu_tpl->mode==2){
+                        rel=tpl_av2_subpel_search(pcs->av2_cm,tpl_xd,&pcs->tpl_ctrls,vfp,
+                                                  ref_patch,ref_stride,src16,size,&limits,&err);
+                    }
+                    if(match){
+                        const int row=((int)match->index/5-2)*4,col=((int)match->index%5-2)*4;
+                        ++tpl_used;
+                        if(gpu_tpl->mode==2)tpl_diff+=err!=match->err||rel.row!=row||rel.col!=col;
+                        else {err=match->err;rel.row=(int16_t)row;rel.col=(int16_t)col;}
+                    }else ++tpl_native;
+'@
+Update-Source $src '        result_model_store(pcs, &tpl_stats, ref_idx, ref_mvs, mb_origin_x, mb_origin_y, size);
+    }' @'
+        result_model_store(pcs, &tpl_stats, ref_idx, ref_mvs, mb_origin_x, mb_origin_y, size);
+    }
+    if((tpl_used||tpl_native) && vkcf_tpl_mode(scs->static_config.vkcf_session))vkcf_tpl_count(scs->static_config.vkcf_session,tpl_used,tpl_diff,tpl_native);
+'@
+Update-Source $src '        pcs->tpl_disp_coded_sb_count = 0;' @'
+        pcs->tpl_disp_coded_sb_count = 0;
+        pcs->vkcf_tpl=vkcf_tpl_prepare(pcs,scs);
+'@
+Update-Source $src '            if (svt_get_empty_object(context_ptr->sbo_output_fifo_ptr, &out_results_wrapper) != SVT_ErrorNone) {
+                return;' @'
+            if (svt_get_empty_object(context_ptr->sbo_output_fifo_ptr, &out_results_wrapper) != SVT_ErrorNone) {
+                vkcf_tpl_release(pcs);
+                return;
+'@
+Update-Source $src '    // padding current recon picture' @'
+    vkcf_tpl_release(pcs);
+    // padding current recon picture
+'@

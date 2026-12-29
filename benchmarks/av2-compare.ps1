@@ -81,13 +81,21 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
-            $withoutSplit=$Mode -replace '-split[1-4]$',''
+            $withoutTpl=$Mode -replace '-tpl[12]$',''
+            $tpl=[int]$row.tplMode
+            if($tpl -ne [int]$p.tpl_gpu.mode -or $tpl -notin 0,1 -or
+               ($tpl -and ($Mode -ne "$withoutTpl-tpl1" -or $p.tpl_gpu.differences -or $p.tpl_gpu.checked -or
+                !$p.tpl_gpu.consumed -or !$p.tpl_gpu.submits -or !$p.tpl_gpu.uploaded_bytes -or
+                $p.tpl_gpu.consumed -ne [long]$row.tplUsed -or $p.tpl_gpu.fallback -ne [long]$row.tplFallback -or
+                $p.tpl_gpu.submits -ne [long]$row.tplSubmits -or $p.tpl_gpu.uploaded_bytes -ne [long]$row.tplUploads)) -or
+               (!$tpl -and $withoutTpl -ne $Mode)){throw "Invalid GPU TPL search $base"}
+            $withoutSplit=$withoutTpl -replace '-split[1-4]$',''
             $split=[int]$row.splitMode
             if($split -ne [int]$p.split_gpu.mode -or $split -notin 0,1,3 -or
-               ($split -and ($Mode -ne "$withoutSplit-split$split" -or $p.split_gpu.differences -or
+               ($split -and ($withoutTpl -ne "$withoutSplit-split$split" -or $p.split_gpu.differences -or
                 $p.split_gpu.checked -or !$p.split_gpu.tiles -or !$p.split_gpu.accepted -or !$p.split_gpu.pixels -or
                 $p.split_gpu.accepted -ne [long]$row.splitBlocks -or $p.split_gpu.pixels -ne [long]$row.splitPixels)) -or
-               (!$split -and $withoutSplit -ne $Mode)){throw "Invalid GPU partition map $base"}
+               (!$split -and $withoutSplit -ne $withoutTpl)){throw "Invalid GPU partition map $base"}
             $withoutPlan=$withoutSplit -replace '-plan[1-4]$',''
             $plan=[int]$row.planMode
             $blocks=[long]$p.plan_gpu.guided+[long]$p.plan_gpu.limited+[long]$p.plan_gpu.strict

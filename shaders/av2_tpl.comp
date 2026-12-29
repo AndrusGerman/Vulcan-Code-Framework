@@ -1,0 +1,81 @@
+#version 450
+// One 10-bit TPL block and reference per group. The PA vector is in
+// integer pixels. One full-pel halo covers both half-pel search steps.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,std430) readonly buffer Input { uint samples[]; };
+layout(set=0,binding=1,std430) writeonly buffer Output { uvec2 result[]; };
+layout(push_constant) uniform Params { uint source,reference,vectors,width,height,dest; } p;
+shared int src[256];
+shared int patchY[18*18];
+shared ivec2 partial[100];
+shared uint cost[25];
+
+int load10(uint base,ivec2 xy){
+    uint index=uint(xy.y)*p.width+uint(xy.x);
+    return int((samples[base+(index>>1)]>>((index&1u)*16u))&1023u);
+}
+int pred(int x,int y){
+    int i=(y>>1)*18+(x>>1);
+    int a=patchY[i];
+    if((x&1)!=0)a=(a+patchY[i+1]+1)>>1;
+    if((y&1)==0)return a;
+    int b=patchY[i+18];
+    if((x&1)!=0)b=(b+patchY[i+19]+1)>>1;
+    return (a+b+1)>>1;
+}
+void testCost(inout int best,int i){
+    if(cost[i]<cost[best])best=i;
+}
+void main(){
+    int lane=int(gl_LocalInvocationIndex);
+    uint cell=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    uint packedMv=samples[p.vectors+cell];
+    // Reserved invalid vector for absent ME candidates.
+    if(packedMv==0x80008000u){
+        if(lane==0)result[p.dest+cell]=uvec2(0xffffffffu,0u);
+        return;
+    }
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*16;
+    ivec2 mv=ivec2(int(packedMv<<16)>>16,int(packedMv)>>16);
+    for(int i=lane;i<256;i+=128)src[i]=load10(p.source,origin+ivec2(i%16,i/16));
+    for(int i=lane;i<324;i+=128){
+        ivec2 xy=origin+mv+ivec2(i%18,i/18)-1;
+        patchY[i]=load10(p.reference,clamp(xy,ivec2(0),ivec2(p.width,p.height)-1));
+    }
+    barrier();
+    if(lane<100){
+        int c=lane/4;
+        int sum=0,sse=0;
+        for(int i=lane%4;i<256;i+=4){
+            int diff=pred(2*(i%16)+c%5,2*(i/16)+c/5)-src[i];
+            sum+=diff;
+            sse+=diff*diff;
+        }
+        partial[lane]=ivec2(sum,sse);
+    }
+    barrier();
+    if(lane<25){
+        int k=4*lane;
+        ivec2 totals=partial[k]+partial[k+1]+partial[k+2]+partial[k+3];
+        uint m=uint(abs((totals.x+2)>>2));
+        int variance=((totals.y+8)>>4)-int((m*m)>>8);
+        cost[lane]=uint(max(variance,0));
+    }
+    barrier();
+    if(lane!=0)return;
+    // Replay the exact strict tie order used by the 2-tap TPL search.
+    int best=12;
+    testCost(best,11);testCost(best,13);testCost(best,7);testCost(best,17);
+    int dx=cost[11]<=cost[13]?-1:1,dy=cost[7]<=cost[17]?-5:5;
+    testCost(best,12+dx+dy);
+    if(best!=12){
+        if(best/5==2)dy=-dy;
+        else if(best%5==2)dx=-dx;
+        int before=best;
+        testCost(best,before+dy);
+        testCost(best,before+dx);
+        if(best!=before)testCost(best,before+dy+dx);
+    }
+    // Index in row-major 5x5 half-pel grid, center at 12.
+    result[p.dest+cell]=uvec2(cost[best],uint(best));
+}

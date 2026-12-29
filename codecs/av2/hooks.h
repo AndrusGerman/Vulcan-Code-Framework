@@ -43,6 +43,14 @@ typedef struct VkcfMomentSource {
     unsigned stride[3];
 } VkcfMomentSource;
 #define VKCF_MOMENT_WORDS ((unsigned)(sizeof(VkcfMomentSource)/sizeof(uint32_t)))
+typedef struct VkcfTplPlane {
+    const uint16_t* pixels;
+    uint32_t stride;
+} VkcfTplPlane;
+typedef struct VkcfTplScore { uint32_t err, index; } VkcfTplScore;
+VKCF_ME unsigned vkcf_tpl_mode(void*);
+VKCF_ME unsigned vkcf_tpl_search(void*,unsigned,unsigned,const VkcfTplPlane*,unsigned,const uint32_t*,VkcfTplScore*);
+VKCF_ME void vkcf_tpl_count(void*,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_tip_moments(void*);
 VKCF_ME unsigned vkcf_rd_distortion(void*);
 VKCF_ME void vkcf_rd_record(void*,unsigned,unsigned,unsigned,unsigned);

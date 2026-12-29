@@ -230,6 +230,84 @@ static bool momentTest(unsigned mode){
     }
     return !vkcf_me_close(s)&&ok;
 }
+// Independent half-pel reference for the single-start TPL path.
+static VkcfTplScore scalarTpl(const uint16_t* src,const uint16_t* ref,unsigned stride){
+    auto sample=[&](int x,int y){
+        const auto* a=ref+(y>>1)*int(stride)+(x>>1);
+        auto h=[&](const uint16_t* r){return (x&1)?(r[0]+r[1]+1)/2:int(r[0]);};
+        return (y&1)?(h(a)+h(a+stride)+1)/2:h(a);
+    };
+    auto cost=[&](int dx,int dy){
+        int sum=0;int64_t squared=0;
+        for(int y=0;y<16;y++)for(int x=0;x<16;x++){
+            const int d=sample(x*2+dx,y*2+dy)-int(src[y*stride+x]);
+            sum+=d;squared+=d*d;
+        }
+        const int64_t m=(sum+2)>>2;
+        int64_t v=(squared+8)/16-(m*m)/256;
+        return uint32_t(v>0?v:0);
+    };
+    int x=0,y=0;
+    unsigned best=cost(0,0);
+    auto probe=[&](int i,int j){
+        const auto d=cost(i,j);
+        if(d<best){best=d;x=i;y=j;}
+        return d;
+    };
+    const auto l=probe(-1,0);const auto r=probe(1,0);
+    const auto u=probe(0,-1);const auto d=probe(0,1);
+    int dx=l<=r?-1:1,dy=u<=d?-1:1;
+    probe(dx,dy);
+    if(x||y){
+        const int a=x,b=y;
+        if(!b)dy=-dy;
+        else if(!a)dx=-dx;
+        probe(a,b+dy);probe(a+dx,b);
+        if(x!=a||y!=b)probe(a+dx,b+dy);
+    }
+    return {best,unsigned(5*(y+2)+x+2)};
+}
+static bool tplTest(){
+    SetEnvironmentVariableA("VKCF_AV2_TPL","1");
+    void* s=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_TPL",nullptr);
+    if(!s)return false;
+    constexpr unsigned w=128,h=128,stride=w+7,n=w*h/256;
+    std::array<uint8_t,w*h> pix{};
+    std::array<uint32_t,n*2> map{},mv{};
+    std::array<uint16_t,stride*h> src{},a{},b{};
+    std::array<VkcfTplScore,n*2> result{};
+    bool ok=vkcf_av2_field(s,pix.data(),w,w,h,0,map.data(),map.size())==26;
+    VkcfMePlane me[]={{pix.data(),w,0},{pix.data(),w,1}};
+    unsigned level=0;
+    vkcf_av2_open_prepare(s,s,me,1,w,h,map.data(),map.size(),&level);
+    vkcf_av2_open_release(s,s);
+    VkcfTplPlane planes[]={{src.data(),stride},{a.data(),stride},{b.data(),stride}};
+    for(unsigned i=0;i<src.size();i++){
+        src[i]=uint16_t(((i+31)*(i^0x9e3779b9u))>>22);
+        a[i]=1023-src[i];
+        b[i]=uint16_t((i*1664525u+(i>>1)*231u)&1023u);
+    }
+    for(unsigned f=0;f<2;f++)for(unsigned i=0;i<n;i++){
+        unsigned x=i%(w/16),y=i/(w/16);
+        mv[f*n+i]=!x||!y||x+1==w/16||y+1==h/16?0x80008000u:f?0xfffe0001u:0x0001fffdu;
+    }
+    auto run=[&]{return vkcf_tpl_search(s,w,h,planes,2,mv.data(),result.data());};
+    ok&=run()==1;
+    for(unsigned f=0;f<2;f++)for(unsigned i=0;i<n;i++){
+        const auto gpu=result[f*n+i];
+        if(mv[f*n+i]==0x80008000u){ok&=gpu.err==UINT32_MAX;continue;}
+        const int p=int((i/(w/16)*stride+i%(w/16))*16);
+        const auto cpu=scalarTpl(src.data()+p,planes[1+f].pixels+p+(f?-2*int(stride)+1:int(stride)-3),stride);
+        ok&=gpu.err==cpu.err&&gpu.index==cpu.index;
+    }
+    src.fill(0);a.fill(1023);b.fill(0);
+    ok&=run()==1;
+    for(unsigned i=0;i<2*n;i++)if(mv[i]!=0x80008000u)ok&=!result[i].err&&result[i].index==12;
+    planes[0].stride=w-1;
+    ok&=!run();
+    return !vkcf_me_close(s)&&ok;
+}
 static bool splitTest(unsigned mode){
     const char opt[]={char('0'+mode),0};
     SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
@@ -284,6 +362,7 @@ static bool planTest(unsigned mode){
     return !vkcf_me_close(s)&&ok;
 }
 int main(){
+    if(!tplTest()){std::fprintf(stderr,"TPL motion mismatch\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!splitTest(i)){std::fprintf(stderr,"Split mask %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!planTest(i)){std::fprintf(stderr,"PD1 plan %u failed\n",i);return 1;}
     if(!momentTest(1)||!momentTest(2)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
