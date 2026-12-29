@@ -1,6 +1,8 @@
 #include "../codecs/av2/phase-pick.h"
 #include "../codecs/av2/spatial-margin.h"
 #include "../codecs/av2/scout.h"
+#include "../codecs/av2/hooks.h"
+#include "../codecs/av2/origin.h"
 #include <array>
 #include <cstdio>
 #define REQUIRE(x) do { if(!(x)) {std::fprintf(stderr,"phase-pick failure at line %d\n",__LINE__);return 1;} } while(0)
@@ -86,5 +88,32 @@ int main(){
     REQUIRE(!vkcf_scout_select(1,3,1,0)&&vkcf_scout_select(2,3,1,2));
     REQUIRE(!vkcf_scout_select(3,4,3,2)&&vkcf_scout_select(4,5,2,2));
     REQUIRE(!vkcf_scout_select(5,5,0,0)&&vkcf_scout_select(6,4,1,0));
+    // Check identity, exact capacity, both references and one rounding
+    // over a rectangular query that starts in the second row of tiles.
+    std::array<uint32_t,1+VKCF_MOMENT_WORDS+19*4> data{};
+    uint16_t planes[3]{};
+    VkcfMomentSource id{};
+    for(int k=0;k<3;k++){id.plane[k]=uintptr_t(planes+k);id.stride[k]=32+8*k;}
+    data[8]=VKCF_RECON_TAG|VKCF_MOMENTS_PRESENT;
+    memcpy(data.data()+13,&id,sizeof(id));
+    auto stats=data.data()+13+VKCF_MOMENT_WORDS;
+    for(unsigned i=0;i<16;i++){
+        stats[4*i]=uint32_t(-int(i+1));stats[4*i+1]=4000+i;
+        stats[4*i+2]=65;stats[4*i+3]=129;
+    }
+    VkcfCenterQuery query{};
+    auto use=[&](int k,unsigned x,unsigned w,unsigned cap,unsigned mode=1){
+        return vkcf_origin_query(data.data(),cap,32,32,x,8,w,16,planes,32,planes+k,32+8*k,mode,&query);
+    };
+    unsigned sse=0;
+    REQUIRE(use(1,8,24,data.size()) && !query.audit && query.taps==0);
+    REQUIRE(vkcf_origin_cost(&query,&sse)==1503 && sse==1503);
+    REQUIRE(use(2,0,32,data.size(),2) && query.audit);
+    REQUIRE(vkcf_origin_cost(&query,&sse)==32 && sse==65);
+    REQUIRE(!use(2,0,32,data.size()-1) && !use(0,0,32,data.size()) && !use(1,7,16,data.size()));
+    REQUIRE(!use(1,8,32,data.size()) && !use(2,0,32,data.size(),0));
+    id.stride[2]++;memcpy(data.data()+13,&id,sizeof(id));
+    REQUIRE(!use(2,0,32,data.size()));
+    data[8]=VKCF_RECON_TAG;REQUIRE(!use(1,0,32,data.size()));
     return 0;
 }

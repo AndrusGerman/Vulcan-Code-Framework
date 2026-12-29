@@ -12,6 +12,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateRange(0,6)][int]$Quota=0,
       [ValidateRange(0,8)][int]$Margin=0,
       [ValidateRange(0,6)][int]$Scout=0,
+      [ValidateRange(0,2)][int]$Origin=0,
       [ValidateRange(0,8)][int]$Phase=0,
       [ValidateRange(0,6)][int]$Fan=0,
       [ValidateRange(0,6)][int]$IntraGate=0,
@@ -86,6 +87,7 @@ $settings=@{
     VKCF_AV2_QUOTA=$Quota
     VKCF_AV2_MARGIN=$Margin
     VKCF_AV2_SCOUT=$Scout
+    VKCF_AV2_ORIGIN=$Origin
     VKCF_AV2_PHASE=$Phase
     VKCF_AV2_FAN=$Fan
     VKCF_AV2_INTRA_GATE=$IntraGate
@@ -141,6 +143,7 @@ try{
     Assert-Av2Quota $p $Quota
     Assert-Av2Margin $p $Margin
     Assert-Av2Scout $p $Scout
+    Assert-Av2Origin $p $Origin
     Assert-Av2Phase $p $Phase
     Assert-Av2Fan $p $Fan
     Assert-Av2IntraGate $p $IntraGate
@@ -160,7 +163,7 @@ try{
        $p.queue_timing.cdef.samples -ne $map+$joint -or !$p.stages.cdef.calls){throw 'Incorrect CDEF routing'}
     if((Get-FileHash -LiteralPath "$prefix.ivf").Hash -ne $hash){throw 'Bitstream changed'}
     $result=[pscustomobject]@{
-        phase=$Phase;margin=$Margin;scout=$Scout;quota=$Quota;fan=$Fan;intraGate=$IntraGate;gdfPlanes=$GdfPlanes;since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$transfer;streamed=[bool]$StreamBands;batch=$Batch;policy=$Policy
+        phase=$Phase;margin=$Margin;scout=$Scout;origin=$Origin;quota=$Quota;fan=$Fan;intraGate=$IntraGate;gdfPlanes=$GdfPlanes;since=$since;device=$p.gpu;trace=$trace;route=$Isolation;staged=[bool]$transfer;streamed=[bool]$StreamBands;batch=$Batch;policy=$Policy
         compact=[bool]$Compact;rank=$Rank;angle=$Angle;keyAngle=$KeyAngle;early=$Early;direct=($Direct -or $DlfPool);dlfPool=[bool]$DlfPool;seedMode=$SeedMode;stopMode=$StopMode;warpCache=$WarpCache;rounds=$p.joint_gpu.rounds;pairEvaluations=$p.joint_gpu.pair_evaluations
         denseBytes=$p.cdef_gpu.dense_bytes;copiedBytes=$p.cdef_gpu.copied_bytes
         map=$map;joint=$joint;maxCdefMs=$p.queue_timing.cdef.peak_ms

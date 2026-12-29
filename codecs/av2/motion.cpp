@@ -546,6 +546,12 @@ struct Session {
     struct Scout { Counter calls{},selected{},integer{},fractional{},changed{},winners{},altered{},ns{}; };
     Scout scouts[8][7]{};
     uint64_t scoutFrames=0,scoutTiles=0;
+    const unsigned originMode=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_ORIGIN",v,2)==1&&(v[0]=='1'||v[0]=='2')?unsigned(v[0]-'0'):0u;
+    }();
+    unsigned origin()const{return originMode && momentsMode==1 && margin()==7 && !scoutMode?originMode:0u;}
+    Counter originHits{0},originPixels{0},originErrors{0},originLarge{0};
     const unsigned phaseMode=[](){
         char v[2]{};
         return GetEnvironmentVariableA("VKCF_AV2_PHASE",v,2)==1&&v[0]>='1'&&v[0]<='8'?
@@ -845,6 +851,9 @@ struct Session {
                 {"excluded",l.removed.load()},{"rejected",l.rejected.load()},{"wins",l.wins.load()},
                 {"misses",l.misses.load()},{"excluded_worker_ms",l.ns.load()/1e6}});
         }
+        if(origin())j["origin_gpu"]={{"mode",origin()},{"hits",originHits.load()},
+            {"pixels",originPixels.load()},{"large",originLarge.load()},{"errors",originErrors.load()},
+            {"checked",origin()==2?originHits.load():0},{"skipped_pixels",origin()==1?originPixels.load():0}};
         if(scout()&&open){
             auto& r=j["scout_gpu"];
             r={{"mode",scout()},{"frames",scoutFrames},{"tiles",scoutTiles},
@@ -2755,6 +2764,18 @@ void vkcf_angle_record(void* opaque,unsigned layer,unsigned trials,unsigned remo
     if(!policy||layer>8||removed>trials||rejected>removed||miss>win||((policy&1u)&&miss)){++s->errors;return;}
     auto& l=layer==8?s->keyReport:s->angleReport[layer];
     ++l.blocks;l.trials+=trials;l.removed+=removed;l.rejected+=rejected;l.wins+=win;l.misses+=miss;l.ns+=ns;
+}
+unsigned vkcf_origin_policy(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&!s->failures?s->origin():0u;
+}
+void vkcf_origin_used(void* opaque,unsigned error,unsigned pixels){
+    auto s=static_cast<Session*>(opaque);
+    if(!s)return;
+    ++s->originHits;s->originPixels+=pixels;
+    if(pixels>=4096)++s->originLarge;
+    if(s->originMode==2)++s->checks;
+    if(error){++s->originErrors;++s->errors;}
 }
 unsigned vkcf_scout_policy(void* opaque){
     auto s=static_cast<Session*>(opaque);

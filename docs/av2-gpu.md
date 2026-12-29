@@ -2408,3 +2408,23 @@ scout1 seleccionó 22.424 referencias y scout5 seleccionó 149.250. El perfil am
 La pérdida de scout5 fue de 0,989 puntos de VMAF y el tamaño creció un 5,20 %, por encima del 5 % admitido. scout1 perdió 0,985 puntos y creció un 4,32 %. Ninguna variante mejora el rendimiento total de margin7. Se conserva 3.23 como referencia experimental. La validación global de 2× sigue pendiente.
 
 AVM decodificó los 240 fotogramas de cada una de las cuatro salidas sin errores y verificó CICP 9/16/9, rango limitado, profundidad de 10 bits y la información de masterización esperada en todos los casos.
+
+## 3.26 · Coste exacto del centro de la búsqueda de movimiento
+
+El perfil experimental origin1 reutiliza los resultados de Vulkan para el vector de movimiento cero en las búsquedas ME y PME. En las imágenes con predicción temporal interpolada (TIP), el shader ya calcula la suma de diferencias y la suma de sus cuadrados para las dos referencias reconstruidas, por regiones de 8×8. Se comprueba la identidad de las imágenes, la dirección y el paso de cada plano, la geometría y la presencia de los datos antes de consumirlos. Se acumulan las estadísticas en 64 bits y se redondea una vez por bloque. SVT calcula el coste de señalizar el vector y continúa con los pasos restantes. No se requieren nuevos envíos ni transferencias.
+
+El perfil origin2 compara ambos resultados con el cálculo de SVT en cada acierto. En probe326-origin2 la RTX 5070 Laptop coincidió en 36.917 de 36.917 comparaciones de varianza y error cuadrático, que cubren 209.884.288 píxeles. Hubo 16.787 bloques de al menos 4.096 píxeles. Se publicaron mapas para 200 de los 240 fotogramas. El lote de GPU más largo duró 19,54 ms. Pasaron las pruebas escalares de límites, identidad y redondeo, la validación Vulkan con SwiftShader, la sonda física y las pruebas de informes, incluidos 32 casos alterados del selector.
+
+### Segunda escena 4K HDR10
+
+Una ronda exploratoria de loop326-scene240 con 240 fotogramas, preset 5, CRF 132, LP 0 y API por fotogramas. Se incluye el arranque y el vaciado. VMAF sobre una copia SDR 1080p con mapeo de tonos y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Tamaño | VMAF | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 127,128 s | — | 1.801.234 B | 96,534 | 53,638 dB |
+| margin7 | 76,033 s | +67,20 % | 1.879.621 B | 95,556 | 52,866 dB |
+| origin1 | 79,844 s | +59,22 % | 1.879.621 B | 95,556 | 52,866 dB |
+
+Las salidas coinciden por SHA-256 con los archivos de CPU y margin7 ya decodificados y verificados en 3.23. Los dos híbridos produjeron exactamente el mismo vídeo, +4,35 % en tamaño y −0,979 puntos VMAF respecto a CPU. Ambos realizaron 6.183 envíos. La utilización global media del dispositivo fue del 7,03 % para margin7 y del 6,60 % para origin1. Los picos de uso de memoria del dispositivo fueron 753 y 737 MiB. El control CPU registró 0,37 % de actividad media de GPU con un pico de 43 %. La carga de otras aplicaciones y las diferencias de tiempo entre tandas impiden atribuir la variación solo al cambio de código.
+
+origin1 evitó el cálculo central sobre 209.884.288 píxeles, pero en esta ronda tardó 3,81 s más que margin7. La selección de modos estuvo activa 43,62 s frente a 41,12 s y ocupó en exclusiva 19,51 s frente a 16,95 s. Se mantiene desactivada la reutilización por defecto. El objetivo de duplicar la tasa de la CPU en esta tanda exigía 63,564 s o menos.

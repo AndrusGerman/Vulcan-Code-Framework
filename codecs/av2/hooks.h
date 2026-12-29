@@ -167,6 +167,8 @@ typedef struct VkcfPhaseHint { unsigned mode,pme,valid,steps; int dx,dy; } VkcfP
 VKCF_ME unsigned vkcf_phase_policy(void*);
 VKCF_ME unsigned vkcf_margin_policy(void*);
 VKCF_ME unsigned vkcf_scout_policy(void*);
+VKCF_ME unsigned vkcf_origin_policy(void*);
+VKCF_ME void vkcf_origin_used(void*,unsigned,unsigned);
 VKCF_ME void vkcf_scout_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_margin_record(void*,unsigned,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_phase_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);

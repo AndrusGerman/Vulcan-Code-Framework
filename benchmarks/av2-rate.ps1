@@ -63,8 +63,11 @@ $fan=$branch.fan
 $quota=$branch.quota
 $margin=$branch.margin
 $scout=$branch.scout
+$origin=$branch.origin
+if($origin -eq 2){throw 'Origin audit is diagnostic only'}
 if($scout -in 2,4,6){throw 'Scout audit is diagnostic only'}
 Assert-Av2Scout $gpu $scout
+Assert-Av2Origin $gpu $origin
 if($margin -in 2,4,6,8){throw 'Margin audit is diagnostic only'}
 Assert-Av2Margin $gpu $margin
 $phase=$branch.phase
@@ -216,6 +219,7 @@ $settings=[ordered]@{
     VKCF_AV2_QUOTA=$quota
     VKCF_AV2_MARGIN=$margin
     VKCF_AV2_SCOUT=$scout
+    VKCF_AV2_ORIGIN=$origin
     VKCF_AV2_PHASE=$phase
     VKCF_AV2_FAN=$fan
     VKCF_AV2_INTRA_GATE=$intraGate
@@ -288,6 +292,7 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2Quota $p $quota
     Assert-Av2Margin $p $margin
     Assert-Av2Scout $p $scout
+    Assert-Av2Origin $p $origin
     Assert-Av2Phase $p $phase
     Assert-Av2Fan $p $fan
     Assert-Av2IntraGate $p $intraGate

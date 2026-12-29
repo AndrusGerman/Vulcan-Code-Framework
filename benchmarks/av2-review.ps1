@@ -280,7 +280,7 @@ function Assert-Av2Storage($Profile,[int]$Expected){
 # Validate the strict one-suffix controls before scheduling even the CPU.
 # Reuse this matcher in the post-encode digest check.
 function Get-Av2RequiredPeer([string]$Mode){
-    if($Mode -match '^(.+)-scout[246]$'){return "$($Matches[1])-margin7"}
+    if($Mode -match '^(.+)-(?:scout[246]|origin[12])$'){return "$($Matches[1])-margin7"}
     if($Mode -match '^(.+-stop(?:9|1[13]))-warp[1-4]$'){return "$($Matches[1])-warp0"}
     if($Mode -match '^(.+)-(?:(?:tx|dip)[2468]|(?:intra|fan|quota)[246]|(?:phase|margin)[2468]|rmv[1-4]|tip8x[12]|angle[24]|key[24]|stop(?:[2468]|1[024])|final[2468]|direct[12]|seed[246]|early[24]|contest(?:[2468]|10))$'){
         return $Matches[1]
@@ -469,14 +469,15 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0}
-    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout)([1-8])$'){
+    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0}
+    if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin)([1-8])$'){
         if($Matches[2] -notin 'phase','margin' -and [int]$Matches[3] -gt 6){throw "Invalid branch selector $Mode"}
         $r.base=$Matches[1]
         $r[$Matches[2]]=[int]$Matches[3]
-        if($r.scout){$r.margin=7}
+        if($r.origin -gt 2){throw "Invalid origin mode $Mode"}
+        if($r.scout -or $r.origin){$r.margin=7}
     }
-    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
+    if($r.base -match '-(?:intra|fan|quota|margin|phase|scout|origin)\d+(?:-|$)'){throw "Invalid or combined partition selectors $Mode"}
     $r
 }
 function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
@@ -518,6 +519,24 @@ function Assert-Av2Phase($Profile,[ValidateRange(0,8)][int]$Mode){
         $used+=$b.votes
     }
     if(!$used){throw 'No GPU phase consumed'}
+}
+function Assert-Av2Origin($Profile,[ValidateRange(0,2)][int]$Mode){
+    $v=$Profile.origin_gpu
+    if(!$Mode){
+        if($null -ne $v){throw 'Unexpected TIP center reuse'}
+        return
+    }
+    foreach($key in 'mode','hits','pixels','large','checked','errors','skipped_pixels'){
+        $n=$v.$key
+        if(($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0){throw "Invalid center field $key"}
+    }
+    if($Profile.mode -ne 71 -or $Profile.margin_gpu.mode -ne 7 -or $Profile.scout_gpu -or
+       $Profile.tip_moments.mode -ne 1 -or !$Profile.tip_moments.frames -or
+       $Mode -ne $v.mode -or $v.errors -or !$v.hits -or $v.large -gt $v.hits -or
+       $v.pixels%64 -or $v.pixels -lt 64L*($v.hits-$v.large)+4096L*$v.large -or
+       $v.pixels -gt 2048L*($v.hits-$v.large)+65536L*$v.large -or
+       $v.checked -ne [int]($Mode -eq 2)*$v.hits -or
+       $v.skipped_pixels -ne [int]($Mode -eq 1)*$v.pixels){throw 'Inconsistent TIP center reuse'}
 }
 function Assert-Av2Scout($Profile,[ValidateRange(0,6)][int]$Mode){
     $s=$Profile.scout_gpu
