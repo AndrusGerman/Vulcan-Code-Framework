@@ -39,5 +39,36 @@ try{
             throw "Invalid PD1 aggregation $case"
         }
     }
+    $p=New-Profile
+    $p.pd1_phases=@{}
+    foreach($kind in 'setup','intra','inter_empty','inter_residual'){
+        $p.pd1_phases[$kind]=@{}
+        foreach($area in 'le_8x8','le_16x16','le_32x32','le_64x64','larger'){
+            $times=if($kind -eq 'setup'){
+                @{initial=1;mv_table=0;prepare_search=0;me_refine=0;prune_subpel=0;pme=0;configure=1}
+            }else{
+                @{prediction=0;prepare_tx=0;luma_or_intra=1;chroma=0;finish=0}
+            }
+            $p.pd1_phases[$kind][$area]=@{worker_ms=$times;calls=1;pixels=64}
+            $p.decisions.pd1.inter_picture[$area]=@{blocks=1;finalists=3;setup_mv_ms=2;shortlist_ms=10;refine_ms=0;final_rd_ms=3;winner_ms=0}
+        }
+    }
+    $p.decisions.pd1.inter_picture.Remove('large')
+    foreach($case in 'valid','calls','overlap','time','missing','setup'){
+        $q=$p|ConvertTo-Json -Depth 7|ConvertFrom-Json -AsHashtable
+        switch($case){
+            calls {$q.pd1_phases.setup.le_8x8.calls=2}
+            overlap {$q.decisions.pd1.inter_picture.larger.finalists=2}
+            time {$q.pd1_phases.inter_empty.larger.worker_ms.chroma=1}
+            missing {$q.pd1_phases.intra.le_64x64.worker_ms.Remove('finish')}
+            setup {$q.pd1_phases.setup.le_32x32.worker_ms.initial=2}
+        }
+        $q|ConvertTo-Json -Depth 7|Set-Content -LiteralPath $path
+        try{$a=& "$PSScriptRoot/../benchmarks/av2-pd1.ps1" -Profile $path}
+        catch{if($case -eq 'valid'){throw};$failed++;continue}
+        if($case -ne 'valid' -or $a.phases.setup.calls -ne 5 -or $a.phases.inter_empty.luma_or_intra -ne 5){
+            throw "Invalid phase accounting $case"
+        }
+    }
     "AV2 PD1 family accounting OK, $failed invalid reports rejected"
 }finally{Remove-Item -LiteralPath $path}

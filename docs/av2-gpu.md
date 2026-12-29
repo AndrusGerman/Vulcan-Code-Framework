@@ -2205,3 +2205,23 @@ En `loop318-tip96` se convirtió la escena de 96 imágenes 4K PQ, CRF 132, prese
 En la trayectoria activa de quota1 se cerraron 599 ramas frente a 5386 en quota5. El cambio de decisiones altera el árbol posterior. El tiempo que separa el control de quota1 supera con mucho el tiempo de trabajo identificado por la auditoría. El orden de prueba y la variación de carga impiden atribuir la diferencia al nuevo código. Una ronda de menos de 60 segundos por híbrido no acredita 2×. El banco rechazó 120 perfiles alterados de particionado y las combinaciones de selectores incompatibles.
 
 AVM verificó las cuatro salidas de 96 imágenes sin errores, con CICP 9/16/9, rango limitado, profundidad de 10 bits y el MDCV esperado.
+
+## 3.18.1 — Separación de las etapas de PD1
+
+Con `VKCF_AV2_DETAIL=1`, el registro `pd1_phases` desglosa la preparación de cada bloque inter de PD1 y el trabajo del bucle final por área. El grupo intra incluye el croma en su tiempo conjunto. Los otros dos grupos separan los candidatos inter e intrabc según tengan o no coeficientes al final. El lector `benchmarks/av2-pd1.ps1` comprueba el recuento y la suma de tiempos contra el intervalo superior. Los datos detallados de la sonda y la velocidad sin instrumentación se obtienen por separado.
+
+La sonda `probe318p-quota1` en RTX reprodujo la salida de quota1, con 599 cierres de ramas, sin diferencias de validación y con un lote máximo de 21,42 ms. Los 218 560 bloques sumaron 14 057,21 ms de preparación de los trabajadores. Preparar predictores y refinar vectores ocupó 8151,35 ms. Buscar alrededor de predictores ocupó 4043,67 ms. Ambas etapas reunieron el 86,75 % de la preparación. En la evaluación final, 69 836 candidatos intra acumularon 6848,37 ms de procesamiento de planos. En los 48 776 inter sin coeficientes, la predicción acumuló 2688,52 ms. En los 117 377 con coeficientes acumuló 2478,01 ms y el procesamiento de luma, 2913,68 ms. Los tiempos de los trabajadores pueden solaparse.
+
+### Repetición con orden invertido
+
+En `loop318p-tip96`, las seis ejecuciones usaron el mismo clip de 96 imágenes, CRF 132, preset 5 y LP 0. Se invirtió el orden de CPU, control híbrido y quota1 en la segunda ronda. La mejora conjunta compara los tiempos totales de codificación para las mismas 192 imágenes.
+
+| Ruta | Primera | Segunda | Mejora conjunta en fps | Tamaño frente a CPU | Pérdida VMAF SDR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 69,825 s | 83,120 s | — | — | — |
+| Híbrido de control | 43,044 s | 51,850 s | +61,17 % | +4,29 % | 0,551 |
+| quota1 | 52,716 s | 52,734 s | +45,04 % | +4,11 % | 0,568 |
+
+Las seis huellas SHA-256 coinciden con las respectivas salidas decodificadas de 3.18, incluidos los metadatos de HDR10. Cada control CPU registró menos del 0,01 % de uso medio de GPU. Los promedios globales de GPU en los híbridos fueron del 3,60 % al 5,21 %, con un máximo observado del 41 %. Son muestras del dispositivo completo.
+
+La mejora del 95,57 % de la primera prueba aislada de quota1 no se reprodujo. El control híbrido ganó las dos comparaciones frente a quota1, que sigue siendo opcional. Ninguna de las rutas híbridas alcanzó 2× ni los 60 segundos mínimos por ejecución.

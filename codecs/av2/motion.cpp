@@ -152,6 +152,7 @@ struct Session {
     CandidateProfile fast[2][2][38];
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
+    struct Phases {Counter calls{0},pixels{0},ns[7]{};} pd1Phases[4][5]{};
     int mode,route;
     std::string report;
     static constexpr const char* filterNames[]={"dlf_prepare","dlf_search","dlf_apply","cdef_prepare",
@@ -958,6 +959,17 @@ struct Session {
             const char* areas[]={"le_8x8","le_16x16","le_32x32","le_64x64","larger"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned a=0;a<5;a++)
                 j["decisions"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][areas[a]]=decisions[p][i][a].dump();
+            const char* families[]={"setup","intra","inter_empty","inter_residual"};
+            const char* setupKeys[]={"initial","mv_table","prepare_search","me_refine","prune_subpel","pme","configure"};
+            const char* finalKeys[]={"prediction","prepare_tx","luma_or_intra","chroma","finish"};
+            for(unsigned kind=0;kind<4;kind++)for(unsigned a=0;a<5;a++){
+                auto& rec=pd1Phases[kind][a];
+                auto& phase=j["pd1_phases"][families[kind]][areas[a]];
+                phase["calls"]=rec.calls.load();
+                phase["pixels"]=rec.pixels.load();
+                for(unsigned k=0;k<(kind?5u:7u);k++)
+                    phase["worker_ms"][kind?finalKeys[k]:setupKeys[k]]=rec.ns[k].load()/1e6;
+            }
             const char* groups[]={"intra_other","intra_directional","intra_mrl","inter_single","inter_compound","intrabc"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned g=0;g<6;g++)
                 j["shortlist"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][groups[g]]=fast[p][i][g].dump();
@@ -2424,6 +2436,18 @@ void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned gro
     if(!opaque||group>=38||!totals)return;
     auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
     for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
+}
+void vkcf_pd1_phase(void* opaque,unsigned family,unsigned area,const uint64_t* times){
+    auto* s=static_cast<Session*>(opaque);
+    if(!s||!s->detailed||!times)return;
+    if(family>=4||!area){++s->errors;return;}
+    auto& b=s->pd1Phases[family][area<=64?0:area<=256?1:area<=1024?2:area<=4096?3:4];
+    b.calls.fetch_add(1,std::memory_order_relaxed);
+    b.pixels.fetch_add(area,std::memory_order_relaxed);
+    for(unsigned k=0;k<(family?5u:7u);k++){
+        if(times[k+1]<times[k]){++s->errors;return;}
+        b.ns[k].fetch_add(times[k+1]-times[k],std::memory_order_relaxed);
+    }
 }
 void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,unsigned first,unsigned last,
                         const uint64_t* ticks){

@@ -63,8 +63,56 @@ foreach($field in 'setup_mv_ms','shortlist_ms','refine_ms','final_rd_ms','winner
 }
 $total=($rows|Measure-Object workerMs -Sum).Sum
 if(!$total -or $total -gt $stages.shortlist_ms+0.01){throw 'Shortlist coverage mismatch'}
+$phases=$null
+if($null -ne $p.pd1_phases){
+    $phases=[ordered]@{}
+    $calls=@{}
+    $durations=@{}
+    foreach($family in 'setup','intra','inter_empty','inter_residual'){
+        $keys=if($family -eq 'setup'){'initial','mv_table','prepare_search','me_refine','prune_subpel','pme','configure'}
+              else{'prediction','prepare_tx','luma_or_intra','chroma','finish'}
+        $totals=[ordered]@{calls=0L;pixels=0L}
+        foreach($field in $keys){$totals[$field]=0.0}
+        foreach($area in 'le_8x8','le_16x16','le_32x32','le_64x64','larger'){
+            $entry=$p.pd1_phases.$family.$area
+            $ref=$p.decisions.pd1.inter_picture.$area
+            foreach($field in 'calls','pixels'){
+                $x=$entry.$field
+                if(($x -isnot [int] -and $x -isnot [long]) -or $x -lt 0){throw "Invalid $family/$area/$field"}
+                $totals[$field]+=$x
+            }
+            $elapsed=0.0
+            foreach($field in $keys){
+                $x=$entry.worker_ms.$field
+                if($x -isnot [ValueType] -or $x -is [bool] -or ![double]::IsFinite($x) -or $x -lt 0){
+                    throw "Invalid PD1 phase time $family/$area/$field"
+                }
+                $elapsed+=$x
+                $totals[$field]+=$x
+            }
+            if($entry.pixels -lt $entry.calls -or (!$entry.calls -and ($entry.pixels -or $elapsed))){
+                throw "Unaccounted PD1 work $family/$area"
+            }
+            if($family -eq 'setup'){
+                if($entry.calls -ne $ref.blocks -or [Math]::Abs($elapsed-$ref.setup_mv_ms) -gt 0.01){
+                    throw "Unbalanced setup $area"
+                }
+            }else{
+                $calls[$area]+=$entry.calls
+                $durations[$area]+=$elapsed
+                if($calls[$area] -gt $ref.finalists -or $durations[$area] -gt $ref.final_rd_ms+0.01){
+                    throw "Overlapping final phases $area"
+                }
+            }
+        }
+        $phases[$family]=[pscustomobject]$totals
+    }
+    if(!$phases.setup.calls -or !($phases.intra.calls+$phases.inter_empty.calls+$phases.inter_residual.calls)){
+        throw 'Empty PD1 phases'
+    }
+}
 [pscustomobject]@{
-    stages=$stages;tested=($rows|Measure-Object tested -Sum).Sum;pruned=($rows|Measure-Object pruned -Sum).Sum
+    phases=$phases;stages=$stages;tested=($rows|Measure-Object tested -Sum).Sum;pruned=($rows|Measure-Object pruned -Sum).Sum
     fastWorkerMs=$total;prunedWorkerMs=($rows|Measure-Object prunedWorkerMs -Sum).Sum
     families=@($rows|Where-Object tested|Sort-Object prunedWorkerMs -Descending)
 }
