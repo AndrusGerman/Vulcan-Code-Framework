@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "hooks.h"
+#include "activity.hpp"
 #include "field.hpp"
 #include "recon-window.hpp"
 #include "gdf.hpp"
@@ -62,7 +63,14 @@ struct Session {
     int mode,route;
     std::string report;
     Profile stage[13],simd,wait,device;
-    std::mutex fieldLock;
+    std::unique_ptr<av2::Activity> activity;
+    av2::FieldMutex fieldLock;
+    void traceField(){
+        if(activity){
+            field->engine.waitOwner=activity.get();
+            field->engine.observeWait=&av2::Activity::fence;
+        }
+    }
     std::unique_ptr<av2::Field> field;
     std::unique_ptr<av2::OpenMe> open;
     std::shared_mutex tableLock;
@@ -111,6 +119,11 @@ struct Session {
         }
     }
     Session(int m,const char* path):mode(m),route(fieldRoute(m)),report(path?path:""){
+        char measure[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_ACTIVITY",measure,2)==1&&measure[0]=='1'){
+            activity=std::make_unique<av2::Activity>();
+            fieldLock.trace=activity.get();
+        }
         if(m>=60&&m<=64)recon=std::make_unique<av2::ReconWindow>();
     }
     bool combinedCdef()const{return mode>=44&&route==26;}
@@ -149,6 +162,7 @@ struct Session {
             {"eligible",eligible.load()},{"gpu_regions",runs.load()},{"gpu_candidates",gpuCandidates.load()},
             {"gpu_consumed",used.load()},{"audited",checks.load()},{"mismatches",errors.load()},
             {"failures",failures.load()},{"submit",device.dump()},{"worker_wait",wait.dump()}};
+        if(activity)j["activity"]=activity->report();
         j["pd0"]=stage[2].dump();j["pd1"]=stage[3].dump();
         const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock","cdef","restoration","entropy","source_ops"};
         for(unsigned i=0;i<9;i++)j["stages"][names[i]]=stage[4+i].dump();
@@ -302,7 +316,7 @@ unsigned vkcf_center_dispatch(void* opaque,const VkcfCenterPlane* planes,unsigne
     if(!vkcf_center_enabled(s)||!map||!planes||!n||n>(screen?6u:2u)||w>8192||h>8192||
        !nx||!ny||w%2||nx*ny*n*(2*phases+(phases>1?1u:0u))>capacity)return 0;
     try{
-        std::lock_guard<std::mutex> lock(s->fieldLock);
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h||
            (screen?1:1+n)*2*w*h>s->scratchBytes(w,h))return 0;
         auto& g=s->field->engine;
@@ -399,7 +413,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_cdef_enabled(s)||!map||!src||!w||!h||((w|h)&7)||stride<w||w>8192||h>8192)return 0;
     try{
-        std::lock_guard<std::mutex> lock(s->fieldLock);
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(s->failures)return 0;
         const unsigned blocks=w*h/64;
         const bool trialMode=s->mode>=47;
@@ -418,6 +432,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
                 s->field->engine.enableTiming();
+            s->traceField();
             s->setup+=vkcf_me_clock()-t;
         }
         auto& g=s->field->engine;
@@ -514,7 +529,7 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
     auto s=static_cast<Session*>(opaque);
     if(!vkcf_av2_open_enabled(s)||!n||n>av2::OpenMe::maxRefs||w%4||w<64||h<64)return;
     try{
-        std::lock_guard<std::mutex> lock(s->fieldLock);
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return;
         auto t=vkcf_me_clock();
         auto& g=s->field->engine;
@@ -665,14 +680,19 @@ void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,
     for(unsigned i=0;i<5;i++)d.ns[i].fetch_add(ticks[i+1]-ticks[i],std::memory_order_relaxed);
 }
 void vkcf_me_time(void* opaque,unsigned stage,uint64_t tick){
-    if(opaque&&stage<13)static_cast<Session*>(opaque)->stage[stage].add(tick);
+    if(!opaque||stage>=13)return;
+    auto& s=*static_cast<Session*>(opaque);
+    auto& profile=s.stage[stage];
+    const uint64_t end=vkcf_me_clock();
+    profile.ns+=end-tick;++profile.count;
+    if(s.activity&&stage>=4)s.activity->record(stage-4,tick,end);
 }
 int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w,unsigned h,
                       int chroma,unsigned* horz,unsigned* vert){
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->filter()||s->failures||!refs||refs>av2::Temporal::limit||!w||!h||w%8||h%4)return 0;
     try{
-        std::lock_guard<std::mutex> lock(s->fieldLock);
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(s->failures||!s->field||w!=s->field->w||h!=s->field->h)return 0;
         for(unsigned f=0;f<=refs;f++)for(unsigned c=0;c<(chroma?3u:1u);c++){
             if(!pic[f].hi[c]||!pic[f].lo[c]||!pic->dst[c]||
@@ -694,7 +714,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
     if(!s||s->route<4||s->route==9||s->route==10||s->failures)return 0;
     try{
         auto start=vkcf_me_clock();
-        std::lock_guard<std::mutex> lock(s->fieldLock);
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(s->failures)return 0;
         uint32_t cells=((w+15)/16)*((h+15)/16);
         if(!w||!h||w>8192||h>8192||stride<w||!data||!out||2*cells>capacity)
@@ -725,6 +745,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             char timing[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",timing,2)==1 && timing[0]=='1')
                 s->field->engine.enableTiming();
+            s->traceField();
             s->setup+=vkcf_me_clock()-t;
         }
         auto t=vkcf_me_clock();
@@ -808,7 +829,7 @@ void* vkcf_gdf_begin(void* opaque,int intra,const int16_t* alpha,const int16_t* 
     auto s=static_cast<Session*>(opaque);
     if(!s||s->mode<9||(s->mode>=44&&!s->combinedCdef())||s->failures)return nullptr;
     try{
-        std::unique_lock<std::mutex> guard(s->fieldLock);
+        std::unique_lock<av2::FieldMutex> guard(s->fieldLock);
         if(s->failures)return nullptr;
         if(!s->gdf){
             auto t=vkcf_me_clock();

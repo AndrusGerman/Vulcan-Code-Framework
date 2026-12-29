@@ -36,6 +36,8 @@ struct Search {
     // buffer is in flight here, so the pool is reusable after its fence.
     vk::UniqueQueryPool timestamps;
     unsigned timestampBits=0,activeTimer=6;
+    void* waitOwner=nullptr;
+    void (*observeWait)(void*,uint64_t,uint64_t) noexcept=nullptr;
     double nsPerTick=0;
     struct Measurement {
         uint64_t samples=0;
@@ -142,12 +144,18 @@ struct Search {
         device->resetFences(*fence);
         vk::SubmitInfo submit(0,nullptr,nullptr,1,&cb);
         using Clock=std::chrono::steady_clock;
-        auto started=timing?Clock::now():Clock::time_point{};
+        auto started=(timing||observeWait)?Clock::now():Clock::time_point{};
         queue.submit(submit,*fence);
         if(device->waitForFences(*fence,true,UINT64_MAX)!=vk::Result::eSuccess)
             throw std::runtime_error("search fence");
+        auto completed=(timing||observeWait)?Clock::now():Clock::time_point{};
+        if(observeWait){
+            using Ns=std::chrono::nanoseconds;
+            observeWait(waitOwner,std::chrono::duration_cast<Ns>(started.time_since_epoch()).count(),
+                        std::chrono::duration_cast<Ns>(completed.time_since_epoch()).count());
+        }
         if(timing){
-            const double waited=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+            const double waited=std::chrono::duration<double,std::milli>(completed-started).count();
             uint64_t values[2]{};
             auto result=device->getQueryPoolResults(*timestamps,0,2,sizeof(values),values,sizeof(uint64_t),
                                                      vk::QueryResultFlagBits::e64);

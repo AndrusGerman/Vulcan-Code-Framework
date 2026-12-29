@@ -1,0 +1,93 @@
+#pragma once
+#include "hooks.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <vector>
+#include <nlohmann/json.hpp>
+
+namespace vkcf::av2 {
+// Count wall time once, even when many SVT workers are active. Events are
+// recorded only after completion. Never hold the trace lock while waiting.
+class Activity {
+    struct Event {uint64_t tick;unsigned kind;int change;};
+    static constexpr unsigned kinds=11;
+    std::vector<Event> events;
+    std::mutex guard;
+    std::atomic<uint64_t> dropped{0};
+public:
+    static constexpr unsigned lockWait=9,fenceWait=10;
+    void record(unsigned kind,uint64_t start,uint64_t end) noexcept {
+        try{
+            std::lock_guard<std::mutex> lock(guard);
+            if(start>end||kind>=kinds||events.size()>=2097152u){++dropped;return;}
+            if(events.size()==events.capacity())events.reserve(std::max<size_t>(8192,2*events.size()));
+            events.push_back({start,kind,1});
+            events.push_back({end,kind,-1});
+        }catch(...){++dropped;}
+    }
+    static void fence(void* context,uint64_t start,uint64_t end) noexcept {
+        static_cast<Activity*>(context)->record(fenceWait,start,end);
+    }
+    nlohmann::json report(){
+        using J=nlohmann::json;
+        std::lock_guard<std::mutex> lock(guard);
+        std::sort(events.begin(),events.end(),[](const Event& a,const Event& b){
+            return a.tick!=b.tick?a.tick<b.tick:a.change>b.change;
+        });
+        static constexpr const char* names[]={"motion","temporal_filter","tpl","mode_decision","deblock",
+            "cdef","restoration","entropy","source_ops","lock_wait","submit_fence"};
+        std::array<uint64_t,kinds> worker{},covered{},alone{},count{};
+        std::array<int,kinds> active{},peak{};
+        std::array<uint64_t,6> levels{};
+        uint64_t elapsed=0,wait=0,waitNoMd=0,mdOnlyOne=0;
+        uint64_t prev=events.empty()?0:events.front().tick;
+        for(auto e:events){
+            const uint64_t dt=e.tick-prev;
+            if(dt){
+                unsigned tasks=0,groups=0,last=0;
+                for(unsigned k=0;k<kinds;k++)if(active[k]>0){
+                    worker[k]+=dt*active[k];
+                    covered[k]+=dt;
+                    if(k<lockWait){++groups;tasks+=active[k];last=k;}
+                }
+                if(groups==1)alone[last]+=dt;
+                if(tasks==1&&active[3])mdOnlyOne+=dt;
+                const bool waiting=active[lockWait]||active[fenceWait];
+                if(waiting){wait+=dt;if(!active[3])waitNoMd+=dt;}
+                levels[tasks<3?tasks:tasks<=4?3:tasks<=8?4:5]+=dt;
+                elapsed+=dt;
+            }
+            prev=e.tick;
+            active[e.kind]+=e.change;
+            if(e.change>0)++count[e.kind];
+            if(active[e.kind]<0)++dropped;
+            peak[e.kind]=std::max(peak[e.kind],active[e.kind]);
+        }
+        J result={{"span_ms",elapsed/1e6},{"wait_union_ms",wait/1e6},{"wait_without_md_ms",waitNoMd/1e6},
+                  {"md_single_task_ms",mdOnlyOne/1e6},{"intervals",events.size()/2},{"dropped",dropped.load()}};
+        const char* bins[]={"uncovered","one","two","three_four","five_eight","more"};
+        for(unsigned b=0;b<6;b++)result["task_bins_ms"][bins[b]]=levels[b]/1e6;
+        for(unsigned k=0;k<kinds;k++){
+            auto& record=result["areas"][names[k]];
+            record={{"count",count[k]},{"wall_ms",covered[k]/1e6},{"worker_ms",worker[k]/1e6},{"peak",peak[k]}};
+            if(k<lockWait)record["alone_ms"]=alone[k]/1e6;
+        }
+        return result;
+    }
+};
+struct FieldMutex {
+    std::mutex inner;
+    Activity* trace=nullptr;
+    void lock(){
+        if(!trace){inner.lock();return;}
+        if(inner.try_lock())return;
+        const auto start=vkcf_me_clock();
+        inner.lock();
+        trace->record(Activity::lockWait,start,vkcf_me_clock());
+    }
+    void unlock(){inner.unlock();}
+};
+}

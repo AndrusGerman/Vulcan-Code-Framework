@@ -9,12 +9,19 @@ param(
     [ValidateRange(1,86400)][int]$MinSeconds=60
 )
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/av2-clock.ps1"
+$line=$null
 if($Mode -eq 'cpu'){throw 'Select a GPU profile'}
 $seen=@{}
 $binary=$null
 $params=$null
 $cases=foreach($directory in $Directories){
     $dir=(Resolve-Path -LiteralPath $directory).Path
+    Assert-Av2Timing $dir
+    $sourceLine=(Import-Csv -LiteralPath "$dir/times.csv"|Select-Object -First 1).powerLine
+    if($null -ne $line -and $line -ne $sourceLine){throw 'Different power sources across scenes'}
+    if($sourceLine -eq '255'){throw "Unknown power source in $dir"}
+    $line=$sourceLine
     $files=@(Get-Content -LiteralPath "$dir/inputs.json" -Raw|ConvertFrom-Json)
     if($files.Count -ne 4){throw "Missing input fingerprints in $dir"}
     $fingerprint=$files[0..2].Hash -join '/'

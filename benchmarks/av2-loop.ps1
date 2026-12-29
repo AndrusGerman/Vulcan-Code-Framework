@@ -14,6 +14,9 @@ param(
     [ValidateRange(-1,255)][int]$ReferenceCrf=-1
 )
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/av2-clock.ps1"
+$initialPowerLine=$null
+$invalid=@()
 $Source=(Resolve-Path -LiteralPath $Source).Path
 $Decoder=(Resolve-Path -LiteralPath $Decoder).Path
 $FFmpeg=(Resolve-Path -LiteralPath $FFmpeg).Path
@@ -42,6 +45,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $runCrf=if($mode -eq 'cpu-reference'){$ReferenceCrf}else{$Crf}
         $prefix=Join-Path $dir "$round-$mode"
         $sensor=$null
+        $clockGuard=$null
         $validSamples=$null
         $invalidSamples=$null
         $avg=$null
@@ -53,16 +57,24 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $clockGuard=[VkcfBench.ClockGuard]::new()
             $watch=[Diagnostics.Stopwatch]::StartNew()
             & $Encoder --codec av2 $Source "$prefix.ivf" --segundos 0 --modo $runMode --lp $Lp --crf $runCrf --preset 5 --perfil *> "$prefix.log"
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            if($clockGuard){$clockGuard.Dispose()}
             if($sensor){
                 if(!$sensor.HasExited){$sensor.Kill()}
                 $sensor.WaitForExit()
                 $sensor.Dispose()
             }
+        }
+        if($null -eq $initialPowerLine){$initialPowerLine=$clockGuard.PowerLine}
+        $timingValid=$clockGuard.Valid -and $initialPowerLine -eq $clockGuard.PowerLine
+        if(!$timingValid){
+            $invalid+=[pscustomobject]@{mode=$mode;round=$round;initialLine=$initialPowerLine;clock=$clockGuard}
+            $invalid|ConvertTo-Json -Depth 4|Set-Content "$dir/timing-invalid.json"
         }
         if($Nvidia){
             $deviceRows=@(Import-Csv "$prefix.gpu.csv" -Header 'gpu','memory','temp','watts')
@@ -240,6 +252,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         if($mode -in 'cdef','auditar-cdef','cdef-luma','auditar-luma','cdef-yuv','auditar-yuv','gdf','auditar-gdf','auditar-campo','auditar-temporal','auditar-me','auditar-guia','auditar-flujo','auditar-pares','auditar-angulos','auditar-precision' -and $hash -ne $cpuDigest){throw "Parity $prefix"}
         $rows+=[pscustomobject]@{mode=$mode;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
+            timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
             submits=($p.submit.calls+$p.gdf.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
@@ -287,6 +300,7 @@ foreach($row in $rows){
         $metrics[$row.sha256]=Get-Content ([IO.Path]::ChangeExtension($row.video,'quality.json')) -Raw|ConvertFrom-Json
     }
 }
+Assert-Av2Timing $dir
 $baseline=$metrics[$cpuDigest]
 $cpuTime=($rows|Where-Object mode -eq cpu|Measure-Object seconds -Sum).Sum
 $refBaseline=if($extraCpu){$metrics[$referenceDigest]}else{$baseline}

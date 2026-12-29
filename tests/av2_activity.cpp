@@ -1,0 +1,32 @@
+#include "../codecs/av2/activity.hpp"
+#include <iostream>
+int main(){
+    using vkcf::av2::Activity;
+    Activity trace;
+    if(trace.report().at("span_ms")!=0)return 1;
+    constexpr uint64_t ms=1000000;
+    // Submitted out of order. Two overlapping MD tasks, one CDEF task and
+    // an overlapping lock/fence pair must not inflate the elapsed time.
+    trace.record(3,4*ms,8*ms);
+    trace.record(5,6*ms,12*ms);
+    Activity::fence(&trace,2*ms,5*ms);
+    trace.record(Activity::lockWait,ms,3*ms);
+    trace.record(3,0,10*ms);
+    Activity::fence(&trace,12*ms,14*ms);
+    const auto report=trace.report();
+    const auto& md=report.at("areas").at("mode_decision");
+    const auto& bins=report.at("task_bins_ms");
+    if(report.at("dropped")!=0 || report.at("span_ms")!=14 ||
+       report.at("md_single_task_ms")!=4 || report.at("wait_union_ms")!=6 ||
+       report.at("wait_without_md_ms")!=2 || report.at("intervals")!=6 ||
+       md.at("count")!=2 || md.at("peak")!=2 || md.at("worker_ms")!=14 ||
+       md.at("wall_ms")!=10 || md.at("alone_ms")!=6 ||
+       bins.at("uncovered")!=2 || bins.at("one")!=6 || bins.at("two")!=4 ||
+       bins.at("three_four")!=2){
+        std::cerr<<report.dump(2)<<'\n';
+        return 2;
+    }
+    trace.record(1,5,4);
+    trace.record(11,4,6);
+    return trace.report().at("dropped")==2?0:3;
+}
