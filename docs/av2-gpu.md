@@ -597,3 +597,20 @@ Prueba reducida tipHD96, 1920×1088, LP 0, preset 5, CRF 132, POOLS=3, TPL7 y bu
 | Niveles de SVT | 18,633 | 96 / 96 | +2,68 % | 2,229 | 78 |
 
 Las seis salidas decodificaron 96 imágenes con CICP 9/16/9, rango limitado, 10 bits y la masterización esperada. Ambos controles reprodujeron sus huellas previas. Las 48 imágenes de capa superior activaron las opciones 1 a 3. El perfil 4 afectó a 84 imágenes. Los 32 fotogramas sin uso posterior en la capa 5 perdieron 2,83 puntos con el perfil habitual y 3,45 al recuperar CDEF. Ninguna variante alcanza la calidad exigida en este diagnóstico. Las 13 pruebas pasaron y se conserva la configuración anterior por defecto.
+
+## 2.73 — Filtro temporal sobre imágenes 4K reales
+
+av2_temporal_bench --yuv420p10le anterior.spv nuevo.spv lee por entrada estándar exactamente cuatro imágenes consecutivas de 3840×2160 a 10 bits. Se filtra la segunda con las otras tres como referencias. En PowerShell 7.4 o posterior se puede conectar FFmpeg con -frames:v 4 -pix_fmt yuv420p10le -f rawvideo - directamente al ejecutable. Sin la opción de entrada se mantiene el ensayo sintético. Se verificó el rechazo de una entrada truncada.
+
+Comparación del shader de 1309fed con ed0359a en dos fragmentos UHD de Shang-Chi. Por cada posición se descartaron dos ejecuciones iniciales y se alternó el orden durante doce mediciones por variante. Cada fila recoge medianas en milisegundos. Se cotejaron todas las muestras filtradas de los tres planos y los costes y vectores de las tres referencias. Las seis posiciones dieron resultados idénticos. La medición de la llamada incluye empaquetado, envío, espera, copias de salida y recuento de vectores. La decodificación, la generación inicial de planos y la compilación de shaders quedan fuera.
+
+| Fragmento | Posición solicitada | GPU anterior | GPU nueva | Llamada anterior | Llamada nueva |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tip96 | 0 | 9,350 | 8,053 | 17,975 | 16,582 |
+| tip96 | 44 | 9,192 | 8,035 | 17,615 | 16,640 |
+| tip96 | 88 | 9,186 | 8,015 | 17,871 | 16,443 |
+| action96 | 0 | 10,800 | 9,607 | 19,307 | 18,254 |
+| action96 | 44 | 10,122 | 9,071 | 18,782 | 17,628 |
+| action96 | 88 | 9,150 | 8,045 | 17,754 | 16,811 |
+
+La media de las medianas de GPU bajó de 9,633 a 8,471 ms (−12,1 %). La llamada completa bajó de 18,217 a 17,059 ms (−6,4 %). Quedan unos 8,6 ms por llamada fuera del intervalo medido por las marcas de GPU. Este experimento aísla el filtro y no es una comparación del codificador completo frente a SIMD.
