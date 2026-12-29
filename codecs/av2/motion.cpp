@@ -153,6 +153,7 @@ struct Session {
     const bool detailed=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DETAIL",buf,2)==1&&buf[0]=='1';}();
     Decisions decisions[2][2][5];
     struct Phases {Counter calls{0},pixels{0},ns[7]{};} pd1Phases[4][5]{};
+    struct SearchStats {Counter calls{0},changed{0},pixels{0},ns{0},staticNs{0};} pd1Search[6][5]{};
     int mode,route;
     std::string report;
     static constexpr const char* filterNames[]={"dlf_prepare","dlf_search","dlf_apply","cdef_prepare",
@@ -959,6 +960,13 @@ struct Session {
             const char* areas[]={"le_8x8","le_16x16","le_32x32","le_64x64","larger"};
             for(unsigned p=0;p<2;p++)for(unsigned i=0;i<2;i++)for(unsigned a=0;a<5;a++)
                 j["decisions"][p?"pd1":"pd0"][i?"intra_picture":"inter_picture"][areas[a]]=decisions[p][i][a].dump();
+            const char* searchKeys[]={"me_integer","me_center","me_subpel","me_after_pruning","pme_integer","pme_subpel"};
+            for(unsigned kind=0;kind<6;kind++)for(unsigned a=0;a<5;a++){
+                auto& r=pd1Search[kind][a];
+                j["pd1_search"][searchKeys[kind]][areas[a]]={
+                    {"calls",r.calls.load()},{"changed",r.changed.load()},{"pixels",r.pixels.load()},
+                    {"worker_ms",r.ns.load()/1e6},{"unchanged_ms",r.staticNs.load()/1e6}};
+            }
             const char* families[]={"setup","intra","inter_empty","inter_residual"};
             const char* setupKeys[]={"initial","mv_table","prepare_search","me_refine","prune_subpel","pme","configure"};
             const char* finalKeys[]={"prediction","prepare_tx","luma_or_intra","chroma","finish"};
@@ -2436,6 +2444,18 @@ void vkcf_av2_fast_record(void* opaque,unsigned pass,unsigned intra,unsigned gro
     if(!opaque||group>=38||!totals)return;
     auto& bucket=static_cast<Session*>(opaque)->fast[!!pass][!!intra][group];
     for(unsigned n=0;n<7;n++)bucket.values[n].fetch_add(totals[n],std::memory_order_relaxed);
+}
+void vkcf_pd1_search(void* opaque,unsigned kind,unsigned area,unsigned changed,uint64_t start){
+    const auto stop=vkcf_me_clock();
+    auto* s=static_cast<Session*>(opaque);
+    if(!s||!s->detailed)return;
+    if(kind>=6||!area||changed>1||stop<start){++s->errors;return;}
+    auto& r=s->pd1Search[kind][area<=64?0:area<=256?1:area<=1024?2:area<=4096?3:4];
+    r.calls.fetch_add(1,std::memory_order_relaxed);
+    r.pixels.fetch_add(area,std::memory_order_relaxed);
+    r.ns.fetch_add(stop-start,std::memory_order_relaxed);
+    if(changed)r.changed.fetch_add(1,std::memory_order_relaxed);
+    else r.staticNs.fetch_add(stop-start,std::memory_order_relaxed);
 }
 void vkcf_pd1_phase(void* opaque,unsigned family,unsigned area,const uint64_t* times){
     auto* s=static_cast<Session*>(opaque);

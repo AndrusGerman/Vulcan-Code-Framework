@@ -70,5 +70,36 @@ try{
             throw "Invalid phase accounting $case"
         }
     }
+    $p.pd1_search=@{}
+    foreach($name in 'me_integer','me_center','me_subpel','me_after_pruning','pme_integer','pme_subpel'){
+        $p.pd1_search[$name]=@{}
+        foreach($area in $p.pd1_phases.setup.Keys){
+            $p.pd1_search[$name][$area]=@{calls=0;changed=0;pixels=0;worker_ms=0;unchanged_ms=0}
+        }
+    }
+    $p.pd1_phases.setup.le_16x16.worker_ms.initial=0
+    $p.pd1_phases.setup.le_16x16.worker_ms.me_refine=1
+    $p.pd1_search.me_integer.le_16x16=@{calls=2;changed=1;pixels=512;worker_ms=0.75;unchanged_ms=0.25}
+    foreach($case in 'valid','changed','negative','orphan','overlap','pixel','missing','unchanged','static','parent'){
+        $q=$p|ConvertTo-Json -Depth 8|ConvertFrom-Json -AsHashtable
+        $r=$q.pd1_search.me_integer.le_16x16
+        switch($case){
+            changed {$r.changed=3}
+            negative {$r.worker_ms=-1}
+            orphan {$q.pd1_search.me_subpel.le_8x8.pixels=1}
+            overlap {$q.pd1_search.me_center.le_16x16=$r}
+            pixel {$r.pixels=0}
+            missing {$q.pd1_search.Remove('pme_integer')}
+            unchanged {$r.unchanged_ms=0.8}
+            static {$r.changed=0}
+            parent {$q.Remove('pd1_phases')}
+        }
+        $q|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $path
+        try{$a=& "$PSScriptRoot/../benchmarks/av2-pd1.ps1" -Profile $path}
+        catch{if($case -eq 'valid'){throw};$failed++;continue}
+        if($case -ne 'valid' -or $a.search.me_integer.changed -ne 1 -or $a.search.me_integer.worker_ms -ne 0.75){
+            throw "Invalid search accounting $case"
+        }
+    }
     "AV2 PD1 family accounting OK, $failed invalid reports rejected"
 }finally{Remove-Item -LiteralPath $path}

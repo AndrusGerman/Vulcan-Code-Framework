@@ -111,8 +111,46 @@ if($null -ne $p.pd1_phases){
         throw 'Empty PD1 phases'
     }
 }
+$search=$null
+if($null -ne $p.pd1_search){
+    if(!$phases){throw 'Missing search parent'}
+    $search=[ordered]@{}
+    $parents=[ordered]@{me_integer='me_refine';me_center='me_refine';me_subpel='me_refine'
+        me_after_pruning='prune_subpel';pme_integer='pme';pme_subpel='pme'}
+    $accounted=@{}
+    foreach($name in $parents.Keys){
+        $totals=[ordered]@{calls=0L;changed=0L;pixels=0L;worker_ms=0.0;unchanged_ms=0.0}
+        foreach($area in 'le_8x8','le_16x16','le_32x32','le_64x64','larger'){
+            $rec=$p.pd1_search.$name.$area
+            foreach($key in 'calls','pixels','changed'){
+                $v=$rec.$key
+                if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid $name/$area/$key"}
+                $totals[$key]+=$v
+            }
+            foreach($key in 'worker_ms','unchanged_ms'){
+                $v=$rec.$key
+                if($v -isnot [ValueType] -or $v -is [bool] -or ![double]::IsFinite($v) -or $v -lt 0){
+                    throw "Invalid search time $name/$area/$key"
+                }
+                $totals[$key]+=$v
+            }
+            if($rec.changed -gt $rec.calls -or $rec.pixels -lt $rec.calls -or
+               (!$rec.calls -and ($rec.pixels -or $rec.worker_ms)) -or $rec.unchanged_ms -gt $rec.worker_ms -or
+               (!$rec.changed -and $rec.unchanged_ms -ne $rec.worker_ms) -or
+               ($rec.calls -eq $rec.changed -and $rec.unchanged_ms)){
+                throw "Inconsistent search $name/$area"
+            }
+            $parent=$parents[$name]
+            $accounted["$parent/$area"]+=$rec.worker_ms
+            if($accounted["$parent/$area"] -gt $p.pd1_phases.setup.$area.worker_ms.$parent+0.001){
+                throw "Overlapping searches $parent/$area"
+            }
+        }
+        $search[$name]=[pscustomobject]$totals
+    }
+}
 [pscustomobject]@{
-    phases=$phases;stages=$stages;tested=($rows|Measure-Object tested -Sum).Sum;pruned=($rows|Measure-Object pruned -Sum).Sum
+    search=$search;phases=$phases;stages=$stages;tested=($rows|Measure-Object tested -Sum).Sum;pruned=($rows|Measure-Object pruned -Sum).Sum
     fastWorkerMs=$total;prunedWorkerMs=($rows|Measure-Object prunedWorkerMs -Sum).Sum
     families=@($rows|Where-Object tested|Sort-Object prunedWorkerMs -Descending)
 }

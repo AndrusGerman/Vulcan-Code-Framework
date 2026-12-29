@@ -2225,3 +2225,22 @@ En `loop318p-tip96`, las seis ejecuciones usaron el mismo clip de 96 imágenes, 
 Las seis huellas SHA-256 coinciden con las respectivas salidas decodificadas de 3.18, incluidos los metadatos de HDR10. Cada control CPU registró menos del 0,01 % de uso medio de GPU. Los promedios globales de GPU en los híbridos fueron del 3,60 % al 5,21 %, con un máximo observado del 41 %. Son muestras del dispositivo completo.
 
 La mejora del 95,57 % de la primera prueba aislada de quota1 no se reprodujo. El control híbrido ganó las dos comparaciones frente a quota1, que sigue siendo opcional. Ninguna de las rutas híbridas alcanzó 2× ni los 60 segundos mínimos por ejecución.
+
+## 3.19 — Coste de las búsquedas de movimiento en PD1
+
+La instrumentación opcional de `VKCF_AV2_DETAIL=1` registra las llamadas por referencia y área, la suma del área de los bloques, los cambios de vector y los tiempos acumulados totales y sin cambio. El lector valida cada grupo contra su fase superior y acepta los informes históricos. La prueba de PD1 rechazó 24 informes alterados en total.
+
+La sonda `probe319-quota1` sobre las mismas 96 imágenes 4K de 10 bits reprodujo el SHA-256 de quota1 en la RTX 5070 Laptop. El lote más largo midió 17,68 ms. El diagnóstico se ejecutó separado de las mediciones de velocidad y conserva la selección de candidatos.
+
+| Operación | Llamadas | Vector distinto al terminar | Trabajo acumulado | Trabajo sin cambio |
+| --- | ---: | ---: | ---: | ---: |
+| Refinamiento entero de ME | 121 562 | 110 208 | 1291,19 ms | 165,25 ms |
+| ME con parada en el centro | 46 596 | 5248 | 214,92 ms | 156,03 ms |
+| ME con precisión fraccionaria habilitada | 343 552 | 310 445 | 5906,09 ms | 480,17 ms |
+| ME posterior al descarte de referencias | 0 | 0 | 0 | 0 |
+| Búsqueda entera sobre el predictor | 410 662 | 396 403 | 1434,83 ms | 44,95 ms |
+| Refinamiento del predictor | 338 414 | 268 964 | 3799,72 ms | 434,22 ms |
+
+La comparación se hace entre el vector de entrada y el de salida. SVT prepara el centro con redondeo y ajuste de fase en `md_subpel_search` antes de comprobar la parada en `vkcf_seed_search`. De ahí que el centro pueda diferir de la entrada aun con cero rondas de vecinos. Un vector que no cambia también puede aportar un coste necesario para descartar referencias.
+
+Las dos rutas de refinamiento fraccionario sumaron 9705,81 de 12 646,75 ms en las seis categorías. Incluyen la preparación y la prueba del centro. Las áreas superiores a 1024 píxeles reunieron el 80,03 % de esos 9705,81 ms. La prioridad para el siguiente experimento Vulkan es medir cuántos de estos centros reales y sus vecinos se pueden anticipar para cada referencia reconstruida. La versión 3.19 mide la carga pendiente y conserva la ruta híbrida actual.

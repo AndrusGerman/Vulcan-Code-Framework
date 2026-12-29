@@ -104,3 +104,4 @@ foreach($index in 0,1){
 & "$PSScriptRoot/fan-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/quota-patch.ps1" -AV2 $AV2
 & "$PSScriptRoot/pd1-phase-patch.ps1" -AV2 $AV2
+& "$PSScriptRoot/pd1-search-patch.ps1" -AV2 $AV2

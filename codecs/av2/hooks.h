@@ -160,6 +160,7 @@ VKCF_ME void vkcf_av2_far(void*,unsigned,uint64_t);
 VKCF_ME void vkcf_av2_admitted(void*,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_av2_fast_record(void*,unsigned,unsigned,unsigned,const uint64_t*);
 VKCF_ME void vkcf_pd1_phase(void*,unsigned,unsigned,const uint64_t*);
+VKCF_ME void vkcf_pd1_search(void*,unsigned,unsigned,unsigned,uint64_t);
 VKCF_ME void vkcf_av2_md_record(void*,unsigned,unsigned,unsigned,unsigned,unsigned,const uint64_t*);
 typedef struct VkcfTfPic {
     const uint8_t *hi[3], *lo[3];
