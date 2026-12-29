@@ -184,6 +184,19 @@ $cases=foreach($directory in $Directories){
             if([int]$row.cdefRows -ne $bands -or $p.cdef_gpu.incomplete_rows -or
                ($null -ne $bandSetting -and $bands -ne $bandSetting)){throw "Inconsistent CDEF profile $base"}
             $bandSetting=$bands
+            if($p.cdef_gpu.device_bytes){
+                $cw,$ch=$geometry.Split('x')|ForEach-Object {[int]$_}
+                $expected=[int]$p.cdef_gpu.requested_rows
+                if($cw*$ch -gt 1920*1088){
+                    $cap=[math]::Floor(3072/($cw/8))
+                    if(!$expected -or $expected -gt $cap){$expected=$cap}
+                }
+                if($expected -ne $bands -or $p.cdef_gpu.copies -ne $p.cdef_gpu.compute.calls -or
+                   $p.cdef_gpu.phase -ne 'complete' -or $p.cdef_gpu.copied_bytes -le 0 -or
+                   $p.cdef_gpu.copied_bytes -gt $p.cdef_gpu.copies*$p.cdef_gpu.device_bytes){
+                    throw "Invalid CDEF device copy $base"
+                }
+            }
             if($null -ne $p.cdef_gpu.submits){
                 $perFrame=if($bands){[Math]::Ceiling([int]($geometry.Split('x')[1])/(8*$bands))}else{1}
                 if([long]$row.cdefSubmits -ne $p.cdef_gpu.submits -or

@@ -23,6 +23,8 @@ struct Search {
     vk::UniqueInstance instance;
     vk::UniqueDevice device;
     vk::Queue queue;
+    vk::PhysicalDevice physical;
+    unsigned inputCapacity=0,outputCapacity=0;
     memory::Buffer input,output;
     vk::UniqueDescriptorSetLayout dsl;
     vk::UniqueDescriptorPool pool;
@@ -66,7 +68,11 @@ struct Search {
         int rank=-1;
         for(auto p:instance->enumeratePhysicalDevices()){
             auto prop=p.getProperties();
+#if defined(VKCF_SOFTWARE_TEST_ONLY)
+            if(prop.apiVersion<VK_API_VERSION_1_1 || prop.deviceType!=vk::PhysicalDeviceType::eCpu)continue;
+#else
             if(prop.apiVersion<VK_API_VERSION_1_1 || prop.deviceType==vk::PhysicalDeviceType::eCpu)continue;
+#endif
             auto q=p.getQueueFamilyProperties();
             for(uint32_t i=0;i<q.size();i++)if(q[i].queueFlags&vk::QueueFlagBits::eCompute){
                 int score=(prop.vendorID==0x10de)*2+(prop.deviceType==vk::PhysicalDeviceType::eDiscreteGpu);
@@ -75,6 +81,7 @@ struct Search {
             }
         }
         if(!phys)throw std::runtime_error("no compute device");
+        physical=phys;
         float priority=1;
         vk::DeviceQueueCreateInfo qi({},family,1,&priority);
         device=phys.createDeviceUnique({{},1,&qi});
@@ -109,7 +116,9 @@ struct Search {
             }
         }
         if(!residentSlots)input.create(dev,phys,ins);
-        output.create(dev,phys,outs,true);
+        inputCapacity=ins;
+        outputCapacity=outs;
+        output.create(dev,phys,outs,true,true);
         auto stage=vk::ShaderStageFlagBits::eCompute;
         auto type=vk::DescriptorType::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[]={{0,type,1,stage},{1,type,1,stage}};
@@ -155,11 +164,13 @@ struct Search {
         finish();
         collect(regions,count);
     }
-    void finish(){
+    void finish(bool readbackCopy=false){
         const bool timing=activeTimer<times.size();
         if(timing)cb.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe,*timestamps,1);
-        vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
-        cb.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},1,&read,0,nullptr,0,nullptr);
+        vk::MemoryBarrier read(readbackCopy?vk::AccessFlagBits::eTransferWrite:vk::AccessFlagBits::eShaderWrite,
+                               vk::AccessFlagBits::eHostRead);
+        cb.pipelineBarrier(readbackCopy?vk::PipelineStageFlagBits::eTransfer:vk::PipelineStageFlagBits::eComputeShader,
+                           vk::PipelineStageFlagBits::eHost,{},1,&read,0,nullptr,0,nullptr);
         cb.end();
         device->resetFences(*fence);
         vk::SubmitInfo submit(0,nullptr,nullptr,1,&cb);

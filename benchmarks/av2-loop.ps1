@@ -328,7 +328,9 @@ for($round=0;$round -lt $Rounds;$round++){
         Assert-Av2Storage $p ([int]($env:VKCF_AV2_MAPPED -eq '1'))
         $cdefSubmits=[int]($p.cdef_gpu.submits ?? $p.cdef_gpu.compute.calls)
         if($p.cdef_gpu -and ($p.cdef_gpu.incomplete_rows -or
-            [int]$p.cdef_gpu.band_rows -ne [int]$env:VKCF_AV2_CDEF_ROWS -or
+            [int]($p.cdef_gpu.requested_rows ?? $p.cdef_gpu.band_rows) -ne [int]$env:VKCF_AV2_CDEF_ROWS -or
+            ($p.cdef_gpu.device_bytes -and ($p.cdef_gpu.copies -ne $p.cdef_gpu.compute.calls -or
+             $p.cdef_gpu.phase -ne 'complete' -or $p.cdef_gpu.copied_bytes -le 0)) -or
             $cdefSubmits -lt [int]$p.cdef_gpu.compute.calls)){throw "Incomplete CDEF bands $prefix"}
         $physical=$p.pools.recon
         if($env:VKCF_AV2_POOLS -eq '3' -and ($p.pools.children.count -ne 2 -or $p.pools.encdec.count -ne 2)){

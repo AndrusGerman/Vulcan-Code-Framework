@@ -4,6 +4,7 @@
 #include "activity.hpp"
 #include "tip-rows.hpp"
 #include "field.hpp"
+#include "cdef-map.hpp"
 #include "recon-window.hpp"
 #include "gate.hpp"
 #include "gdf.hpp"
@@ -222,7 +223,8 @@ struct Session {
     Counter rmvMaps{0},rmvTiles{0},rmvQueries{0},rmvAligned{0},rmvPairs{0},rmvMatches{0},rmvReversed{0},rmvErrors{0};
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
-    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe,tip8Pipe,rmvPipe,lrPipe,tplPipe,tplWidePipe;
+    std::unique_ptr<av2::CdefMap> cdefMap;
+    vk::UniquePipeline centerPipe,jointPipe,tipPipe,tip8Pipe,rmvPipe,lrPipe,tplPipe,tplWidePipe;
     const unsigned lrMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LR",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -367,7 +369,6 @@ struct Session {
         }
         return rows<=1024?rows:0u;
     }();
-    unsigned cdefFirst=0,cdefCount=0,cdefSubmits=0;
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
     std::unique_ptr<av2::Temporal> temporal;
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
@@ -605,8 +606,10 @@ struct Session {
             {"checked",tipChecks.load()},{"differences",tipErrors.load()}};
         if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
-        if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
-            {"band_rows",cdefBand},{"submits",cdefSubmits},{"incomplete_rows",cdefCount},{"last_row_start",cdefFirst},
+        if(cdefMap)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
+            {"requested_rows",cdefBand},{"band_rows",cdefMap->bandRows},{"submits",cdefMap->submits},
+            {"incomplete_rows",cdefMap->pendingRows},{"last_row_start",cdefMap->firstRow},{"phase",cdefMap->phase},
+            {"device_bytes",cdefMap->capacity},{"copies",cdefMap->copies},{"copied_bytes",cdefMap->copiedBytes},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
             {"chroma_trials",chromaTrials.load()},{"chroma_scores",chromaUsed.load()},{"chroma_errors",chromaErrors.load()},
             {"luma_trials",lumaTrials.load()},{"luma_scores",lumaUsed.load()},{"luma_errors",lumaErrors.load()}};
@@ -1530,7 +1533,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -1539,32 +1542,20 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             s->setup+=vkcf_me_clock()-t;
         }
         auto& g=s->field->engine;
-        if(!s->cdefPipe){
-            static const uint32_t code[]=
-#include "av2_cdef.inc"
-            ;
-            s->cdefPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        if(!s->cdefMap){
+            const unsigned bytes=(s->field->w/8)*(s->field->h/8)*(uvMode?124u:trialMode?44u:4u);
+            s->cdefMap=std::make_unique<av2::CdefMap>(g,bytes);
         }
         const auto t=vkcf_me_clock();
         const unsigned offset=2*s->field->plane;
+        if((offset&3u)||uint64_t(offset)+(chroma?6u:trial?4u:2u)*w*h>g.inputCapacity)
+            throw std::length_error("CDEF staging capacity");
         auto dst=reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(g.input.ptr)+offset);
         if(trial){
-            if(!s->lumaPipe){
-                static const uint32_t code[]=
-#include "av2_cdef_luma.inc"
-                ;
-                s->lumaPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
-            }
             if(w==stride)std::memcpy(dst+w*h,original,2*w*h);
             else for(unsigned y=0;y<h;y++)std::memcpy(dst+w*h+y*w,original+y*stride,2*w);
         }
         if(chroma){
-            if(!s->chromaPipe){
-                static const uint32_t code[]=
-#include "av2_cdef_uv.inc"
-                ;
-                s->chromaPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
-            }
             const uint16_t* planes[]={uv->u,uv->u_src,uv->v,uv->v_src};
             auto pos=dst+2*w*h;
             for(auto plane:planes){
@@ -1575,42 +1566,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
         }
         if(w==stride)std::memcpy(dst,src,2*w*h);
         else for(unsigned y=0;y<h;y++)std::memcpy(dst+y*w,src+y*stride,2*w);
-        // Keep halos in full-frame coordinates. Only publish the map
-        // once all disjoint bands have completed on this queue.
-        const unsigned cols=w/8,rows=h/8;
-        const unsigned limit=s->cdefBand?s->cdefBand:rows;
-        auto cmd=g.cb;
-        for(unsigned first=0;first<rows;first+=limit){
-            const unsigned count=std::min(rows-first,limit);
-            s->cdefFirst=first;s->cdefCount=count;
-            g.device->resetCommandPool(*g.commands);
-            cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-            g.startTiming(compute::Search::Cdef);
-            auto cp=vk::PipelineBindPoint::eCompute;
-            cmd.bindPipeline(cp,*s->cdefPipe);
-            cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
-            const uint32_t args[]={offset/4,w,(first+count)*cols,2,first*cols};
-            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
-            cmd.dispatch((cols*count+15)/16,1,1);
-            if(trial){
-                auto cs=vk::PipelineStageFlagBits::eComputeShader;
-                vk::MemoryBarrier ready(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
-                cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
-                const uint32_t yArgs[]={offset/4,w,blocks,2,h,mask,uint32_t(damping),first};
-                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(yArgs),yArgs);
-                cmd.bindPipeline(cp,*s->lumaPipe);
-                cmd.dispatch(cols,count,1);
-                if(chroma){
-                    const uint32_t uvArgs[]={offset/4+w*h,w/2,blocks,2,h/2,uvMask,uint32_t(damping-1),first};
-                    cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(uvArgs),uvArgs);
-                    cmd.bindPipeline(cp,*s->chromaPipe);
-                    cmd.dispatch(cols,count,1);
-                }
-            }
-            g.finish();
-            ++s->cdefSubmits;
-            s->cdefCount=0;
-        }
+        s->cdefMap->run(g,offset,w,h,s->cdefBand,trial,chroma,mask,uvMask,damping);
         std::memcpy(map,g.output.ptr,(chroma?124:trial?44:4)*blocks);
         if(chroma)for(unsigned i=0;i<10;i++)if(uvMask&(1u<<i))s->chromaTrials+=2*blocks;
         if(trial)for(unsigned i=0;i<10;i++)if(mask&(1u<<i))s->lumaTrials+=blocks;
@@ -2011,7 +1967,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
@@ -2019,7 +1975,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
             if(s->tip8Mode&&fused)minOut=std::max(minOut,40u*(w/8)*(h/8));
             if(s->rmvMode&&fused)minOut=std::max(minOut,33u*4*(w/16)*(h/16));
             if(s->cacheGdf())minOut=std::max(minOut,av2::Gdf::applyBytes);
-            if(s->combinedCdef())minOut=std::max(minOut,(s->mode>=52?124u:44u)*(w/8)*(h/8));
+            if(s->combinedCdef())minOut=std::max(minOut,(s->mode>=50?124u:44u)*(w/8)*(h/8));
             if(s->filter()){
                 minOut=std::max(minOut,av2::Temporal::outputBytes(w,h));
             }

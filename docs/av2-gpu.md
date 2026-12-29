@@ -1031,3 +1031,28 @@ Se comprobó igualdad por SHA-256 entre las dos entradas en 16 cuadros PQ de 642
 En loop287-uhd se usaron preset 5, CRF externo 132, LP automático, política 2 y 15 filas de CDEF. Con entrega directa, AVX-512 ICL tardó 97,397 s y TPL7 64,056 s. Los vídeos tienen 1 047 909 y 1 080 557 bytes, PSNR 53,035 y 52,438 dB y VMAF 97,226 y 96,683 con mapeo a SDR 1080p. AVM comprobó cada uno de los 96 fotogramas, CICP 9/16/9, profundidad de 10 bits, rango limitado y masterización. En TPL7 se leyeron 122 muestras, media 3,53 %, pico 32 % y 446 MiB en el dispositivo. Sólo se pudieron leer 44 de 108 muestras del control CPU.
 
 La serie es inválida para acreditar el objetivo de velocidad. En la tercera pasada, TPL7 con contest5, se registró un TDR de NVIDIA el 29 de diciembre a las 04:18:21 locales. El primer error informado fue ErrorDeviceLost esperando la valla de CDEF. Ese punto de detección no identifica por sí solo el origen del fallo. La protección guardó driver-invalid.json y no se publicó el archivo fallido. No se modificaron los tiempos de espera del sistema ni el plan de energía.
+
+
+## 2.88 · Mapa CDEF en memoria local y pruebas sin GPU física
+
+La versión anterior calculaba direcciones en el búfer que usa la CPU para leer resultados. Dos shaders consultaban de nuevo esas direcciones. Ahora la sesión reserva un búfer local del dispositivo para esa fase y reutiliza los descriptores entre imágenes. Una barrera de cómputo a transferencia precede a una sola copia del mapa cuando termina la última banda. Otra barrera garantiza la lectura del anfitrión. El mapa UHD de 31 valores por bloque necesita hasta 16 070 400 bytes. El tamaño real de cada copia depende de si se piden sólo direcciones, costes de Y o también de U y V.
+
+Se verifican las capacidades de entrada y salida antes de ejecutar. Por encima de 1920×1088 hay un límite de 3072 grupos por despacho de cálculo de costes. En 3840×2160 son seis filas de bloques y 45 envíos por mapa completo, frente a 18 con el ajuste anterior de 15 filas. Es una medida de diagnóstico que puede aumentar el coste de sincronización. El informe indica filas solicitadas y efectivas, primera fila de la última banda, filas pendientes, fase, envíos, copias y volumen. Si falla la validación del codificador se registra también este resumen de CDEF antes de descartar la salida.
+
+La prueba independiente y la integración de software se compilan expresamente con VKCF_SOFTWARE_TEST_ONLY. Su buscador sólo acepta dispositivos Vulkan de CPU. La biblioteca de integración se genera en build/sw-av2 y queda fuera del paquete.
+
+```powershell
+cmake --build build --target vkcf av2_sw_runtime av2_cdef_map_test -j 2
+$env:VK_DRIVER_FILES = $rutaIcdSoftware
+$env:VK_INSTANCE_LAYERS = 'VK_LAYER_KHRONOS_validation'
+$env:VK_LAYER_VALIDATE_SYNC = '1'
+$env:VK_LAYER_SYNCVAL_FULL_VALIDATION = '1'
+& ./bin/av2_cdef_map_test.exe --uhd
+& ./tests/av2_cdef_software.ps1 -Driver $rutaIcdSoftware -Source $clip -OutputDir $directorioNuevo
+```
+
+Con SwiftShader se compararon 809 264 valores en la prueba corta y 4 045 424 en la variante con una imagen sintética de 3840×2160. Ambas coincidieron con los shaders de referencia escribiendo directamente en memoria del anfitrión. Se verificaron también SSE sin filtro, centinelas del búfer y cinco entradas inválidas por prueba. La capa Khronos no detectó errores de sincronización.
+
+En 16 imágenes PQ de 642×362 con bordes rellenados a 648×368 se contrastaron 59 616 direcciones, 3273 costes de luma y 6546 de croma con SVT, sin discrepancias. SIMD, auditar-yuv y cdef-yuv generaron el mismo SHA-256 D42483B8… El perfil dual-flujo integrado obtuvo 9C4B7283…, igual al de la RTX en 2.87 en esa muestra. Completó ocho mapas en 64 envíos y ocho copias. Pasaron tres pruebas CTest de CPU de actividad, almacenamiento y segmentos. Se confirmó que av2-compare rechaza la ronda 2.87 afectada por el TDR.
+
+Estas pruebas verifican la corrección en software. La causa del reinicio no está aislada y la estabilidad de esta variante en la RTX sigue pendiente. El tiempo de SwiftShader queda fuera de la comparación de velocidad.

@@ -1,0 +1,74 @@
+#include "../codecs/av2/cdef-map.hpp"
+#include <cstdio>
+#include <random>
+#include <vector>
+#include <cstring>
+#ifndef VKCF_SOFTWARE_TEST_ONLY
+#error CDEF differential test must use a software ICD
+#endif
+using namespace vkcf;
+using av2::CdefMap;
+static void check(bool ok){if(!ok)throw std::runtime_error("invalid CDEF result");}
+int main(int argc,char** argv)try{
+    const bool full=argc==2&&!std::strcmp(argv[1],"--uhd");
+    constexpr unsigned offset=64,maxW=3840;
+    const unsigned maxH=full?2160:88;
+    const unsigned input=offset+maxW*maxH*6;
+    compute::Search g(true,input,CdefMap::required(maxW,maxH,true,true)+64);
+    CdefMap map(g,g.outputCapacity-64);
+    check(CdefMap::rowsFor(3840,2160,15)==6&&CdefMap::rowsFor(3840,2160,0)==6);
+    check(CdefMap::rowsFor(3840,2160,2)==2&&CdefMap::rowsFor(8192,4320,0)==3);
+    check(CdefMap::rowsFor(1920,1088,0)==0);
+    unsigned rejects=0;
+    auto reject=[&](auto fn){try{fn();}catch(const std::logic_error&){++rejects;}};
+    reject([&]{map.run(g,input-4,8,8,1,true,true,1,1,4);});
+    reject([&]{map.run(g,offset,16,9,1,true,true,1,1,4);});
+    reject([&]{map.run(g,offset,16,8,1,false,true,1,1,4);});
+    reject([&]{map.run(g,2,8,8,1,true,true,1,1,4);});
+    reject([&]{map.run(g,offset,3840,2168,1,true,true,1,1,4);});
+    check(rejects==5&&map.submits==0);
+    std::mt19937 rng(288);
+    auto pixels=static_cast<uint16_t*>(g.input.ptr);
+    auto out=static_cast<uint32_t*>(g.output.ptr);
+    uint64_t checked=0;
+    for(unsigned w:{8u,136u,3840u}){
+        unsigned h=w==8?8:(w==3840?maxH:88);
+        for(unsigned i=0;i<input/2;++i)pixels[i]=uint16_t(rng()%1024);
+        for(unsigned level:{1u,2u,3u,4u}){
+            if(full&&w==3840&&level!=3)continue;
+            const bool luma=level>1,chroma=level>2;
+            const unsigned mask=level==4?0x15b:1023,uv=level==4?0x281:1023;
+            const unsigned bytes=CdefMap::required(w,h,luma,chroma);
+            std::memset(out,0xaa,g.outputCapacity);
+            map.run(g,offset,w,h,0,luma,chroma,mask,uv,4,true);
+            std::vector<uint32_t> expected(out,out+bytes/4);
+            if(luma){
+                // The identity trial has exact SSE, independent of directional scoring.
+                for(unsigned y=0;y<h;y+=8)for(unsigned x=0;x<w;x+=8){
+                    unsigned sse=0;
+                    for(unsigned j=0;j<8;j++)for(unsigned i=0;i<8;i++){
+                        auto p=pixels+offset/2+(y+j)*w+x+i;
+                        int diff=p[0]-p[w*h];
+                        sse+=diff*diff;
+                    }
+                    check(expected[w*h/64+10*((y/8)*(w/8)+x/8)]==sse);
+                }
+            }
+            for(unsigned rows:{1u,6u}){
+                if(full&&w==3840&&rows==1)continue;
+                auto n=map.submits,c=map.copies;
+                auto b=map.copiedBytes;
+                std::memset(out,0xbb,g.outputCapacity);
+                map.run(g,offset,w,h,rows,luma,chroma,mask,uv,4);
+                check(!std::memcmp(out,expected.data(),bytes));
+                check(out[bytes/4]==0xbbbbbbbb&&out[g.outputCapacity/4-1]==0xbbbbbbbb);
+                check(map.copies==c+1&&map.copiedBytes==b+bytes&&map.pendingRows==0);
+                check(map.submits==n+(h/8+rows-1)/rows);
+                checked+=bytes/4;
+            }
+        }
+    }
+    std::printf("%s checked=%llu copies=%u bytes=%llu rejects=%u\n",g.name.c_str(),
+                (unsigned long long)checked,map.copies,(unsigned long long)map.copiedBytes,rejects);
+    return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"CDEF: %s\n",e.what());return 1;}
