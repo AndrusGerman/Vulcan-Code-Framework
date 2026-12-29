@@ -119,7 +119,7 @@ struct Session {
         return v[0]=='1'?1:v[0]=='2'?2:0;
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
-    Profile jointExec;
+    Profile jointExec,jointWide;
     const unsigned localMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LOCAL",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -212,7 +212,7 @@ struct Session {
             {"differences",localErrors.load()},{"stable",localStable.load()},{"inter",localInter.load()},
             {"clear",localClear.load()},{"warp_skipped",localDropped[0].load()},{"intra_skipped",localDropped[1].load()},
             {"refine_skipped",localDropped[2].load()},{"compound_skipped",localDropped[3].load()}};
-        if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"checked",jointChecks.load()},
+        if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
             {"used",cdefUsed.load()},{"errors",cdefErrors.load()},{"audit",auditCdef()},
@@ -443,7 +443,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
     auto s=static_cast<Session*>(opaque);
     if(!s||!s->jointMode||!s->combinedCdef()||s->mode<52||s->failures||
        !blocks||blocks>4096||!stride||!y||!uv||!yi||!ui||!sizes||!out||
-       sizes[0]<=0||sizes[0]>10||sizes[1]<=0||sizes[1]>10)return 0;
+       sizes[0]<=0||sizes[0]>32||sizes[1]<=0||sizes[1]>32)return 0;
     const unsigned ny=sizes[0],nu=sizes[1];
     const auto t=vkcf_me_clock();
     try{
@@ -467,7 +467,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
         if(!s->field||s->failures)return 0;
         // Combined modes reserve at least Gdf::inBytes/Gdf::outBytes.
-        static_assert(av2::Gdf::inBytes>=20*4096*4&&av2::Gdf::outBytes>=(80+8*256)*4);
+        static_assert(av2::Gdf::inBytes>=72*4096*4&&av2::Gdf::outBytes>=(80+8*2048)*4);
         auto& g=s->field->engine;
         if(!s->jointPipe){
             static const uint32_t code[]=
@@ -488,6 +488,12 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
         const auto access=vk::AccessFlagBits::eShaderRead|vk::AccessFlagBits::eShaderWrite;
         vk::MemoryBarrier ready(access,access);
         for(unsigned step=0;step<40;step++)for(unsigned select=0;select<2;select++){
+            if(step&&select==0&&ny*nu>128){
+                uint32_t prep[]={offset,blocks,ny,nu,step,2};
+                cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
+                cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(prep),prep);
+                cmd.dispatch((blocks+127)/128,8-step/5,1);
+            }
             uint32_t args[]={offset,blocks,ny,nu,step,select};
             if(step||select)cmd.pipelineBarrier(cs,cs,{},1,&ready,0,nullptr,0,nullptr);
             cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
@@ -505,6 +511,7 @@ int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,co
             }
         }
         s->jointExec.add(t);
+        if(ny*nu>128)s->jointWide.add(t);
         s->jointBlocks+=blocks;
         s->jointPairs+=ny*nu;
         return s->jointMode;

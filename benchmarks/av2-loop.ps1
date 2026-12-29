@@ -135,6 +135,8 @@ for($round=0;$round -lt $Rounds;$round++){
         $joint=$p.joint_gpu
         if($mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_JOINT -in '1','2'){
             if(!$joint.compute.calls -or $joint.differences -or $joint.mode -ne [int]$env:VKCF_AV2_JOINT -or
+               $joint.wide.calls -gt $joint.compute.calls -or $joint.pairs -gt (1024*$joint.compute.calls) -or
+               $joint.pairs -lt (129*$joint.wide.calls) -or
                ($joint.mode -eq 2 -and $joint.checked -ne 8*$joint.compute.calls)){
                 throw "Missing joint CDEF decisions or audit mismatch $prefix"
             }
@@ -327,6 +329,7 @@ for($round=0;$round -lt $Rounds;$round++){
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
             localIntraSkip=$localGpu.intra_skipped;localRdSkip=$localGpu.refine_skipped;localPairSkip=$localGpu.compound_skipped;
             jointMode=[int]$joint.mode;jointCalls=[int]$joint.compute.calls;jointMs=$joint.compute.ms;jointPairs=$joint.pairs;jointBlocks=$joint.blocks;
+            jointWide=$joint.wide.calls;jointWideMs=$joint.wide.ms;cdefFinishMs=$p.filters.cdef_finish.ms;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
             tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;

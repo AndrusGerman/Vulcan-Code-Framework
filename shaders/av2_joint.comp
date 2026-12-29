@@ -3,7 +3,7 @@
 // 8 independent histories, 1..8 greedy additions then 4*N rotations.
 // No shaderInt64 requirement. The host verifies that per-block sums fit.
 layout(local_size_x=128) in;
-layout(set=0,binding=0,std430) readonly buffer Input {uint mse[];};
+layout(set=0,binding=0,std430) buffer Input {uint mse[];};
 layout(set=0,binding=1,std430) buffer Output {uint result[];};
 layout(push_constant) uniform Params {uint start,blocks,ny,nuv,stepIndex,selectBest;} p;
 shared uvec2 totals[128];
@@ -22,18 +22,35 @@ void main(){
     uint slot=gl_WorkGroupID.y+p.stepIndex/5u;
     uint n=slot+1u;
     uint base=slot*10u;
-    uint tmp=80u+slot*256u;
+    uint tmp=80u+slot*2048u;
+    uint pairs=p.ny*p.nuv;
+    uint minima=p.start+(p.ny+p.nuv+slot)*p.blocks;
     uint step=p.stepIndex;
     uint used=min(step,n-1u);
+    if(p.selectBest==2u){
+        // A wide search would otherwise re-evaluate the previous options
+        // for each of up to 1024 new pairs. Compute them once per block.
+        uint b=gl_GlobalInvocationID.x;
+        if(b>=p.blocks)return;
+        uint best=0xffffffffu;
+        for(uint j=0u;j<used;j++){
+            uvec2 pos=columns(result[base+j+uint(step>=n)])+uvec2(b);
+            best=min(best,mse[pos.x]+mse[pos.y]);
+        }
+        mse[minima+b]=best;
+        return;
+    }
     if(p.selectBest==0u){
         uint pair=gl_WorkGroupID.x;
-        if(lane<used)previous[lane]=columns(result[base+lane+uint(step>=n)]);
+        if(pairs<=128u&&lane<used)previous[lane]=columns(result[base+lane+uint(step>=n)]);
         barrier();
         uvec2 pos=columns(pair);
         uvec2 acc=uvec2(0);
         for(uint b=lane;b<p.blocks;b+=128u){
             uint cost=mse[pos.x+b]+mse[pos.y+b];
-            for(uint j=0u;j<used;++j){
+            if(pairs>128u){
+                if(step!=0u)cost=min(cost,mse[minima+b]);
+            }else for(uint j=0u;j<used;++j){
                 uvec2 old=previous[j]+uvec2(b);
                 cost=min(cost,mse[old.x]+mse[old.y]);
             }
@@ -50,8 +67,14 @@ void main(){
             result[tmp+pair*2u+1u]=totals[0].y;
         }
     }else{
-        totals[lane]=lane<p.ny*p.nuv?uvec2(result[tmp+2u*lane],result[tmp+2u*lane+1u]):uvec2(0xffffffffu);
-        ids[lane]=lane;
+        uvec2 best=uvec2(0xffffffffu);
+        uint id=lane;
+        for(uint k=lane;k<pairs;k+=128u){
+            uvec2 v=uvec2(result[tmp+2u*k],result[tmp+2u*k+1u]);
+            if(v.y<best.y||(v.y==best.y&&v.x<best.x)){best=v;id=k;}
+        }
+        totals[lane]=best;
+        ids[lane]=id;
         barrier();
         for(uint d=64u;d!=0u;d>>=1u){
             if(lane<d){

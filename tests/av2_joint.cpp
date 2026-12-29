@@ -9,8 +9,9 @@
 // Independent greedy reference, including lexicographic tie breaking, cyclic
 // replacement, non-contiguous strengths and sums beyond the 32-bit range.
 static bool exercise(void* s,unsigned rows,unsigned ny,unsigned nu,bool equal){
-    constexpr unsigned width=16;
-    const int y[]={0,2,3,5,6,7,9,10,11,13},uv[]={1,3,4,5,6,7,8,9,10,14};
+    constexpr unsigned width=64;
+    int y[32],uv[32];
+    for(unsigned j=0;j<32;j++){y[j]=2*j;uv[j]=2*j+1;}
     const int sizes[]={int(ny),int(nu)};
     std::vector<uint64_t> a(rows*width),b(rows*width);
     for(unsigned i=0;i<a.size();++i){
@@ -53,7 +54,8 @@ int main(){
     std::array<uint32_t,512> data{};
     bool ok=vkcf_av2_field(s,pixels.data(),256,256,256,0,data.data(),512)==26 &&
         exercise(s,1,1,1,true)&&exercise(s,129,4,7,true)&&exercise(s,259,10,10,false)&&
-        exercise(s,4096,2,3,false);
+        exercise(s,4096,2,3,false)&&exercise(s,129,32,32,false)&&
+        exercise(s,127,17,9,true)&&exercise(s,27,16,8,false);
     if(vkcf_me_close(s)||!ok){std::fprintf(stderr,"CDEF joint search failed\n");return 1;}
     return 0;
 }

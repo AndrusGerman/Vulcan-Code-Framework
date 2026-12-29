@@ -6,12 +6,16 @@ param(
     [ValidateRange(1.0,10.0)][double]$MinSpeedup=2.0,
     [ValidateRange(1.0,2.0)][double]$MaxSizeRatio=1.05,
     [ValidateRange(0.01,10.0)][double]$MaxVmafLoss=1.0,
-    [ValidateRange(1,86400)][int]$MinSeconds=60
+    [ValidateRange(1,86400)][int]$MinSeconds=60,
+    # Supplement the same-CRF comparison, never replace its pass/fail gate.
+    [ValidateRange(-1,255)][int]$ReferenceCrf=-1
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-clock.ps1"
 $line=$null
-if($Mode -eq 'cpu'){throw 'Select a GPU profile'}
+if($Mode -in 'cpu','cpu-reference'){throw 'Select a GPU profile'}
+$profiles=@('cpu',$Mode)
+if($ReferenceCrf -ge 0){$profiles+='cpu-reference'}
 $seen=@{}
 $binary=$null
 $params=$null
@@ -32,14 +36,20 @@ $cases=foreach($directory in $Directories){
     $clip=$files[3].Hash
     if($seen.ContainsKey($clip)){throw 'Duplicate test clip'}
     $seen[$clip]=$true
-    $rows=@(Import-Csv -LiteralPath "$dir/times.csv" | Where-Object mode -in @('cpu',$Mode))
+    $rows=@(Import-Csv -LiteralPath "$dir/times.csv" | Where-Object mode -in $profiles)
     $cpu=@($rows|Where-Object mode -eq cpu)
     $gpu=@($rows|Where-Object mode -eq $Mode)
     if(!$cpu.Count -or $gpu.Count -ne $cpu.Count){throw "Unpaired measurements in $dir"}
     if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Different frame counts'}
+    $ref=@($rows|Where-Object mode -eq cpu-reference)
+    if($ReferenceCrf -ge 0 -and ($ref.Count -ne $cpu.Count -or [int]$cpu[0].crf -eq $ReferenceCrf)){
+        throw "Missing distinct CPU reference at CRF $ReferenceCrf in $dir"
+    }
     $quality=@{}
     foreach($row in $rows){
-        $current="$($row.crf)/$($row.lp)/$([int]$row.jointMode)"
+        if($row.mode -eq 'cpu-reference' -and [int]$row.crf -ne $ReferenceCrf){throw "Unexpected CPU reference CRF"}
+        $pairedCrf=if($row.mode -eq 'cpu-reference'){$cpu[0].crf}else{$row.crf}
+        $current="$pairedCrf/$($row.lp)/$([int]$row.jointMode)"
         if($params -and $current -ne $params){throw 'Mixed encoder settings'}
         $params=$current
         if($row.round -notmatch '^[0-9]+$'){throw 'Invalid round'}
@@ -47,10 +57,10 @@ $cases=foreach($directory in $Directories){
         if((Get-FileHash -LiteralPath "$base.ivf").Hash -ne $row.sha256){throw "Changed file $base"}
         if((Get-Item -LiteralPath "$base.ivf").Length -ne [long]$row.bytes){throw "Size mismatch $base"}
         $p=Get-Content -LiteralPath "$base.json" -Raw|ConvertFrom-Json
-        if($p.failures -or $p.mismatches -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
+        if($p.failures -or $p.mismatches -or ![double]::IsFinite([double]$row.seconds) -or [double]$row.seconds -le 0 -or [long]$row.frames -lt 1){throw "Invalid profile $base"}
         if([int]$row.jointMode -ne [int]$p.joint_gpu.mode -or [int]$row.jointCalls -ne [int]$p.joint_gpu.compute.calls -or
            $p.joint_gpu.differences -or $p.joint_gpu.mode -eq 2){throw "Invalid joint CDEF profile $base"}
-        if($row.mode -ne 'cpu'){
+        if($row.mode -eq $Mode){
             if([int]$row.localMode -ne [int]$p.local_gpu.mode -or $p.local_gpu.differences -or
                $p.local_gpu.mode -in 2,4 -or ($null -ne $localSetting -and $localSetting -ne [int]$row.localMode)){
                 throw "Invalid local profile $base"
@@ -62,7 +72,7 @@ $cases=foreach($directory in $Directories){
             }
             $gdfSetting=[int]$row.gdfReuse
         }
-        if($row.mode -eq 'cpu'){
+        if($row.mode -ne $Mode){
             if($p.mode -ne 0 -or $p.gpu -or [int]$row.submits -ne 0){throw 'Invalid SIMD control'}
         }elseif(!$p.gpu -or [int]$row.submits -le 0){throw 'No GPU dispatches'}
         if(Test-Path -LiteralPath "$base.quality.json"){
@@ -72,12 +82,21 @@ $cases=foreach($directory in $Directories){
             $quality[$row.sha256]=$metric
         }
     }
+    $relative=@()
     $pairs=foreach($idx in 0..($cpu.Count-1)){
         $a=@($cpu | Where-Object round -eq "$idx")
         $b=@($gpu | Where-Object round -eq "$idx")
         if($a.Count -ne 1 -or $b.Count -ne 1){throw "Missing round $idx"}
         $qa=$quality[$a[0].sha256];$qb=$quality[$b[0].sha256]
         if(!$qa -or !$qb -or $qa.tonemapped1080p -ne $qb.tonemapped1080p){throw 'Inconsistent quality measurements'}
+        if($ReferenceCrf -ge 0){
+            $r=@($ref | Where-Object round -eq "$idx")
+            if($r.Count -ne 1){throw "Missing CPU reference round $idx"}
+            $qr=$quality[$r[0].sha256]
+            if(!$qr -or $qr.tonemapped1080p -ne $qb.tonemapped1080p){throw 'Missing CPU reference quality'}
+            $relative+=[pscustomobject]@{speedup=[double]$r[0].seconds/[double]$b[0].seconds;
+                ratio=[double]$b[0].bytes/[double]$r[0].bytes;loss=$qr.vmaf-$qb.vmaf}
+        }
         [pscustomobject]@{speedup=[double]$a[0].seconds/[double]$b[0].seconds;
             ratio=[double]$b[0].bytes/[double]$a[0].bytes;loss=$qa.vmaf-$qb.vmaf}
     }
@@ -85,9 +104,16 @@ $cases=foreach($directory in $Directories){
     $worst=($pairs|Measure-Object speedup -Minimum).Minimum
     $size=($pairs|Measure-Object ratio -Maximum).Maximum
     $loss=($pairs|Measure-Object loss -Maximum).Maximum
-    $shortest=($rows|Measure-Object seconds -Minimum).Minimum
+    $shortest=($rows|Where-Object mode -ne cpu-reference|Measure-Object seconds -Minimum).Minimum
+    $extra=$null
+    if($relative.Count){
+        $extra=[pscustomobject]@{cpuCrf=$ReferenceCrf;stable=($ref.Count -ge 2 -and @($ref.sha256|Sort-Object -Unique).Count -eq 1);
+            minSpeedup=($relative|Measure-Object speedup -Minimum).Minimum
+            maxRatio=($relative|Measure-Object ratio -Maximum).Maximum
+            maxLoss=($relative|Measure-Object loss -Maximum).Maximum}
+    }
     [pscustomobject]@{scene=(Split-Path $files[3].Path -Leaf);rounds=$cpu.Count;frames=[int]$cpu[0].frames;
-        stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
+        crf=[int]$cpu[0].crf;reference=$extra;stable=$stable;minSeconds=$shortest;minSpeedup=$worst;maxRatio=$size;maxLoss=$loss;
         passed=$stable -and $worst -ge $MinSpeedup -and $size -le $MaxSizeRatio -and $loss -lt $MaxVmafLoss -and $shortest -ge $MinSeconds}
 }
 [pscustomobject]@{mode=$Mode;scenes=@($cases);screenPassed=$seen.Count -ge 2 -and @($cases|Where-Object { !$_.passed }).Count -eq 0}

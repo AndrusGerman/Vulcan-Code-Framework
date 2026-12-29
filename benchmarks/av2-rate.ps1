@@ -35,15 +35,42 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
     $cpu.bytes -ne [long]$base[0].bytes -or $null -eq $cpu.vmaf -or ![double]::IsFinite($cpu.vmaf)){
     throw 'Control profile or quality is invalid'
 }
+# Recreate the profiled path even in a fresh PowerShell session. A
+# calibration must not silently test another encoder configuration.
+$runMode=$Mode
+if($Mode -match '^(dual(?:-flujo)?)-local([1-4])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.local_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched local mode'}
+}
+$settings=[ordered]@{
+    VKCF_AV2_JOINT=[int]$gpu.joint_gpu.mode
+    VKCF_AV2_LOCAL=[int]$gpu.local_gpu.mode
+    VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
+}
+if($settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+    throw 'Select a direct GPU mode for calibration'
+}
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName
+$settings|ConvertTo-Json|Set-Content "$out/settings.json"
 $hashes|Select-Object Path,Hash|ConvertTo-Json|Set-Content "$out/inputs.json"
 $rows=@()
 foreach($crf in ($Crfs|Sort-Object -Unique)){
     $prefix=Join-Path $out "$Mode-$crf"
-    & $exe --codec av2 $source "$prefix.ivf" --modo $Mode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil *> "$prefix.log"
-    if($LASTEXITCODE){throw "Encoder failed at CRF $crf"}
+    $previous=@{}
+    try{
+        foreach($key in $settings.Keys){
+            $previous[$key]=[Environment]::GetEnvironmentVariable($key)
+            [Environment]::SetEnvironmentVariable($key,[string]$settings[$key])
+        }
+        & $exe --codec av2 $source "$prefix.ivf" --modo $runMode --preset 5 --segundos 0 --lp $base[0].lp --crf $crf --perfil *> "$prefix.log"
+        if($LASTEXITCODE){throw "Encoder failed at CRF $crf"}
+    }finally{
+        foreach($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key])}
+    }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
+       [int]$p.joint_gpu.mode -ne $settings.VKCF_AV2_JOINT -or [int]$p.local_gpu.mode -ne $settings.VKCF_AV2_LOCAL -or
+       [int]$p.gdf_reuse.mode -ne $settings.VKCF_AV2_GDF_REUSE -or
        ($gpu.open_me.accepted -and !$p.open_me.accepted) -or ($gpu.tf_gpu.calls -and !$p.tf_gpu.calls)){
         throw "GPU pipeline failure at CRF $crf"
     }
