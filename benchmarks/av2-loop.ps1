@@ -41,6 +41,12 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorBudget=$env:VKCF_AV2_BUDGET
+        $budgetMode=0
+        if($mode -match '^(dual(?:-flujo)?-local[13](?:-tip[13](?:-recon[1357])?)?)-budget([1-4])$'){
+            $mode=$Matches[1]
+            $budgetMode=[int]$Matches[2]
+        }
         $priorRecon=$env:VKCF_AV2_RECON
         $reconMode=0
         if($mode -match '^(dual(?:-flujo)?(?:-local[1-4])?-tip[13])-recon([1-8])$'){
@@ -78,6 +84,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_BUDGET="$budgetMode"
             $env:VKCF_AV2_RECON="$reconMode"
             $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
@@ -87,6 +94,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_BUDGET=$priorBudget
             $env:VKCF_AV2_RECON=$priorRecon
             $env:VKCF_AV2_TIP=$priorTip
             $env:VKCF_AV2_LOCAL=$priorLocal
@@ -139,6 +147,13 @@ for($round=0;$round -lt $Rounds;$round++){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
         }
+        $budget=$p.budget_gpu
+        if([int]$budget.mode -ne $budgetMode -or ($budgetMode -and (!$budget.maps -or
+            $budget.checked -ne $budget.maps -or $budget.differences -or
+            $budget.changed -gt $budget.eligible -or $budget.eligible -gt $budget.maps -or
+            $budget.qindex_delta -gt 8*$budget.changed -or $budget.qindex_delta -lt $budget.changed -or
+            ($budgetMode -in 2,4 -and $budget.eligible) -or
+            ($budgetMode -in 1,3 -and !$budget.changed)))){throw "Invalid GPU rate budget $prefix"}
         $tip=$p.tip_gpu
         $recon=$p.recon_gpu
         $auditRecon=$reconMode -in 2,4,6,8
@@ -375,6 +390,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            budgetMode=$budgetMode;budgetMaps=$budget.maps;budgetChanged=$budget.changed;budgetDelta=$budget.qindex_delta;
             satdBlocks=$recon.satd_blocks;satdVotes=$recon.satd_votes;satdQueries=$recon.satd_queries;satdShortcuts=$recon.satd_shortcuts;
             reconMode=$reconMode;reconFrames=$recon.frames;reconVotes=$recon.votes;reconBlocks=$recon.blocks;reconMotion=$recon.motion;reconRefine=$recon.refine;
             tipBypassed=$tip.bypassed;tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
@@ -397,6 +413,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-budget[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "Unexpected rate audit difference for $target"}
+        continue
+    }
     if($row.mode -match '^(.+)-recon[2468]$'){
         $target=$Matches[1]
         $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}

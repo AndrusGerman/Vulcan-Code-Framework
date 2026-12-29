@@ -173,6 +173,12 @@ struct Session {
         return v[0]>='1'&&v[0]<='4'?v[0]-'0':0;
     }();
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
+    const unsigned budgetMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    Counter budgetMaps{0},budgetChecks{0},budgetErrors{0},budgetEligible{0},budgetChanged{0},budgetDelta{0};
     const unsigned reconMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_RECON",v,2)!=1||v[0]<'1'||v[0]>'8')return 0u;
@@ -280,6 +286,9 @@ struct Session {
                 j["planes_saved"][i?"lr":"dlf"]={{"pairs",planePairs[i].load()},
                     {"allocation_bytes",planeAllocated[i].load()},{"copy_bytes",planeCopied[i].load()}};
         }
+        if(budgetMode)j["budget_gpu"]={{"mode",budgetMode},{"maps",budgetMaps.load()},
+            {"checked",budgetChecks.load()},{"differences",budgetErrors.load()},{"eligible",budgetEligible.load()},
+            {"changed",budgetChanged.load()},{"qindex_delta",budgetDelta.load()}};
         if(reconMode)j["recon_gpu"]={{"mode",reconMode},{"frames",reconFrames.load()},
             {"votes",reconVotes.load()},{"clean",reconClean.load()},{"blocks",reconUsed[0].load()},
             {"motion",reconUsed[1].load()},{"refine",reconUsed[2].load()},
@@ -920,7 +929,8 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
         s->open->run(g,2*s->field->plane+s->scratchBytes(w,h),*table,planes,w,h,s->route==20||s->route==27,
                      tree,tree?map+cells:nullptr,((s->mode>=31&&s->mode<=36)||s->mode>=39)?map:nullptr,s->mode>=34&&s->mode<=36,s->mode>=39,
                      s->mode==41||s->mode>=56,s->mode>=69?10u:s->mode==68?9u:s->mode>=65?8u:0u,
-                     s->mode==69||s->mode==71?s->localMode:0u);
+                     s->mode==69||s->mode==71?s->localMode:0u,
+                     (s->mode==69||s->mode==71)&&(s->localMode&1u)?s->budgetMode:0u);
         if(s->localMode&&(s->mode==69||s->mode==71)){
             const unsigned pitch=(w+15)/16;
             const bool audit=(s->localMode&1u)==0;
@@ -936,6 +946,17 @@ void vkcf_av2_open_prepare(void* opaque,const void* key,const VkcfMePlane* plane
             }
             if(audit){s->localChecked+=cells;s->checks+=cells;s->localErrors+=wrong;s->errors+=wrong;}
             s->localCells+=cells;s->localStable+=stable;s->localInter+=inter;s->localClear+=clear;
+            if(s->budgetMode&&!audit&&cells>9*((w+63)/64)*((h+63)/64)){
+                ++s->budgetMaps;
+                const unsigned confidence=unsigned(50ull*(inter+clear)/cells);
+                const unsigned tier=confidence<25?0u:confidence<50?1u:confidence<77?2u:3u;
+                const unsigned q=tier+unsigned(tier&&s->budgetMode>=3);
+                const unsigned expected=0xb1000000u|(confidence<<12)|(q?((q-1)|(q<<4)|(2*q<<8)):0u);
+                ++s->budgetChecks;++s->checks;
+                if(map[cells-1]!=expected){
+                    map[cells-1]=0;++s->budgetErrors;++s->errors;
+                }
+            }
         }
         if(s->mode>=65){
             const unsigned pitch=(w+63)/64,rows=(h+63)/64;
@@ -1068,6 +1089,16 @@ void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,
     d.first.fetch_add(first,std::memory_order_relaxed);
     d.last.fetch_add(last,std::memory_order_relaxed);
     for(unsigned i=0;i<5;i++)d.ns[i].fetch_add(ticks[i+1]-ticks[i],std::memory_order_relaxed);
+}
+unsigned vkcf_budget_delta(void* opaque,uint32_t word,unsigned layer,unsigned reference,unsigned room){
+    auto s=static_cast<Session*>(opaque);
+    if(!s||!(s->budgetMode&1u)||(s->mode!=69&&s->mode!=71)||!(s->localMode&1u)||
+       s->failures||layer<3||layer>7||(word&0xfff80000u)!=0xb1000000u||((word>>12)&127u)>100)return 0;
+    const unsigned shift=reference?(layer==3?0u:4u):8u;
+    const unsigned delta=std::min(room,(word>>shift)&15u);
+    ++s->budgetEligible;
+    if(delta){++s->budgetChanged;s->budgetDelta+=delta;}
+    return delta;
 }
 void vkcf_frame_size(void* opaque,uint64_t poc,unsigned bytes,unsigned layer,unsigned qindex,
                      unsigned type,unsigned reference,unsigned shown,unsigned tip){

@@ -65,6 +65,24 @@ static bool mapTest(unsigned mode){
     SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
     return !vkcf_me_close(s)&&ok;
 }
+static bool budgetTest(){
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL","3");
+    SetEnvironmentVariableA("VKCF_AV2_BUDGET","1");
+    void* direct=vkcf_me_open(71,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_BUDGET","2");
+    void* audit=vkcf_me_open(71,nullptr);
+    void* cpu=vkcf_me_open(0,nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_LOCAL",nullptr);
+    SetEnvironmentVariableA("VKCF_AV2_BUDGET",nullptr);
+    const uint32_t token=0xb1000000u|(85u<<12)|0x632u;
+    const bool ok=direct&&audit&&cpu&&
+        vkcf_budget_delta(direct,token,3,1,20)==2&&vkcf_budget_delta(direct,token,4,1,20)==3&&
+        vkcf_budget_delta(direct,token,5,0,20)==6&&vkcf_budget_delta(direct,token,5,0,1)==1&&
+        !vkcf_budget_delta(direct,token,2,1,20)&&!vkcf_budget_delta(direct,0,5,0,20)&&
+        !vkcf_budget_delta(audit,token,5,0,20)&&!vkcf_budget_delta(cpu,token,5,0,20);
+    const int closed=vkcf_me_close(cpu)|vkcf_me_close(direct)|vkcf_me_close(audit);
+    return ok&&!closed;
+}
 static bool isolation(){
     SetEnvironmentVariableA("VKCF_AV2_PLANES","1");
     SetEnvironmentVariableA("VKCF_AV2_TIP","4");
@@ -85,6 +103,6 @@ static bool isolation(){
 }
 int main(){
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
-    if(!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
+    if(!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;
 }

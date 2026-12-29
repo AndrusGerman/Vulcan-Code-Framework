@@ -21,6 +21,7 @@ $binary=$null
 $params=$null
 $planesSetting=$null
 $tipSetting=$null
+$budgetSetting=$null
 $reconSetting=$null
 $localSetting=$null
 $gdfSetting=$null
@@ -76,6 +77,15 @@ $cases=foreach($directory in $Directories){
                ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
                 throw "Invalid TIP configuration $base"
             }
+            $budget=[int]$row.budgetMode
+            $label=$Mode -replace '-budget[1-4]$',''
+            if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3 -or
+               ($null -ne $budgetSetting -and $budgetSetting -ne $budget) -or
+               ($budget -and ($Mode -ne "$label-budget$budget" -or !$p.budget_gpu.changed -or
+                $p.budget_gpu.checked -ne $p.budget_gpu.maps -or $p.budget_gpu.differences -or
+                $p.budget_gpu.changed -ne [int]$row.budgetChanged -or $p.budget_gpu.qindex_delta -ne [int]$row.budgetDelta)) -or
+               (!$budget -and $label -ne $Mode)){throw "Invalid rate budget $base"}
+            $budgetSetting=$budget
             $recon=[int]$row.reconMode
             if($recon -ne [int]$p.recon_gpu.mode -or $recon -notin 0,1,3,5,7 -or
                ($recon -ge 5 -and ($p.recon_gpu.satd_blocks -ne $p.tip_gpu.blocks -or
@@ -84,11 +94,11 @@ $cases=foreach($directory in $Directories){
                ($null -ne $reconSetting -and $reconSetting -ne $recon) -or
                ($recon -and (!$p.recon_gpu.blocks -or $p.tip_gpu.checked -or
                 $p.recon_gpu.frames -ne $p.tip_gpu.compute.calls -or $p.recon_gpu.blocks -ne [long]$row.reconBlocks)) -or
-               ($Mode -match '-recon([1-8])$' -and [int]$Matches[1] -ne $recon)){
+               ($label -match '-recon([1-8])$' -and [int]$Matches[1] -ne $recon)){
                 throw "Invalid reconstruction map $base"
             }
             $reconSetting=$recon
-            if($Mode -match '-tip([1-3])(?:-recon[1-8])?$' -and [int]$Matches[1] -ne [int]$row.tipMode){
+            if($label -match '-tip([1-3])(?:-recon[1-8])?$' -and [int]$Matches[1] -ne [int]$row.tipMode){
                 throw "TIP profile label disagrees with the encoder $base"
             }
             $tipSetting=[int]$row.tipMode
