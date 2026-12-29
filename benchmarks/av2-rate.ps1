@@ -38,16 +38,21 @@ if(!$gpu.gpu -or $gpu.failures -or $gpu.mismatches -or $cpu.frames -ne [int]$bas
 # Recreate the profiled path even in a fresh PowerShell session. A
 # calibration must not silently test another encoder configuration.
 $runMode=$Mode
-if($Mode -match '^(dual(?:-flujo)?)-local([1-4])$'){
+if($Mode -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([13])$'){
+    $runMode=$Matches[1]
+    if([int]$gpu.tip_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched TIP mode'}
+}
+if($runMode -match '^(dual(?:-flujo)?)-local([1-4])$'){
     $runMode=$Matches[1]
     if([int]$gpu.local_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched local mode'}
 }
 $settings=[ordered]@{
+    VKCF_AV2_TIP=[int]$gpu.tip_gpu.mode
     VKCF_AV2_JOINT=[int]$gpu.joint_gpu.mode
     VKCF_AV2_LOCAL=[int]$gpu.local_gpu.mode
     VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
 }
-if($settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+if($settings.VKCF_AV2_TIP -eq 2 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
     throw 'Select a direct GPU mode for calibration'
 }
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -69,6 +74,8 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     }
     $p=Get-Content "$prefix.json" -Raw|ConvertFrom-Json
     if($p.mode -ne $gpu.mode -or !$p.gpu -or $p.failures -or $p.mismatches -or $p.open_me.pending -or
+       [int]$p.tip_gpu.mode -ne $settings.VKCF_AV2_TIP -or $p.tip_gpu.differences -or
+       ($gpu.tip_gpu.compute.calls -and !$p.tip_gpu.compute.calls) -or
        [int]$p.joint_gpu.mode -ne $settings.VKCF_AV2_JOINT -or [int]$p.local_gpu.mode -ne $settings.VKCF_AV2_LOCAL -or
        [int]$p.gdf_reuse.mode -ne $settings.VKCF_AV2_GDF_REUSE -or
        ($gpu.open_me.accepted -and !$p.open_me.accepted) -or ($gpu.tf_gpu.calls -and !$p.tf_gpu.calls)){

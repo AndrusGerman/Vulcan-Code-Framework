@@ -41,9 +41,17 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorTip=$env:VKCF_AV2_TIP
+        $tipMode=0
+        if($label -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([123])$'){
+            $mode=$Matches[1]
+            $tipMode=[int]$Matches[2]
+        }elseif($mode -in 'dual','dual-flujo' -or $mode -match '^dual(?:-flujo)?-local'){
+            $tipMode=[int]$priorTip
+        }
         $priorLocal=$env:VKCF_AV2_LOCAL
         $localMode=[int]$priorLocal
-        if($label -match '^(dual(?:-flujo)?)-local([1-4])$'){
+        if($mode -match '^(dual(?:-flujo)?)-local([1-4])$'){
             $mode=$Matches[1]
             $localMode=[int]$Matches[2]
         }
@@ -64,6 +72,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
             $clockGuard=[VkcfBench.ClockGuard]::new()
             $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -71,6 +80,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_TIP=$priorTip
             $env:VKCF_AV2_LOCAL=$priorLocal
             if($clockGuard){$clockGuard.Dispose()}
             if($sensor){
@@ -103,7 +113,8 @@ for($round=0;$round -lt $Rounds;$round++){
             if(!$t -or $t.gpu_ms -le 0 -or $t.submit_to_fence_ms -le 0 -or
                $t.adjacent.samples -ne [int]$p.submit.calls -or $t.gdf.samples -ne ([int]$p.gdf.compute.calls+[int]$p.gdf_reuse.compute.calls) -or
                $t.open_me.samples -ne [int]$p.open_me.frames -or $t.temporal.samples -ne [int]$p.tf_gpu.calls -or
-               $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls){
+               $t.cdef.samples -ne ([int]$p.cdef_gpu.compute.calls+[int]$p.joint_gpu.compute.calls) -or $t.center.samples -ne [int]$p.center_gpu.compute.calls -or
+               $t.tip.samples -ne [int]$p.tip_gpu.compute.calls){
                 throw "Incomplete Vulkan timestamps $prefix"
             }
         }
@@ -119,6 +130,13 @@ for($round=0;$round -lt $Rounds;$round++){
                ($reused.mode -eq 1 -and $reused.checked)){
                 throw "Inconsistent GDF reconstruction $prefix"
             }
+        }
+        $tip=$p.tip_gpu
+        if($tipMode -ne [int]$tip.mode -or $tip.differences -or
+           ($tipMode -and (!$tip.compute.calls -or !$tip.blocks -or $tip.skipped -gt $tip.compute.calls -or
+              ($tipMode -eq 2 -and ($tip.checked -ne $tip.blocks -or $tip.skipped)) -or
+              ($tipMode -ne 2 -and ($tip.checked -or $tip.skipped -ne $tip.proposed))))){
+            throw "TIP probe failed $prefix"
         }
         $localGpu=$p.local_gpu
         if($mode -in 'dual','dual-flujo' -and $localMode){
@@ -294,7 +312,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $rows+=[pscustomobject]@{mode=$label;round=$round;frames=$frames;seconds=$watch.Elapsed.TotalSeconds;
             timingValid=$timingValid;powerLine=$clockGuard.PowerLine;watchdogGapMs=$clockGuard.MaxGapMs;suspendedMs=$clockGuard.SuspendedMs;
             fps=$frames/$watch.Elapsed.TotalSeconds;lp=$Lp;crf=$runCrf;bytes=(Get-Item "$prefix.ivf").Length;
-            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
+            submits=($p.submit.calls+$p.gdf.compute.calls+$p.gdf_reuse.compute.calls+$p.tf_gpu.calls+$p.open_me.frames+$p.cdef_gpu.compute.calls+$p.joint_gpu.compute.calls+$p.center_gpu.compute.calls+$p.tip_gpu.compute.calls);cells=$p.field.cells;pd0_gpu=$p.field.pd0_replaced;restored_trees=$p.field.restored_trees;
             chroma_trials=$p.cdef_gpu.chroma_trials;chroma_scores=$p.cdef_gpu.chroma_scores;
             cdef_trials=$p.cdef_gpu.luma_trials;cdef_scores=$p.cdef_gpu.luma_scores;
             half_four=$p.center_gpu.half_four;half_eight=$p.center_gpu.half_eight;
@@ -325,6 +343,7 @@ for($round=0;$round -lt $Rounds;$round++){
             pairs_rejected=$p.open_me.pairs_rejected;singles_rejected=$p.open_me.singles_rejected;
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
+            tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
             localIntraSkip=$localGpu.intra_skipped;localRdSkip=$localGpu.refine_skipped;localPairSkip=$localGpu.compound_skipped;

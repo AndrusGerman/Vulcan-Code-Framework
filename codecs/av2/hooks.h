@@ -20,6 +20,9 @@ typedef struct VkcfJoint {
 VKCF_ME int vkcf_joint(void*,unsigned,unsigned,const uint64_t*,const uint64_t*,
                        const int*,const int*,const int*,VkcfJoint*);
 VKCF_ME void vkcf_joint_compare(void*,unsigned);
+VKCF_ME int vkcf_tip_enabled(void*);
+VKCF_ME int vkcf_tip_probe(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
+                           const uint16_t*,unsigned,const uint32_t*,unsigned);
 typedef struct VkcfCdefUv {
     const uint16_t *u,*u_src,*v,*v_src;
     unsigned mask;

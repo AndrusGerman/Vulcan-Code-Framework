@@ -1,0 +1,36 @@
+#version 450
+// Compare projected references and temporal blends before building TIP.
+// One 8x8 group per motion field entry. MVs are in eighths of a pixel.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
+layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 costs[];};
+layout(push_constant) uniform Params {uint start,w,h,mv;} p;
+shared uvec4 partial[64];
+uint pixel(uint base,ivec2 pos){
+    uvec2 xy=uvec2(clamp(pos,ivec2(0),ivec2(p.w-1,p.h-1)));
+    uint k=xy.y*p.w+xy.x;
+    return (data[base+k/2]>>((k&1u)*16))&1023u;
+}
+int projected(uint base,ivec2 pos,uint mv){
+    ivec2 v=ivec2(bitfieldExtract(int(mv),0,16),bitfieldExtract(int(mv),16,16));
+    ivec2 anchor=pos+(v>>3);
+    uvec2 f=uvec2(v)&7u;
+    uint t=pixel(base,anchor)*(8u-f.x)+pixel(base,anchor+ivec2(1,0))*f.x;
+    uint b=pixel(base,anchor+ivec2(0,1))*(8u-f.x)+pixel(base,anchor+ivec2(1,1))*f.x;
+    return int((t*(8u-f.y)+b*f.y+32u)>>6);
+}
+void main(){
+    uint id=gl_WorkGroupID.y*(p.w/8)+gl_WorkGroupID.x;
+    ivec2 xy=ivec2(gl_GlobalInvocationID.xy);
+    int src=int(pixel(p.start,xy));
+    int a=projected(p.start+p.w*p.h/2,xy,data[p.mv+2*id]);
+    int b=projected(p.start+p.w*p.h,xy,data[p.mv+2*id+1]);
+    uint i=gl_LocalInvocationIndex;
+    partial[i]=uvec4(abs(src-a),abs(src-b),abs(src-((a+b+1)>>1)),abs(a-b));
+    barrier();
+    for(uint n=32;n!=0;n>>=1){
+        if(i<n)partial[i]+=partial[i+n];
+        barrier();
+    }
+    if(i==0)costs[id]=partial[0];
+}

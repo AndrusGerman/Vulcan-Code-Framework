@@ -19,6 +19,7 @@ if($ReferenceCrf -ge 0){$profiles+='cpu-reference'}
 $seen=@{}
 $binary=$null
 $params=$null
+$tipSetting=$null
 $localSetting=$null
 $gdfSetting=$null
 $cases=foreach($directory in $Directories){
@@ -66,6 +67,17 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid local profile $base"
             }
             $localSetting=[int]$row.localMode
+            if([int]$row.tipMode -ne [int]$p.tip_gpu.mode -or $p.tip_gpu.differences -or
+               [int]$row.tipCalls -ne [int]$p.tip_gpu.compute.calls -or
+               [int]$row.tipSkipped -ne [int]$p.tip_gpu.skipped -or
+               [int]$row.tipMode -notin 0,1,3 -or ($row.tipMode -in '1','3' -and ![int]$row.tipCalls) -or
+               ($null -ne $tipSetting -and $tipSetting -ne [int]$row.tipMode)){
+                throw "Invalid TIP configuration $base"
+            }
+            if($Mode -match '-tip([1-3])$' -and [int]$Matches[1] -ne [int]$row.tipMode){
+                throw "TIP profile label disagrees with the encoder $base"
+            }
+            $tipSetting=[int]$row.tipMode
             if([int]$row.gdfReuse -ne [int]$p.gdf_reuse.mode -or $p.gdf_reuse.differences -or
                $p.gdf_reuse.mode -eq 2 -or ($null -ne $gdfSetting -and $gdfSetting -ne [int]$row.gdfReuse)){
                 throw "Invalid GDF reconstruction profile $base"

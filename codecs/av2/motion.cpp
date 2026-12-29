@@ -115,14 +115,21 @@ struct Session {
     const bool dense=[](){char buf[2]{};return GetEnvironmentVariableA("VKCF_AV2_DENSE",buf,2)==1&&buf[0]=='1';}();
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
-    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe;
+    vk::UniquePipeline centerPipe,cdefPipe,lumaPipe,chromaPipe,jointPipe,tipPipe;
     const int jointMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_JOINT",v,2)!=1)return 0;
         return v[0]=='1'?1:v[0]=='2'?2:0;
     }();
     Counter jointChecks{0},jointErrors{0},jointPairs{0},jointBlocks{0};
-    Profile jointExec,jointWide;
+    Profile jointExec,jointWide,tipExec;
+    const int tipMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_TIP",v,2)!=1)return 0;
+        return v[0]>='1'&&v[0]<='3'?v[0]-'0':0;
+    }();
+    Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
+    Counter tipChecks{0},tipErrors{0},tipBidir{0};
     const unsigned localMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LOCAL",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -216,6 +223,10 @@ struct Session {
             {"differences",localErrors.load()},{"stable",localStable.load()},{"inter",localInter.load()},
             {"clear",localClear.load()},{"warp_skipped",localDropped[0].load()},{"intra_skipped",localDropped[1].load()},
             {"refine_skipped",localDropped[2].load()},{"compound_skipped",localDropped[3].load()}};
+        if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
+            {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
+            {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
+            {"checked",tipChecks.load()},{"differences",tipErrors.load()}};
         if(jointMode)j["joint_gpu"]={{"compute",jointExec.dump()},{"wide",jointWide.dump()},{"checked",jointChecks.load()},
             {"differences",jointErrors.load()},{"pairs",jointPairs.load()},{"blocks",jointBlocks.load()},{"mode",jointMode}};
         if(cdefPipe)j["cdef_gpu"]={{"compute",cdefExec.dump()},{"blocks",cdefBlocks.load()},
@@ -274,7 +285,8 @@ struct Session {
                 auto& profile=j["queue_timing"];
                 profile["tick_ns"]=g.nsPerTick;
                 profile["valid_bits"]=g.timestampBits;
-                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef","center"};
+                const char* engines[]={"adjacent","open_me","temporal","gdf","cdef","center","tip"};
+                static_assert(std::size(engines)==std::tuple_size_v<decltype(g.times)>);
                 double gpuMs=0,waitMs=0;
                 for(unsigned i=0;i<g.times.size();i++){
                     auto& t=g.times[i];
@@ -442,6 +454,96 @@ void vkcf_half_used(void* opaque,unsigned taps,unsigned phase,unsigned errors,un
     s->halfPixels+=pixels;
     if(s->mode==61){++s->checks;s->errors+=errors;s->halfErrors+=errors;}
 }
+int vkcf_tip_enabled(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->tipMode&&(s->mode==69||s->mode==71)&&!s->failures;
+}
+int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
+                   const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
+                   const uint32_t* mv,unsigned bidir){
+    if(!vkcf_tip_enabled(opaque)||!src||!a||!b||!mv||!w||!h||((w|h)&7u)||
+       w>4096||h>2160||ss<w||as<w||bs<w)return 0;
+    auto s=static_cast<Session*>(opaque);
+    const auto begin=vkcf_me_clock();
+    const unsigned pixels=w*h,blocks=pixels/64;
+    if(size_t(pixels)*6+blocks*8>av2::Gdf::inBytes)return 0;
+    try{
+        std::lock_guard<av2::FieldMutex> lock(s->fieldLock);
+        if(!s->field||s->field->w!=w||s->field->h!=h||s->failures)return 0;
+        auto& g=s->field->engine;
+        if(!s->tipPipe){
+            static const uint32_t code[]=
+#include "av2_tip.inc"
+            ;
+            s->tipPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+        }
+        const unsigned offset=2*s->field->plane/4, motion=offset+3*pixels/2;
+        auto dst=static_cast<uint32_t*>(g.input.ptr);
+        auto copy=[&](unsigned pos,const uint16_t* image,unsigned stride){
+            for(unsigned y=0;y<h;y++)
+                std::memcpy(dst+pos+y*(w/2),image+size_t(y)*stride,w*2);
+        };
+        copy(offset,src,ss);copy(offset+pixels/2,a,as);copy(offset+pixels,b,bs);
+        std::memcpy(dst+motion,mv,blocks*8);
+        g.device->resetCommandPool(*g.commands);
+        auto cmd=g.cb;
+        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        const auto cp=vk::PipelineBindPoint::eCompute;
+        g.startTiming(compute::Search::Tip);
+        cmd.bindPipeline(cp,*s->tipPipe);
+        cmd.bindDescriptorSets(cp,*g.layout,0,1,&g.ds,0,nullptr);
+        const uint32_t args[]={offset,w,h,motion};
+        cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(args),args);
+        cmd.dispatch(w/8,h/8,1);
+        g.finish();
+        auto scores=static_cast<const uint32_t*>(g.output.ptr);
+        uint64_t single=0,gain=0,disagree=0,differences=0;
+        for(unsigned i=0;i<blocks;i++){
+            const auto cost=scores+4*i;
+            if(*std::max_element(cost,cost+4)>64*1023){++s->failures;return 0;}
+            if(s->tipMode==2){
+                unsigned cpu[4]={};
+                for(int dy=0;dy<8;dy++)for(int dx=0;dx<8;dx++){
+                    int x=(i%(w/8))*8+dx,y=(i/(w/8))*8+dy;
+                    auto predict=[&](unsigned j,const uint16_t* ref,unsigned stride){
+                        int xx=x*8+int16_t(mv[2*i+j]),yy=y*8+int16_t(mv[2*i+j]>>16);
+                        xx=std::clamp(xx,0,int(w-1)*8);yy=std::clamp(yy,0,int(h-1)*8);
+                        int sum=32;
+                        for(int v=0;v<2;v++)for(int u=0;u<2;u++){
+                            auto row=std::min(h-1,unsigned(yy/8+v));
+                            auto col=std::min(w-1,unsigned(xx/8+u));
+                            sum+=ref[size_t(row)*stride+col]*(u?xx%8:8-xx%8)*(v?yy%8:8-yy%8);
+                        }
+                        return sum/64;
+                    };
+                    int l=predict(0,a,as),r=predict(1,b,bs),sample=src[size_t(y)*ss+x];
+                    cpu[0]+=std::abs(sample-l);cpu[1]+=std::abs(sample-r);
+                    cpu[2]+=std::abs(sample-(l+r+1)/2);cpu[3]+=std::abs(l-r);
+                }
+                differences+=!std::equal(cpu,cpu+4,cost);
+            }
+            unsigned best=std::min(cost[0],cost[1]);
+            single+=best;
+            gain+=best-std::min(best,cost[2]);
+            disagree+=cost[3];
+        }
+        s->tipExec.add(begin);
+        s->tipBlocks+=blocks;s->tipGain+=gain;s->tipSingle+=single;s->tipDelta+=disagree;
+        if(bidir)++s->tipBidir;
+        if(s->tipMode==2){
+            s->tipChecks+=blocks;s->tipErrors+=differences;s->checks+=blocks;s->errors+=differences;
+        }
+        // This is a lossy screening decision, never a substitute decoder.
+        // Preserve interpolation when it helps enough blocks in aggregate.
+        const bool aggressive=s->tipMode==3;
+        const bool skip=disagree==0 || gain*(aggressive?10:24)<=single ||
+                        gain*(aggressive?4:12)<=pixels;
+        if(skip)++s->tipProposed;
+        if(s->tipMode==2||!skip)return 0;
+        ++s->tipSkipped;
+        return 1;
+    }catch(...){++s->failures;return 0;}
+}
 int vkcf_joint(void* opaque,unsigned blocks,unsigned stride,const uint64_t* y,const uint64_t* uv,
                const int* yi,const int* ui,const int* sizes,VkcfJoint* out){
     auto s=static_cast<Session*>(opaque);
@@ -550,7 +652,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -870,7 +972,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();
+            s->centerPipe.reset();s->cdefPipe.reset();s->lumaPipe.reset();s->chromaPipe.reset();s->jointPipe.reset();s->tipPipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();
