@@ -134,6 +134,12 @@ struct Session {
         return v[0]>='1'&&v[0]<='4'?v[0]-'0':0;
     }();
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
+    const unsigned reconMode=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_RECON",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
+        return unsigned(v[0]-'0');
+    }();
+    Counter reconFrames{0},reconVotes{0},reconClean{0},reconUsed[3]{};
     Counter tipChecks{0},tipErrors{0},tipBidir{0};
     const unsigned localMode=[](){
         char v[2]{};
@@ -233,6 +239,9 @@ struct Session {
                 j["planes_saved"][i?"lr":"dlf"]={{"pairs",planePairs[i].load()},
                     {"allocation_bytes",planeAllocated[i].load()},{"copy_bytes",planeCopied[i].load()}};
         }
+        if(reconMode)j["recon_gpu"]={{"mode",reconMode},{"frames",reconFrames.load()},
+            {"votes",reconVotes.load()},{"clean",reconClean.load()},{"blocks",reconUsed[0].load()},
+            {"motion",reconUsed[1].load()},{"refine",reconUsed[2].load()}};
         if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"bypassed",tipBypassed.load()},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
             {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
             {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
@@ -486,6 +495,15 @@ int vkcf_tip_enabled(void* opaque){
 int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
                    const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
                    const uint32_t* mv,unsigned bidir){
+    return vkcf_tip_map(opaque,w,h,src,ss,a,as,b,bs,mv,bidir,nullptr,0,0);
+}
+void vkcf_recon_used(void* opaque,unsigned kind){
+    auto s=static_cast<Session*>(opaque);
+    if(s&&kind<3)++s->reconUsed[kind];
+}
+int vkcf_tip_map(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsigned ss,
+                 const uint16_t* a,unsigned as,const uint16_t* b,unsigned bs,
+                 const uint32_t* mv,unsigned bidir,uint32_t* map,unsigned pitch,unsigned rows){
     if(!vkcf_tip_enabled(opaque)||!src||!a||!b||!mv||!w||!h||((w|h)&7u)||
        w>4096||h>2160||ss<w||as<w||bs<w)return 0;
     auto s=static_cast<Session*>(opaque);
@@ -522,12 +540,29 @@ int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsign
         cmd.dispatch(w/8,h/8,1);
         g.finish();
         auto scores=static_cast<const uint32_t*>(g.output.ptr);
+        const bool reuse=map&&s->reconMode&&w==16*pitch&&h==16*rows&&!vkcf_center_enabled(s);
+        const bool audit=s->tipMode==2 || (reuse&&!(s->reconMode&1u));
+        unsigned votes=0,clean=0;
         uint64_t single=0,gain=0,disagree=0,differences=0;
         for(unsigned i=0;i<blocks;i++){
-            const auto cost=scores+4*i;
+            const auto raw=scores+4*i;
+            const unsigned flags=raw[3]>>16;
+            const unsigned cost[]={raw[0],raw[1],raw[2],raw[3]&65535u};
+            if(flags>7){++s->failures;return 0;}
+            if(reuse){
+                const unsigned x=i%(w/8),y=i/(w/8);
+                const bool predicted=flags&(s->reconMode>=3?2u:1u);
+                votes+=predicted;clean+=bool(flags&4u);
+                if(!audit){
+                    auto& cell=map[1+(y/2)*pitch+x/2];
+                    const unsigned bit=(x&1u)+2*(y&1u);
+                    if(!bit)cell=0;
+                    cell|=(unsigned(predicted)|((flags&4u)<<2))<<bit;
+                }
+            }
             if(*std::max_element(cost,cost+4)>64*1023){++s->failures;return 0;}
-            if(s->tipMode==2){
-                unsigned cpu[4]={};
+            if(audit){
+                unsigned cpu[4]={},edges=0;
                 for(int dy=0;dy<8;dy++)for(int dx=0;dx<8;dx++){
                     int x=(i%(w/8))*8+dx,y=(i/(w/8))*8+dy;
                     auto predict=[&](unsigned j,const uint16_t* ref,unsigned stride){
@@ -542,10 +577,18 @@ int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsign
                         return sum/64;
                     };
                     int l=predict(0,a,as),r=predict(1,b,bs),sample=src[size_t(y)*ss+x];
+                    bool horizontal=(dx&1)==(dy&1);
+                    edges+=std::abs(sample-int(src[size_t(y^int(!horizontal))*ss+(x^int(horizontal))]));
                     cpu[0]+=std::abs(sample-l);cpu[1]+=std::abs(sample-r);
                     cpu[2]+=std::abs(sample-(l+r+1)/2);cpu[3]+=std::abs(l-r);
                 }
-                differences+=!std::equal(cpu,cpu+4,cost);
+                unsigned best=std::min(cpu[0],cpu[1]),saved=best-std::min(best,cpu[2]);
+                edges=std::min(1024u,edges);
+                unsigned mask=0;
+                if(best<=256+edges/4&&saved<=32&&cpu[3]<=768)mask|=1;
+                if(best<=512+edges/2&&saved<=96&&cpu[3]<=1536)mask|=2;
+                if(best<=128+edges/8&&saved<=16&&cpu[3]<=384)mask|=4;
+                differences+=!std::equal(cpu,cpu+4,cost)||mask!=flags;
             }
             unsigned best=std::min(cost[0],cost[1]);
             single+=best;
@@ -555,7 +598,12 @@ int vkcf_tip_probe(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsign
         s->tipExec.add(begin);
         s->tipBlocks+=blocks;s->tipGain+=gain;s->tipSingle+=single;s->tipDelta+=disagree;
         if(bidir)++s->tipBidir;
-        if(s->tipMode==2){
+        if(reuse){
+            ++s->reconFrames;s->reconVotes+=votes;s->reconClean+=clean;
+            // Publish only after the complete GPU result has passed bounds checks.
+            if(!audit)map[0]=VKCF_RECON_TAG|(s->reconMode<<2);
+        }
+        if(audit){
             s->tipChecks+=blocks;s->tipErrors+=differences;s->checks+=blocks;s->errors+=differences;
         }
         // This is a lossy screening decision, never a substitute decoder.

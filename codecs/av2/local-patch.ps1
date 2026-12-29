@@ -2,6 +2,29 @@ param([string]$AV2)
 $ErrorActionPreference='Stop'
 $path="$AV2/Source/Lib/Codec/product_coding_loop.c"
 Update-Source $path 'static void md_stage_0(PictureControlSet* pcs, ModeDecisionContext* ctx,' @'
+// The reconstructed-reference probe owns the third plane in dual mode.
+// Validate every 8x8 quadrant, including the edges of rectangular blocks.
+static unsigned vkcf_recon_vote(const PictureParentControlSet* p,const ModeDecisionContext* ctx){
+    const unsigned cells=p->vkcf_pitch*p->vkcf_h;
+    if(!p->vkcf_map||!cells||3*cells+1>p->vkcf_capacity)return 0;
+    const uint32_t *data=p->vkcf_map+2*cells;
+    if((data[0]&~12u)!=VKCF_RECON_TAG)return 0;
+    const unsigned x=ctx->blk_org_x,y=ctx->blk_org_y,w=ctx->blk_geom->bwidth,h=ctx->blk_geom->bheight;
+    if(w<8||h<8||((x|y|w|h)&7u)||x+w>p->enhanced_pic->width||y+h>p->enhanced_pic->height||
+       x+w>16*p->vkcf_pitch||y+h>16*p->vkcf_h)return 0;
+    unsigned clean=1;
+    for(unsigned j=y/16;j<=(y+h-1)/16;j++)for(unsigned i=x/16;i<=(x+w-1)/16;i++){
+        const unsigned bits=data[1+j*p->vkcf_pitch+i];
+        unsigned need=15u;
+        if(i==x/16 && (x&8))need&=10u;
+        if(i==(x+w-1)/16 && ((x+w)&8))need&=5u;
+        if(j==y/16 && (y&8))need&=12u;
+        if(j==(y+h-1)/16 && ((y+h)&8))need&=3u;
+        if((bits&need)!=need)return 0;
+        clean&=((bits>>4)&need)==need;
+    }
+    return 1u | (clean<<1) | ((data[0]&8u)>>1);
+}
 // Bits 10..15 are produced only for full 64x64 ME tiles in the local profile.
 // All covered 8x8 quadrants have to agree. Intra and refinement decisions
 // additionally require a whole 16x16 vote, including for rectangular blocks.
@@ -41,6 +64,7 @@ Update-Source $path '            if(recommendation){' @'
                         ++local_warp;
                         continue;
                     }
+                    if((local_vote&64u) && tot_processed_cand>=((local_vote&128u)?2u:3u))continue;
                     if((local_vote&32u) && has_second_ref(local_m) && tot_processed_cand>=3){
                         ++local_compound;
                         continue;
@@ -54,9 +78,22 @@ Update-Source $path '    if(measure)for(unsigned group=0;group<25;group++)if(tot
     if(local_compound)vkcf_local_record(profile_owner,3,local_compound);
     if(measure)for(unsigned group=0;group<25;group++)if(totals[group][0])
 '@
+Update-Source $path '    if (pcs->slice_type != I_SLICE && !skip_me) {' @'
+    const unsigned recon_vote=pcs->ppcs->vkcf_level==56 && vkcf_fast_layer && ctx->pd_pass==PD_PASS_1 &&
+        !skip_me && pcs->slice_type!=I_SLICE && !intra_region_blk && pc_tree->tree_type!=CHROMA_PART ?
+        vkcf_recon_vote(pcs->ppcs,ctx):0;
+    if(recon_vote){
+        void* session=pcs->scs->static_config.vkcf_session;
+        vkcf_recon_used(session,0);
+        unsigned requested=(recon_vote&6u)?3u:1u;
+        if(requested&~vkcf_vector_class)vkcf_recon_used(session,1);
+        vkcf_vector_class|=requested;
+    }
+    if (pcs->slice_type != I_SLICE && !skip_me) {
+'@
 Update-Source $path '    bool vkcf_inter_only=false;' @'
-    const unsigned local_vote=pcs->slice_type!=I_SLICE && !intra_region_blk ?
-        vkcf_local_vote(owner_vkcf,ctx):0;
+    const unsigned local_vote=(pcs->slice_type!=I_SLICE && !intra_region_blk ?
+        vkcf_local_vote(owner_vkcf,ctx):0) | (recon_vote?(49u|((recon_vote&6u)?64u:0u)|((recon_vote&2u)?128u:0u)):0u);
     const bool local_inter=(local_vote&16u) && vkcf_fast_layer;
     bool vkcf_inter_only=false;
 '@
@@ -71,6 +108,12 @@ Update-Source $path '                       buffer_count_for_curr_class);' '    
 Update-Source $path '(pcs->ppcs->vkcf_level >= 13 && pcs->ppcs->is_highest_layer)' @'
 (pcs->ppcs->vkcf_level >= 13 && (pcs->ppcs->is_highest_layer ||
          ((local_vote&32u) && vkcf_fast_layer && (ctx->mds0_best_class_it==CAND_CLASS_1 || ctx->mds0_best_class_it==CAND_CLASS_2))))
+'@
+Update-Source $path '        if (side >= 32 && pc_tree->tree_type != CHROMA_PART) {' @'
+        const bool recon_refine=(recon_vote&6u) &&
+            (ctx->mds0_best_class_it==CAND_CLASS_1||ctx->mds0_best_class_it==CAND_CLASS_2);
+        if ((side >= 32 || recon_refine) && pc_tree->tree_type != CHROMA_PART) {
+            if(recon_refine && side<32)vkcf_recon_used(detail_owner,2);
 '@
 Update-Source $path '            ctx->md_stage_1_total_count = 1;
             ctx->perform_mds1 = 0;' @'

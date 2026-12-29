@@ -41,9 +41,15 @@ for($round=0;$round -lt $Rounds;$round++){
     if($round){[array]::Reverse($test)}
     foreach($label in $test){
         $mode=$label
+        $priorRecon=$env:VKCF_AV2_RECON
+        $reconMode=0
+        if($mode -match '^(dual(?:-flujo)?(?:-local[1-4])?-tip[13])-recon([1-4])$'){
+            $mode=$Matches[1]
+            $reconMode=[int]$Matches[2]
+        }
         $priorTip=$env:VKCF_AV2_TIP
         $tipMode=0
-        if($label -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([1234])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-local[1-4])?)-tip([1234])$'){
             $mode=$Matches[1]
             $tipMode=[int]$Matches[2]
         }elseif($mode -in 'dual','dual-flujo' -or $mode -match '^dual(?:-flujo)?-local'){
@@ -72,6 +78,7 @@ for($round=0;$round -lt $Rounds;$round++){
                     '--query-gpu=utilization.gpu,memory.used,temperature.gpu,power.draw',
                     '--format=csv,noheader,nounits','-i','0','-lms','500') -RedirectStandardOutput "$prefix.gpu.csv" -RedirectStandardError "$prefix.gpu.err" -PassThru
             }
+            $env:VKCF_AV2_RECON="$reconMode"
             $env:VKCF_AV2_TIP="$tipMode"
             $env:VKCF_AV2_LOCAL="$localMode"
             $clockGuard=[VkcfBench.ClockGuard]::new()
@@ -80,6 +87,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $watch.Stop()
             if($LASTEXITCODE){throw "Encode $prefix"}
         }finally{
+            $env:VKCF_AV2_RECON=$priorRecon
             $env:VKCF_AV2_TIP=$priorTip
             $env:VKCF_AV2_LOCAL=$priorLocal
             if($clockGuard){$clockGuard.Dispose()}
@@ -132,6 +140,13 @@ for($round=0;$round -lt $Rounds;$round++){
             }
         }
         $tip=$p.tip_gpu
+        $recon=$p.recon_gpu
+        $auditRecon=$reconMode -in 2,4
+        if($reconMode -ne [int]$recon.mode -or ($reconMode -and
+           (!$recon.frames -or $recon.frames -ne $tip.compute.calls -or $recon.votes -gt $tip.blocks -or
+            $recon.clean -gt $recon.votes -or $recon.motion -gt $recon.blocks -or $recon.refine -gt $recon.blocks -or
+            ($auditRecon -and ($recon.blocks -or $tip.checked -ne $tip.blocks)) -or
+            (!$auditRecon -and !$recon.blocks)))){throw "Invalid reconstruction map $prefix"}
         $saved=$p.planes_saved
         $usesPlanes=$mode -in 'dual','dual-flujo' -and $env:VKCF_AV2_PLANES -eq '1'
         if($usesPlanes -ne [bool]$saved -or ($saved -and
@@ -144,7 +159,7 @@ for($round=0;$round -lt $Rounds;$round++){
         }elseif($tipMode -ne [int]$tip.mode -or $tip.differences -or $tip.bypassed -or
            ($tipMode -and (!$tip.compute.calls -or !$tip.blocks -or $tip.skipped -gt $tip.compute.calls -or
               ($tipMode -eq 2 -and ($tip.checked -ne $tip.blocks -or $tip.skipped)) -or
-              ($tipMode -ne 2 -and ($tip.checked -or $tip.skipped -ne $tip.proposed))))){
+              ($tipMode -ne 2 -and ((!$auditRecon -and $tip.checked) -or $tip.skipped -ne $tip.proposed))))){
             throw "TIP probe failed $prefix"
         }
         $localGpu=$p.local_gpu
@@ -353,6 +368,7 @@ for($round=0;$round -lt $Rounds;$round++){
             guided_blocks=$p.field.guided_blocks;refs_pruned=$p.field.refs_pruned;intra_skipped=$p.field.intra_skipped;
             me_tree_verified=$p.open_me.tree_checked;setup_ms=$p.setup_ms;gdf_calls=$p.gdf.compute.calls;
             planes=[int]$usesPlanes;dlfCopySaved=$saved.dlf.copy_bytes;lrCopySaved=$saved.lr.copy_bytes;
+            reconMode=$reconMode;reconFrames=$recon.frames;reconVotes=$recon.votes;reconBlocks=$recon.blocks;reconMotion=$recon.motion;reconRefine=$recon.refine;
             tipBypassed=$tip.bypassed;tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;
@@ -373,6 +389,12 @@ if(($rows.frames|Sort-Object -Unique|Measure-Object).Count -ne 1){throw 'Frame c
 # In a full-rejection test, bypassing the shader must give identical
 # output. Also check audit parity when the unmodified path is in the run.
 foreach($row in $rows){
+    if($row.mode -match '^(.+)-recon[24]$'){
+        $target=$Matches[1]
+        $peer=$rows|Where-Object {$_.mode -eq $target -and $_.round -eq $row.round}
+        if($peer -and $row.sha256 -ne $peer.sha256){throw "Unexpected reconstruction audit difference for $target"}
+        continue
+    }
     if($row.mode -notmatch '^(.+)-tip([1-3])$'){continue}
     $stem=$Matches[1]
     $target=if($row.tipMode -eq 2){$stem}elseif($row.tipCalls -and $row.tipCalls -eq $row.tipSkipped){"$stem-tip4"}else{continue}

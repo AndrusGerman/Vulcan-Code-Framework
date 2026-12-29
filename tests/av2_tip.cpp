@@ -34,6 +34,36 @@ static bool run(unsigned mode){
     ok&=!vkcf_tip_probe(s,w,h,src.data(),p,a.data(),p,b.data(),p,nullptr,1);
     return !vkcf_me_close(s)&&ok;
 }
+static bool mapTest(unsigned mode){
+    char value[]={char('0'+mode),0};
+    SetEnvironmentVariableA("VKCF_AV2_RECON",value);
+    SetEnvironmentVariableA("VKCF_AV2_TIP","3");
+    void* s=vkcf_me_open(69,nullptr);
+    if(!s)return false;
+    constexpr unsigned w=128,h=128,pitch=w/16,rows=h/16;
+    std::array<uint8_t,w*h> pix{};
+    std::array<uint32_t,w*h/128> field{};
+    std::array<uint32_t,w*h/32> mv{};
+    std::array<uint16_t,w*h> src{},a{},b{};
+    std::array<uint32_t,2+pitch*rows> map{};
+    bool ok=vkcf_av2_field(s,pix.data(),w,w,h,0,field.data(),field.size())==26;
+    for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+        const unsigned q=((x/8)&1)+2*((y/8)&1);
+        a[y*w+x]=b[y*w+x]=q==0?2:q==1?4:q==2?8:9;
+    }
+    auto probe=[&](unsigned n){return vkcf_tip_map(s,w,h,src.data(),w,a.data(),w,b.data(),w,mv.data(),1,map.data(),n,rows);};
+    map.back()=0xabcdu;
+    ok&=probe(pitch-1)&&!map[0];
+    ok&=probe(pitch)&&map.back()==0xabcdu;
+    const bool live=(mode&1u)!=0;
+    ok&=map[0]==(live?(VKCF_RECON_TAG|(mode<<2)):0u);
+    for(unsigned i=1;i<=pitch*rows;i++)ok&=map[i]==(live?(mode==1?0x13u:0x17u):0u);
+    for(unsigned i=0;i<mv.size();i++)mv[i]=i*36789431u;
+    for(unsigned i=0;i<src.size();i++)src[i]=(i*3455u^(i>>3))%1024;
+    probe(pitch);
+    SetEnvironmentVariableA("VKCF_AV2_RECON",nullptr);
+    return !vkcf_me_close(s)&&ok;
+}
 static bool isolation(){
     SetEnvironmentVariableA("VKCF_AV2_PLANES","1");
     SetEnvironmentVariableA("VKCF_AV2_TIP","4");
@@ -53,6 +83,7 @@ static bool isolation(){
     return ok&&!closed;
 }
 int main(){
+    for(unsigned i=1;i<=4;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
     if(!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;
 }

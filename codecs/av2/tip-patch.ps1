@@ -2,14 +2,18 @@ param([string]$AV2)
 $ErrorActionPreference='Stop'
 $cfg="$AV2/Source/Lib/Codec/md_config_process.c"
 $t="$AV2/Source/Lib/Codec/avm_compat/av2/common/tip.c"
-Update-Source $cfg 'PictureBufferDesc* source_pic, int one_sided_all);' 'PictureBufferDesc* source_pic, int one_sided_all, void *owner);'
-Update-Source $cfg 'svt_av2_tip_source_pic(pcs), scs->tip_ctrls.one_sided_all);' 'svt_av2_tip_source_pic(pcs), scs->tip_ctrls.one_sided_all, vkcf_pipeline_owner);'
+Update-Source $cfg 'PictureBufferDesc* source_pic, int one_sided_all);' 'PictureBufferDesc* source_pic, int one_sided_all, void *owner, uint32_t *map, unsigned pitch, unsigned rows);'
+Update-Source $cfg 'svt_av2_tip_source_pic(pcs), scs->tip_ctrls.one_sided_all);' 'svt_av2_tip_source_pic(pcs), scs->tip_ctrls.one_sided_all, vkcf_pipeline_owner,
+            pcs->ppcs->vkcf_level==56 && pcs->ppcs->vkcf_map &&
+            3*pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h+1<=pcs->ppcs->vkcf_capacity ?
+            pcs->ppcs->vkcf_map+2*pcs->ppcs->vkcf_pitch*pcs->ppcs->vkcf_h : NULL,
+            pcs->ppcs->vkcf_pitch, pcs->ppcs->vkcf_h);'
 Update-Source $t 'void av2_enc_setup_tip_frame(AV2_COMMON *const cm,
                              PictureBufferDesc *source_pic, int one_sided_all) {' @'
 #include "vkcf_hooks.h"
 // Sample the unmodified motion field. If TIP is rejected, the normal AV2
 // fallback must still see the original vectors and reference distances.
-static int vkcf_skip_tip(AV2_COMMON *cm, PictureBufferDesc *src, void *owner) {
+static int vkcf_skip_tip(AV2_COMMON *cm, PictureBufferDesc *src, void *owner, uint32_t *map, unsigned pitch, unsigned rows) {
   // A separate ablation, counted independently of all shader activity.
   if (vkcf_tip_bypass(owner)) return 1;
   if (!vkcf_tip_enabled(owner) || !src || !src->y_buffer ||
@@ -42,19 +46,19 @@ static int vkcf_skip_tip(AV2_COMMON *cm, PictureBufferDesc *src, void *owner) {
       }
     }
   }
-  const int skip = vkcf_tip_probe(owner,w,h,(const uint16_t*)src->y_buffer,src->y_stride,
+  const int skip = vkcf_tip_map(owner,w,h,(const uint16_t*)src->y_buffer,src->y_stride,
                                  a->y_buffer,a->y_stride,b->y_buffer,b->y_stride,vectors,
-                                 cm->has_both_sides_refs != 0);
+                                 cm->has_both_sides_refs != 0, map, pitch, rows);
   SVT_FREE(vectors);
   return skip;
 }
 
 void av2_enc_setup_tip_frame(AV2_COMMON *const cm,
-                             PictureBufferDesc *source_pic, int one_sided_all, void *owner) {
+                             PictureBufferDesc *source_pic, int one_sided_all, void *owner, uint32_t *map, unsigned pitch, unsigned rows) {
 '@
 Update-Source $t '      av2_enc_setup_tip_motion_field(cm);' @'
       enc_decide_tip_mode(cm);
-      if (cm->features.tip_frame_mode && vkcf_skip_tip(cm, source_pic, owner)) {
+      if (cm->features.tip_frame_mode && vkcf_skip_tip(cm, source_pic, owner, map, pitch, rows)) {
         cm->features.tip_frame_mode = TIP_FRAME_DISABLED;
         cm->features.allow_tip_hole_fill = 0;
         cm->features.use_optflow_tip = 0;

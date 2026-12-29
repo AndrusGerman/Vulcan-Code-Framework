@@ -24,6 +24,12 @@ VKCF_ME int vkcf_planes_enabled(void*);
 VKCF_ME void vkcf_planes_saved(void*,unsigned,uint64_t,uint64_t);
 VKCF_ME int vkcf_tip_bypass(void*);
 VKCF_ME int vkcf_tip_enabled(void*);
+// Third plane aliases center search only in profiles where that search is disabled.
+// Low two header bits must stay zero for vkcf_get_center().
+#define VKCF_RECON_TAG 0x52454300u
+VKCF_ME int vkcf_tip_map(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
+                         const uint16_t*,unsigned,const uint32_t*,unsigned,uint32_t*,unsigned,unsigned);
+VKCF_ME void vkcf_recon_used(void*,unsigned);
 VKCF_ME int vkcf_tip_probe(void*,unsigned,unsigned,const uint16_t*,unsigned,const uint16_t*,unsigned,
                            const uint16_t*,unsigned,const uint32_t*,unsigned);
 typedef struct VkcfCdefUv {

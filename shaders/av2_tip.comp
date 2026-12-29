@@ -6,6 +6,9 @@ layout(set=0,binding=0,std430) readonly buffer Input {uint data[];};
 layout(set=0,binding=1,std430) writeonly buffer Output {uvec4 costs[];};
 layout(push_constant) uniform Params {uint start,w,h,mv;} p;
 shared uvec4 partial[64];
+// Sum horizontal and vertical pair contrasts within this block. This fits
+// in 16 bits after reduction, as does each of the four 10-bit SAD values.
+shared uint edges[64];
 uint pixel(uint base,ivec2 pos){
     uvec2 xy=uvec2(clamp(pos,ivec2(0),ivec2(p.w-1,p.h-1)));
     uint k=xy.y*p.w+xy.x;
@@ -27,10 +30,23 @@ void main(){
     int b=projected(p.start+p.w*p.h,xy,data[p.mv+2*id+1]);
     uint i=gl_LocalInvocationIndex;
     partial[i]=uvec4(abs(src-a),abs(src-b),abs(src-((a+b+1)>>1)),abs(a-b));
+    ivec2 adjacent=xy^((((i^(i>>3))&1u)==0u)?ivec2(1,0):ivec2(0,1));
+    edges[i]=uint(abs(src-int(pixel(p.start,adjacent))));
     barrier();
     for(uint n=32;n!=0;n>>=1){
-        if(i<n)partial[i]+=partial[i+n];
+        if(i<n){partial[i]+=partial[i+n];edges[i]+=edges[i+n];}
         barrier();
     }
-    if(i==0)costs[id]=partial[0];
+    if(i==0){
+        uvec4 c=partial[0];
+        uint best=min(c.x,c.y),blend=min(best,c.z);
+        uint texture=min(edges[0],1024u);
+        // Prefer a single reference only when blending buys very little.
+        bool stable=best<=256u+texture/4u && best-blend<=32u && c.w<=768u;
+        bool rapid=best<=512u+texture/2u && best-blend<=96u && c.w<=1536u;
+        bool clean=best<=128u+texture/8u && best-blend<=16u && c.w<=384u;
+        uint flags=uint(stable)|(uint(rapid)<<1)|(uint(clean)<<2);
+        c.w|=flags<<16;
+        costs[id]=c;
+    }
 }
