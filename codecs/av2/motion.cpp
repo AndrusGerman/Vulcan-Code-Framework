@@ -461,7 +461,7 @@ struct Session {
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_ROOT",v,3);
         if(n==1&&v[0]>='1'&&v[0]<='9')return unsigned(v[0]-'0');
         if(n!=2||v[1]<'0'||v[1]>'9')return 0u;
-        if(v[0]=='3'&&v[1]=='0')return 30u;
+        if(v[0]=='3'&&v[1]<='6')return 30u+unsigned(v[1]-'0');
         return v[0]=='1'?10u+unsigned(v[1]-'0'):v[0]=='2'?20u+unsigned(v[1]-'0'):0u;
     }();
     unsigned rootPolicy()const{

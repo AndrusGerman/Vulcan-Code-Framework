@@ -63,7 +63,7 @@ Update-Source $p '    if(difficult>(mode>=3 && p->temporal_layer_index>=2?side/1
     if(difficult>limit)return false;
     // In intermediate reference layers, defer a whole SB to native PD0
     // if over a quarter of its 64x64 nodes were flagged as difficult.
-    if(mode>=29 && p->temporal_layer_index>0 && p->temporal_layer_index<4 &&
+    if((mode==29 || mode==30) && p->temporal_layer_index>0 && p->temporal_layer_index<4 &&
        difficult>(side/128)*(side/128))return false;
 '@
 Update-Source $p 'static bool vkcf_seed_try(PictureParentControlSet* p,ModeDecisionContext* ctx,unsigned side,VkcfSeed* seed){' @'

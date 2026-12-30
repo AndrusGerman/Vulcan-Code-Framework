@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/av2-review.ps1"
 $p=Get-Content -Raw -LiteralPath $Profile |ConvertFrom-Json
 $s=$p.root_gpu
-if($s.mode -notin 2,4,6,8,10,12,14,16,18,20,22,24,26,28,30){throw 'An audited Vulkan tree profile is required'}
+if($s.mode -notin 2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36){throw 'An audited Vulkan tree profile is required'}
 Assert-Av2Seed $p $s.mode -Spatial
 $rows=@{}
 $shapes=if($s.mode -ge 19){5}else{3}

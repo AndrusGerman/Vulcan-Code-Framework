@@ -824,8 +824,70 @@ struct OpenMe {
         const int64_t e=dd-d*d/1024,variance=(e+1023)/1024;
         return variance>126?0u:unsigned(variance+1)|(unsigned(2*e+2048<ss-s*s/1024)<<7);
     }
+    // Scalar oracle for the sampled transform classifier. Spatial order
+    // and an explicit 2-D Hadamard matrix keep this independent of GLSL.
+    static uint32_t residualTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,
+                                 unsigned x,unsigned y,unsigned profile){
+        unsigned mask=0,wide=0,weak=0,first=0;
+        bool merge=true;
+        for(unsigned t=0;t<4;t++){
+            unsigned bx=x*2+t%2,by=y*2+t/2;
+            const auto* block=table.block(bx,by);
+            auto pick=[&](unsigned i){
+                unsigned r=0;
+                for(unsigned u=1;u<table.refs;u++)
+                    if(MotionTable::cost(block[85*u+i])<MotionTable::cost(block[85*r+i]))r=u;
+                return (block[85*r+i]>>20)|(r<<12);
+            };
+            unsigned whole=0,row[2][2]{},quad=0,micro=0;
+            const unsigned parent=pick(0);
+            if(!t)first=parent;
+            for(unsigned dy=0;dy<4;dy++)for(unsigned dx=0;dx<4;dx++){
+                const unsigned band=dy/2,q=2*band+dx/2;
+                const unsigned small=pick(5+4*q+2*(dy%2)+dx%2);
+                const unsigned left=pick(1+band*2),right=pick(2+band*2);
+                for(unsigned off:{2u,10u}){
+                    auto cost=[&](unsigned id){
+                        const auto& ref=planes[1+(id>>12)];
+                        const int mx=int((id&63)^32)-32,my=int(((id>>6)&63)^32)-32;
+                        constexpr int H[4][4]={{1,1,1,1},{1,-1,1,-1},{1,1,-1,-1},{1,-1,-1,1}};
+                        int tmp[4][4]{};
+                        for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+                            int u=int(bx*64+dx*16+off)+i,v=int(by*64+dy*16+off)+j;
+                            int a=std::clamp(u+mx,0,int(w)-1),b=std::clamp(v+my,0,int(h)-1);
+                            int d=int(planes[0].data[v*planes[0].stride+u])-ref.data[b*ref.stride+a];
+                            for(int k=0;k<4;k++)tmp[j][k]+=H[k][i]*d;
+                        }
+                        unsigned sum=0;
+                        for(int i=0;i<4;i++)for(int j=0;j<4;j++){
+                            int v=0;
+                            for(int k=0;k<4;k++)v+=tmp[k][i]*H[j][k];
+                            sum+=std::abs(v);
+                        }
+                        return (sum+1)/2;
+                    };
+                    const unsigned a=cost(left),b=cost(right);
+                    whole+=cost(parent);row[band][0]+=a;row[band][1]+=b;
+                    quad+=dx<2?a:b;
+                    if(profile>13)micro+=cost(small);
+                }
+            }
+            unsigned fee=profile==13?96+whole/32:profile==14?48+whole/64:24+whole/128;
+            unsigned halves=fee+std::min(row[0][0],row[0][1])+std::min(row[1][0],row[1][1]);
+            unsigned four=quad+3*fee;
+            if(profile>13)four=std::min(four,micro+7*fee);
+            if(whole>std::min(halves,four)){
+                mask|=1u<<t;
+                if(halves<=four)wide|=1u<<t;
+            }
+            weak+=whole>8192;
+            if(whole>2048||parent!=first)merge=false;
+        }
+        return 0xd4000000u|(wide<<12)|(weak<<8)|(merge&&!mask?16u:mask);
+    }
     static unsigned seedTree(const MotionTable& table,const VkcfMePlane* planes,unsigned w,unsigned h,unsigned x,unsigned y,bool coarse=false,bool spatial=false,unsigned profile=0){
         if(2*x+1>=table.nx||2*y+1>=table.ny||!table.refs)return 0;
+        if(spatial&&profile>=13)return residualTree(table,planes,w,h,x,y,profile);
         unsigned mask=0,weak=0,identity=0,extra=0;
         bool root=true;
         for(unsigned k=0;k<4;k++){
@@ -969,7 +1031,7 @@ struct OpenMe {
         if(margin && count<=15*tiles)fan=false;
         fan=fan&&stopMode==13&&angleMode==1&&contestMode==5&&!earlyMode&&!finishMode&&!seedMode&&!txMode;
         const unsigned roots=((w+127)/128)*((h+127)/128);
-        if(rootMap&&(rootMap>30||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
+        if(rootMap&&(rootMap>36||!margin||rays||dipVotes||count<=15*tiles+roots||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 root map capacity or policy");
         if(rays&&(!rayVotes||!margin||!fan||dipVotes||rays>6||g.outputCapacity<outBytes(w,h,false,true)))
             throw std::invalid_argument("AV2 ray map capacity or policy");
@@ -1058,10 +1120,12 @@ struct OpenMe {
             auto cs=vk::PipelineStageFlagBits::eComputeShader;
             vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
             g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
-            pc.tree=28;pc.slots=dipBase;
+            if(rootMap>=31){
+                pc.tree=29;pc.rankMode=dipBase; // preserve slots for PA sampling
+            }else{pc.tree=28;pc.slots=dipBase;}
             pc.txMode=rootMap<=6?0:(rootMap-5)/2;
             g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
-            g.cb.dispatch((roots+31)/32,1,1);
+            g.cb.dispatch(rootMap>=31?roots:(roots+31)/32,1,1);
         }
         if(rays){
             // Disjoint tail beyond the largest possible reference table.

@@ -2756,3 +2756,29 @@ Las tres variantes coincidieron en actividad y demanda para las 238 imágenes in
 budget23 registró un uso medio del dispositivo del 6,54 %, un pico del 47 % y 565 MiB de VRAM máxima registrada. El perfilador acumuló 5,19 s de trabajo Vulkan en 6.370 envíos. La etapa de decisión de modos estuvo activa 41,13 s, incluidos 15,16 s sin otras etapas medidas simultáneamente. Estas medidas pueden solaparse. La ejecución sigue siendo híbrida. La siguiente prueba debe reducir el coste de las predicciones y particiones que generan más residuo en referencias de movimiento complejo. Aumentar de nuevo su cuantización compromete demasiado la calidad.
 
 Ninguna variante se aprueba para convertir la película. La prueba sostenida exige al menos dos rondas alternadas en dos escenas, identidad de los flujos en cada ruta y el cumplimiento simultáneo de velocidad mínima de 2×, tamaño máximo del 105 % y pérdida inferior a un punto de VMAF.
+
+## 3.38 · Comparación de particiones por SATD en Vulkan
+
+En las capas de referencia intermedias, el grupo de trabajo de 128 hilos evalúa un árbol de 128×128. Cada conjunto de 32 hilos estima el coste de un cuadrado de 64×64, dos filas de 64×32 y cuatro cuadrados de 32×32. Usa las imágenes originales de preanálisis de 8 bits y el vector entero de menor SAD para cada área. Para una fila ensaya los vectores de ambos hijos y conserva el menor coste total. La capa base mantiene la estrategia de root5. En la última capa ya se aplica el predictor de SVT modificado para imágenes desechables.
+
+Se toman dos parches de 4×4 en cada celda de 16×16, en los desplazamientos (2,2) y (10,10). Se suma la magnitud de los coeficientes de Hadamard del residuo dividido por dos con redondeo hacia arriba. La penalización por subdivisión parte del coste del padre C. root31 usa 96 + ⌊C/32⌋, root33 usa 48 + ⌊C/64⌋ y root35 usa 24 + ⌊C/128⌋. Se carga una penalización a las dos filas y tres a los cuatro cuadrados. Las dos últimas variantes consideran también el error con vectores de 16×16 y siete penalizaciones como evidencia favorable a los cuadrados de 32×32. Los empates se resuelven a favor de la forma más grande. Se mantienen las máscaras de salida y el envío de búsqueda existente. Es una estimación previa a las decisiones RD de SVT.
+
+### Corrección
+
+El control en C++ recorre los bloques en orden espacial y usa una matriz explícita para cada transformada. SwiftShader y las capas de validación comprobaron 25 árboles en cada uno de los dos órdenes de referencia para los tres perfiles, incluidos los bordes y la integridad de las otras salidas. Las pruebas de perfiles rechazaron 886 entradas incorrectas. En la RTX, probe338-root36 comprobó los 121.380 árboles de 238 imágenes inter sin discrepancias y reprodujo por SHA-256 el control margin7. El lote más largo duró 19,57 ms. Hubo 475.524 coincidencias de forma con SVT sobre 1.885.440 celdas. La equivalencia entre implementaciones del estimador y la coincidencia con la búsqueda nativa son medidas diferentes.
+
+### Una ronda sobre scene240
+
+240 imágenes 4K HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. Tiempos con inicio y vaciado incluidos. Todas las variantes híbridas usaron budget23 y coincidieron en demanda, actividad y ajustes para las 238 imágenes inter. VMAF en SDR 1080p tras mapeo de tonos, PSNR en 4K.
+
+| Ruta | Segundos | Velocidad | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 168,039 | 1,000× | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| root27 | 80,196 | 2,095× | 1.939.772 | 7,69 % | 95,462 | 1,073 | 52,670 dB |
+| root31 | 77,569 | 2,166× | 1.924.428 | 6,84 % | 95,344 | 1,190 | 52,573 dB |
+| root33 | 75,178 | 2,235× | 1.931.234 | 7,22 % | 95,407 | 1,127 | 52,638 dB |
+| root35 | 77,478 | 2,169× | 1.952.142 | 8,38 % | 95,442 | 1,093 | 52,673 dB |
+
+El control de CPU y root27 reprodujeron las huellas de 3.37. AVM decodificó los cinco archivos, 1.200 imágenes en total sin errores y con 10 bits, rango limitado, CICP 9/16/9 y MDCV verificado. root33 redujo el número de hojas de 32×32 de 161.788 a 117.064. El tiempo acumulado entre hilos de PD1 bajó de 132,54 a 127,45 s. En la RTX el tiempo de búsqueda previa subió de 1,12 a 1,52 s. Se mantuvieron los 6.370 envíos totales. La actividad global media fue del 7,39 %, con un pico del 49 % y un máximo de 548 MiB. El tiempo total de GPU fue 5,34 s.
+
+Las 129 imágenes de menor actividad de root33 acumularon 101.172 bytes más que CPU en el registro de tasa. Las 42 de actividad más alta ahorraron 50.470 bytes y perdieron 1,573 puntos de media. En root27, SVT con CPU mantuvo TIP en las 129 imágenes de actividad mínima y el híbrido en 17. Es una asociación que conviene medir al cambiar solo el criterio de interpolación temporal. Ninguna variante supera conjuntamente los umbrales de velocidad, tamaño y calidad.

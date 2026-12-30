@@ -1051,6 +1051,103 @@ uint rectPenalty(uint a,uint b,uint minimum){
     ivec2 d=abs(u-v);
     return (a&0xfffffu)+(b&0xfffffu)-minimum+min(4096u,384u*uint(d.x+d.y));
 }
+// Sample the main diagonal of each 16x16 cell at two 4x4 patches.
+// Integer Hadamard on the PA residual, not a normative coding transform.
+ivec4 rootH4(ivec4 v){
+    ivec2 s=v.xy+v.zw,d=v.xy-v.zw;
+    return ivec4(s.x+s.y,s.x-s.y,d.x+d.y,d.x-d.y);
+}
+ivec4 rootRow(ivec2 pos,uint ref,ivec2 mv){
+    ivec4 row;
+    for(int x=0;x<4;x++){
+        ivec2 xy=pos+ivec2(x,0);
+        row[x]=load8(p.base,xy)-load8(ref,xy+mv);
+    }
+    return rootH4(row);
+}
+uint rootSatd(ivec2 pos,uint pick){
+    uint slot=(p.slots>>(4u*(pick>>12)))&15u;
+    uint ref=p.base+slot*p.plane;
+    ivec2 mv=ivec2(int(pick<<26)>>26,int(pick<<20)>>26);
+    ivec4 a=rootRow(pos,ref,mv),b=rootRow(pos+ivec2(0,1),ref,mv);
+    ivec4 c=rootRow(pos+ivec2(0,2),ref,mv),d=rootRow(pos+ivec2(0,3),ref,mv);
+    ivec4 v=abs((a+c)+(b+d))+abs((a+c)-(b+d))+abs((a-c)+(b-d))+abs((a-c)-(b-d));
+    return uint(v.x+v.y+v.z+v.w+1)>>1;
+}
+// One workgroup per complete 128x128 tree. Each group of 32 lanes
+// scores a 64x64 parent, two shared row predictors and four children.
+// The output occupies the original tree slot. No pixel readback.
+void residualTrees(){
+    uint n=gl_WorkGroupID.x,nx=p.w/64u,ny=p.h/64u,width=(p.w+127u)/128u;
+    uint i=gl_LocalInvocationIndex,k=i/32u,j=i%32u,q=j/8u;
+    uvec2 origin=2u*uvec2(n%width,n/width);
+    if(origin.x+1u>=nx || origin.y+1u>=ny){
+        if(i==0u)outData[p.rankMode+n]=0u;
+        return;
+    }
+    uvec2 tile=origin+uvec2(k&1u,k>>1);
+    uint addr=(tile.y*nx+tile.x)*p.refs*85u;
+    uint slot=21u*k;
+    if(j<21u){
+        uint best=0xffffffffu,pick=0u;
+        for(uint r=0u;r<p.refs;r++){
+            uint rec=outData[addr+r*85u+j];
+            if((rec&0xfffffu)<best){
+                best=rec&0xfffffu;
+                pick=(r<<12)|(rec>>20);
+            }
+        }
+        sad16[slot+j]=pick;
+    }
+    barrier();
+    uint patchId=j/2u;
+    ivec2 pos=ivec2(tile*64u+morton(patchId)*16u)+ivec2(2+8*int(j&1u));
+    uint parent=sad16[slot],own=sad16[slot+1u+q],other=sad16[slot+1u+(q^1u)];
+    uint finer=sad16[slot+5u+patchId];
+    uint whole=rootSatd(pos,parent);
+    uint ownCost=own==parent?whole:rootSatd(pos,own);
+    uint across=other==parent?whole:other==own?ownCost:rootSatd(pos,other);
+    uint small=ownCost;
+    if(p.txMode>13u && finer!=own)
+        small=finer==parent?whole:finer==other?across:rootSatd(pos,finer);
+    sad8[i]=whole;
+    sad8[128u+i]=(q&1u)==0u?ownCost:across;
+    sad8[256u+i]=(q&1u)==0u?across:ownCost;
+    sad8[384u+i]=ownCost;
+    sad8[512u+i]=small;
+    barrier();
+    if(j==0u){
+        uint total=0u,rows=0u,quads=0u,micro=0u;
+        for(uint halfId=0u;halfId<2u;halfId++){
+            uint a=0u,b=0u;
+            for(uint s=0u;s<16u;s++){
+                uint z=i+16u*halfId+s;
+                total+=sad8[z];a+=sad8[128u+z];b+=sad8[256u+z];
+                quads+=sad8[384u+z];micro+=sad8[512u+z];
+            }
+            rows+=min(a,b);
+        }
+        uint fee=p.txMode==13u?96u+total/32u:p.txMode==14u?48u+total/64u:24u+total/128u;
+        uint four=min(quads+3u*fee,micro+7u*fee);
+        bool split=min(rows+fee,four)<total;
+        bool wide=split && rows+fee<=four;
+        tileCost[k]=uint(split)|(uint(wide)<<1)|(uint(total>8192u)<<2);
+        tileMv[k]=parent;
+        children[k]=total;
+    }
+    barrier();
+    if(i==0u){
+        uint mask=0u,wide=0u,weak=0u;
+        bool merge=true;
+        for(uint t=0u;t<4u;t++){
+            mask|=(tileCost[t]&1u)<<t;
+            wide|=((tileCost[t]>>1)&1u)<<t;
+            weak+=tileCost[t]>>2;
+            merge=merge && tileMv[t]==tileMv[0] && children[t]<=2048u;
+        }
+        outData[p.rankMode+n]=0xd4000000u|(wide<<12)|(weak<<8)|((merge && mask==0u)?16u:mask);
+    }
+}
 void seedTrees(){
     uint i=gl_LocalInvocationIndex,n=gl_GlobalInvocationID.x/4u,k=i&3u;
     uint nx=p.w/64u,ny=p.h/64u,stride=(p.w+63u)/64u,tiles=stride*((p.h+63u)/64u);
@@ -1204,6 +1301,7 @@ void rayScores(){
 }
 void main(){
     if(p.tree==27u){rayScores();return;}
+    if(p.tree==29u){residualTrees();return;}
     if(p.tree==25u||p.tree==26u||p.tree==28u){seedTrees();return;}
     if(p.tree==24u){
         // No temporal references on intra pictures. The branch is uniform
