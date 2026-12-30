@@ -27,7 +27,25 @@ struct MotionTable {
 
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
+    static std::array<uint32_t,7> referenceVotes(const MotionTable& t,const uint32_t* decisions,unsigned pitch){
+        std::array<uint32_t,7> bins{};
+        for(unsigned y=0;y<t.ny;y++)for(unsigned x=0;x<t.nx;x++){
+            const auto* costs=t.block(x,y);
+            for(unsigned q=0;q<4;q++)for(unsigned sub=0;sub<4;sub++){
+                const unsigned row=4*y+2*(q/2)+sub/2,col=4*x+2*(q%2)+sub%2;
+                if(!(decisions[row*pitch+col]&(16u<<10)))continue;
+                const auto* b=costs+5+4*q+sub;
+                unsigned selected=0;
+                for(unsigned i=1;i<t.refs;i++)
+                    if(MotionTable::cost(b[85*i])<MotionTable::cost(b[85*selected]))selected=i;
+                bins[selected]++;
+            }
+        }
+        return bins;
+    }
     static unsigned layerBudget(unsigned mode,unsigned confidence,unsigned busy){
+        if(mode==14)mode=8;
+        if(mode==13||mode==15||mode==17)mode=9;
         if((mode!=7&&mode!=8&&mode!=9&&mode!=11)||busy>100||confidence>100)
             throw std::invalid_argument("AV2 layered budget");
         unsigned tier=confidence<25?0:confidence<50?1:confidence<77?2:3;
@@ -923,6 +941,8 @@ struct OpenMe {
         const unsigned count=((w+15)/16)*((h+15)/16);
         const bool rate=budget&&local&&tree==3&&proposals&&vectors&&warp==10&&count>9*tiles;
         mosaic=mosaic&&local&&tree==3&&proposals&&vectors&&warp==10&&count>10*tiles;
+        if(budget>=13&&(!rate||mosaic||tiles<9||count<=10*tiles))
+            throw std::invalid_argument("AV2 reference votes need the free mosaic slice");
         if(!proposals||!vectors||tree!=3||warp!=10||count<=11*tiles)rankMode=0;
         if(!proposals||!vectors||tree!=3||warp!=10||count<=13*tiles)txMode=0;
         if(!proposals||!vectors||tree!=3||warp!=10||count<=14*tiles)contestMode=0;
@@ -1051,6 +1071,12 @@ struct OpenMe {
             if(proposals){
                 std::memcpy(proposals,map+cells,tiles*(vectors?(warp==10?9:8):1)*4);
                 if(rate)proposals[cells-1]=map[cells+9*tiles];
+                if(rate&&budget>=13){
+                    auto* bins=proposals+9*tiles;
+                    std::memcpy(bins,map+cells+9*tiles+1,7*sizeof(uint32_t));
+                    bins[7]=0xd6000000u|table.refs;
+                    bins[8]=0;
+                }
                 if(contestMode)std::memcpy(proposals+13*tiles,map+cells+13*tiles+1,tiles*4);
                 if((margin&&fan)||scout)std::memcpy(proposals+14*tiles,map+cells+14*tiles+1,tiles*4);
                 if(seedMode)std::memcpy(proposals+11*tiles,map+cells+11*tiles+1,roots*4);

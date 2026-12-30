@@ -2698,3 +2698,31 @@ Los tres mapas nuevos coincidieron para los mismos 238 números de imagen. Se us
 | 6 y 7 | 42 | 0,502 | 1,149 | 1,242 | 0,686 |
 
 En el primer grupo, budget7 empleó 15.379 bytes adicionales frente al control y recuperó solo 0,065 puntos. En el último, ahorró 75.491 bytes a costa de 0,647 puntos. Conviene proteger las referencias con impacto en varias imágenes y medir el coste de mejorar sus predictores antes de aplicar más cuantización general. Ninguna variante de esta ronda supera los tres criterios.
+
+## 3.36 · Referencias temporales elegidas en Vulkan
+
+El shader de asignación de bits cuenta los bloques de 16×16 con confianza inter que prefieren cada referencia. Usa el SAD entero de las tablas residentes, con desempate por el primer índice. Devuelve siete contadores de 32 bits en el espacio reservado para el mosaico. Se excluye el uso simultáneo de ambos mapas. La reducción ocurre en el envío de búsqueda ya existente. Son votos de preanálisis, anteriores a la elección definitiva de predicción en SVT.
+
+Después de la espera de análisis de movimiento que ya realiza TPL, SVT cruza esos votos con los números de imagen de las referencias. Para cada imagen de referencia del minigrupo actual suma la fracción del área de las imágenes siguientes que la eligió, redondeada por imagen a unidades de 1/256. Solo se leen predicciones de la ventana TPL disponible, sin consultar imágenes futuras aún pendientes. La demanda queda almacenada en el mapa de la propia imagen. El ajuste respeta los límites de cuantización, los modos de tasa y las restricciones de 3.35.
+
+Los niveles de demanda comienzan al cubrir el equivalente a 0,5, 1,5 y 4 imágenes. budget13 descuenta dos unidades de índice de cuantización por nivel a partir de budget9. budget15 descuenta tres. Ambos reducen a la mitad la bonificación en la capa base. budget17 descuenta tres por nivel más una desde 0,25 imágenes, sin reducir la bonificación de la capa base. budget14 verifica los votos frente a C++ manteniendo las decisiones de budget1. El informe distingue el incremento inicial de la bonificación. La opción `-ByDemand` de `benchmarks/av2-layer-loss.ps1` agrupa por nivel y calcula el ajuste neto.
+
+### Verificación
+
+La prueba de Vulkan con SwiftShader comprobó ambos órdenes de referencias y los límites del mapa. Los ensayos rechazaron 200 presupuestos incoherentes. En probe336-budget14 de la RTX, los 1.666 contadores coincidieron con C++ en 238 imágenes inter, con 6.500.290 votos de bloques. Se comprobaron además 121.380 árboles y los 238 presupuestos. La secuencia de auditoría reprodujo por SHA-256 el control margin7. El lote de GPU más largo duró 20,31 ms. La imagen 32 alcanzó 1.346 unidades de demanda, equivalentes a 5,26 imágenes completas.
+
+### Segunda escena 4K
+
+loop336-scene240, una ronda por ruta, 240 imágenes HDR10 3840×2160, preset 5, CRF 132, LP 0 y API de fotogramas. Incluye arranque y vaciado. Todos los híbridos usaron root27. VMAF tras mapeo tonal a SDR 1080p y PSNR en 4K.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 163,817 s | — | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| budget9 | 74,781 s | +119,06 % | 1.861.767 | 3,36 % | 95,220 | 1,315 | 52,544 dB |
+| budget13 | 76,781 s | +113,36 % | 1.989.590 | 10,46 % | 95,530 | 1,004 | 52,829 dB |
+| budget15 | 77,813 s | +110,53 % | 2.057.834 | 14,25 % | 95,707 | 0,828 | 52,955 dB |
+| budget17 | 78,414 s | +108,91 % | 2.155.531 | 19,67 % | 95,861 | 0,673 | 53,114 dB |
+
+Las tres políticas coincidieron en la demanda de las 238 imágenes. budget15 recuperó 0,487 puntos frente a budget9 y gastó 196.067 bytes adicionales. De las 112 imágenes sin uso como referencia, la pérdida media bajó de 1,38 a 0,96 puntos sin alterar sus incrementos de cuantización. budget15 registró un uso global medio del dispositivo del 6,91 %, un pico del 40 % y 565 MiB máximos. El tiempo de GPU sumó 4,65 s en 6.275 envíos. AVM decodificó las 1.200 imágenes sin errores. Se conservaron los 10 bits, el rango limitado, CICP 9/16/9 y MDCV.
+
+Al comparar budget15 con budget9, en las 129 imágenes de actividad mínima se recuperaron 0,531 puntos de VMAF por 26.010 bytes adicionales. Para las 29 de actividad máxima, la recuperación fue de 0,357 puntos por 114.434 bytes. Estas cifras incluyen los efectos de las referencias sobre otras imágenes. La prueba siguiente debe limitar el refuerzo según la actividad y la demanda conjuntamente. Ninguna política de esta ronda cumple los tres requisitos a la vez.

@@ -234,20 +234,20 @@ for($round=0;$round -lt $Rounds;$round++){
         }
         $priorLr=$env:VKCF_AV2_LR
         $lrMode=0
-        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget(?:[13579]|11))?(?:-rows[2-8])?)-lr([1-4])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget(?:[13579]|1[1357]))?(?:-rows[2-8])?)-lr([1-4])$'){
             $mode=$Matches[1]
             $lrMode=[int]$Matches[2]
         }
         $priorRows=$env:VKCF_AV2_ROWS
         $priorRowsAudit=$env:VKCF_AV2_ROWS_AUDIT
         $workers=0
-        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget(?:[13579]|11))?)-rows([2-8])$'){
+        if($mode -match '^(dual(?:-flujo)?(?:-local[13])?(?:-tip[13](?:-recon[1357])?)?(?:-budget(?:[13579]|1[1357]))?)-rows([2-8])$'){
             $mode=$Matches[1]
             $workers=[int]$Matches[2]
         }
         $priorBudget=$env:VKCF_AV2_BUDGET
         $budgetMode=0
-        if($mode -match '^(dual(?:-flujo)?-local[13](?:-tip[13](?:-recon[1357])?)?)-budget([1-7]|9|11)$'){
+        if($mode -match '^(dual(?:-flujo)?-local[13](?:-tip[13](?:-recon[1357])?)?)-budget([1-7]|9|1[1357])$'){
             $mode=$Matches[1]
             $budgetMode=[int]$Matches[2]
         }
@@ -637,7 +637,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $budget.changed -gt $budget.eligible -or $budget.eligible -gt $budget.maps -or
             $budget.qindex_delta -gt 8*$budget.changed -or $budget.qindex_delta -lt $budget.changed -or
             ($budgetMode -in 2,4,6 -and $budget.eligible) -or
-            ($budgetMode -in 1,3,5,7,9,11 -and !$budget.changed)))){throw "Invalid GPU rate budget $prefix"}
+            ($budgetMode -in 1,3,5,7,9,11,13,15,17 -and !$budget.changed)))){throw "Invalid GPU rate budget $prefix"}
         $tip=$p.tip_gpu
         $recon=$p.recon_gpu
         $auditRecon=$reconMode -in 2,4,6,8

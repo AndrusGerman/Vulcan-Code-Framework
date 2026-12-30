@@ -951,16 +951,35 @@ shared uint totals[128];
 // One reduction for the whole picture. Stable cells have four
 // individually predictable 8x8 children and little gain from splitting.
 shared uint consistentCells[128];
+shared uint demandVotes[7];
 void budget(){
     uint lane=gl_LocalInvocationIndex;
     uint base=(p.w/64)*(p.h/64)*p.refs*85;
     uint cells=((p.w+15)/16)*((p.h+15)/16);
     uint tiles=((p.w+63)/64)*((p.h+63)/64);
     uint n=0,stable=0;
+    if(lane<7u)demandVotes[lane]=0u;
+    barrier();
     for(uint i=lane;i<cells;i+=128u){
         uint votes=outData[base+i]>>10;
         n+=uint(bitCount((votes>>4)&3u));
         stable+=uint((votes&15u)==15u);
+        // Attribute confident 16x16 predictions to the lowest-cost
+        // reference in the existing integer search. First index wins ties.
+        if(p.txMode>=13u && (votes&16u)!=0u){
+            uint pitch=(p.w+15u)/16u;
+            uint x=i%pitch,y=i/pitch;
+            if(x/4u<p.w/64u && y/4u<p.h/64u){
+                uint z=(x&1u)+2u*(y&1u)+2u*(x&2u)+4u*(y&2u);
+                uint at=((y/4u)*(p.w/64u)+x/4u)*p.refs*85u+5u+z;
+                uint winner=0u,least=0xffffffffu;
+                for(uint r=0u;r<p.refs;r++){
+                    uint cost=outData[at+r*85u]&0xfffffu;
+                    if(cost<least){least=cost;winner=r;}
+                }
+                atomicAdd(demandVotes[winner],1u);
+            }
+        }
     }
     totals[lane]=n;
     consistentCells[lane]=stable;
@@ -972,6 +991,8 @@ void budget(){
         }
         barrier();
     }
+    if(p.txMode>=13u && lane<7u)
+        outData[base+cells+9u*tiles+1u+lane]=demandVotes[lane];
     if(lane==0u){
         uint confidence=totals[0]*50u/cells;
         uint tier=uint(confidence>=25u)+uint(confidence>=50u)+uint(confidence>=77u);
@@ -982,11 +1003,12 @@ void budget(){
             uint busy=(full-consistentCells[0])*100u/full;
             uint stress=min(7u,(busy+1u)/2u+(100u-confidence)/14u);
             uint early=0u,mid=tier>0u?tier-1u:0u,late=tier,last=2u*tier;
-            if(p.txMode!=8u){
+            if(p.txMode!=8u && p.txMode!=14u){
                 // 8 audits the new statistics using budget1 decisions.
                 uint pressure=p.txMode==11u ? 2u*tier : stress;
-                early=min(7u,pressure/2u+(p.txMode==9u?2u:0u));
-                mid=min(7u,pressure+(p.txMode==9u?2u:1u));
+                bool compact=p.txMode==9u || p.txMode>=13u;
+                early=min(7u,pressure/2u+(compact?2u:0u));
+                mid=min(7u,pressure+(compact?2u:1u));
                 late=min(7u,mid+1u);
                 last=min(7u,2u+pressure/2u);
             }

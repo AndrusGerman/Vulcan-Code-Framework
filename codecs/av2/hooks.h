@@ -31,7 +31,8 @@ typedef struct VkcfJoint {
 VKCF_ME int vkcf_joint(void*,unsigned,unsigned,const uint64_t*,const uint64_t*,
                        const int*,const int*,const int*,VkcfJoint*);
 VKCF_ME void vkcf_joint_compare(void*,unsigned);
-VKCF_ME unsigned vkcf_budget_picture(void*,uint64_t,uint32_t,unsigned,unsigned,unsigned);
+VKCF_ME unsigned vkcf_budget_uses_votes(void*);
+VKCF_ME int vkcf_budget_picture(void*,uint64_t,uint32_t,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME unsigned vkcf_budget_delta(void*,uint32_t,unsigned,unsigned,unsigned);
 VKCF_ME void vkcf_frame_size(void*,uint64_t,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 VKCF_ME int vkcf_planes_enabled(void*);

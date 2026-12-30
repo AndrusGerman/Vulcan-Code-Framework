@@ -558,9 +558,9 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid TIP workers $base"
             }
             $budget=[int]$row.budgetMode
-            $label=$stem -replace '-budget(?:[1-7]|9|11)$',''
+            $label=$stem -replace '-budget(?:[1-7]|9|1[1357])$',''
             Assert-Av2LayerBudget $p $budget
-            if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3,5,7,9,11 -or
+            if($budget -ne [int]$p.budget_gpu.mode -or $budget -notin 0,1,3,5,7,9,11,13,15,17 -or
                ($null -ne $budgetSetting -and $budgetSetting -ne $budget) -or
                ($budget -and ($stem -ne "$label-budget$budget" -or !$p.budget_gpu.changed -or
                 $p.budget_gpu.checked -ne $p.budget_gpu.maps -or $p.budget_gpu.differences -or

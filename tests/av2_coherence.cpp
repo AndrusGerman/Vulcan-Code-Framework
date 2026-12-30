@@ -295,6 +295,21 @@ int main(){
             if(!std::equal(out.begin(),out.end()-1,baseline.begin()))return 114;
             std::printf("Layer budget mode %u checked %u cells\n",policy,tc);
         }
+        for(unsigned policy:{13u,14u,15u,17u}){
+            txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                false,true,true,10,3,policy,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true);
+            const auto expected=OpenMe::referenceVotes(tm,out.data(),(tw+15)/16);
+            const auto* bins=out.data()+tc+9*nt;
+            unsigned sum=0;
+            for(unsigned r=0;r<7;r++){
+                if(expected[r]!=bins[r])return 115;
+                sum+=bins[r];
+            }
+            if(!sum||bins[7]!=0xd6000007u||bins[8])return 116;
+            for(unsigned k=0;k+1<out.size();k++)
+                if((k<tc+9*nt||k>=tc+9*nt+9)&&baseline[k]!=out[k])return 117;
+            std::printf("Reference votes mode %u covered %u cells\n",policy,sum);
+        }
         out=baseline;
         const unsigned rayCols=(tw+31)/32,rayRows=(th+31)/32;
         std::vector<uint32_t> ray(2*rayCols*rayRows+2,~0u);

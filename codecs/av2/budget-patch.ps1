@@ -17,11 +17,46 @@ Update-Source $r '    // Calculate chroma qindex
         const unsigned cells=ppcs->vkcf_pitch*ppcs->vkcf_h;
         const unsigned tiles=((ppcs->vkcf_pitch+3)/4)*((ppcs->vkcf_h+3)/4);
         if(cells>9*tiles && cells<=ppcs->vkcf_capacity){
-            unsigned q=vkcf_budget_picture(scs->static_config.vkcf_session,pcs->picture_number,ppcs->vkcf_map[cells-1],
-                ppcs->temporal_layer_index,ppcs->is_ref,scs->static_config.max_qp_allowed-new_qindex);
-            if(q)new_qindex=clamp_qindex(scs,new_qindex+(int)q);
+            unsigned demand=0;
+            if(vkcf_budget_uses_votes(scs->static_config.vkcf_session) && tiles>=9 && cells>10*tiles &&
+               (ppcs->vkcf_map[9*tiles+7]&0xfffffff8u)==0xd6000000u)
+                demand=ppcs->vkcf_map[9*tiles+8];
+            int q=vkcf_budget_picture(scs->static_config.vkcf_session,pcs->picture_number,ppcs->vkcf_map[cells-1],
+                ppcs->temporal_layer_index,ppcs->is_ref,scs->static_config.max_qp_allowed-new_qindex,
+                new_qindex>scs->static_config.min_qp_allowed?new_qindex-scs->static_config.min_qp_allowed:0,demand);
+            if(q)new_qindex=clamp_qindex(scs,new_qindex+q);
         }
     }
     // Calculate chroma qindex
     int32_t chroma_qindex = new_qindex;
+'@
+# The native TPL wait has already made the whole window's ME maps ready.
+# Only the current mini-GOP is updated. Future consumers remain read-only.
+Update-Source "$AV2/Source/Lib/Codec/src_ops_process.c" '    pcs->tpl_is_valid = 0;
+    init_tpl_buffers(enc_ctx);' @'
+    if(vkcf_budget_uses_votes(scs->static_config.vkcf_session)){
+        for(uint32_t i=0;i<pcs->tpl_group_size;++i){
+            PictureParentControlSet* dst=pcs->tpl_group[i];
+            if(dst->ext_mg_id!=pcs->ext_mg_id || !dst->is_ref || dst->vkcf_level!=56 || !dst->vkcf_map)continue;
+            const unsigned tiles=((dst->vkcf_pitch+3)/4)*((dst->vkcf_h+3)/4);
+            const unsigned cells=dst->vkcf_pitch*dst->vkcf_h;
+            if(tiles<9 || cells<=10*tiles || dst->vkcf_capacity<cells ||
+               (dst->vkcf_map[9*tiles+7]&0xfffffff8u)!=0xd6000000u)continue;
+            unsigned demand=0;
+            for(uint32_t j=i+1;j<pcs->tpl_group_size;++j){
+                const PictureParentControlSet* src=pcs->tpl_group[j];
+                if(src->vkcf_level!=56 || !src->vkcf_map || src->vkcf_pitch!=dst->vkcf_pitch ||
+                   src->vkcf_h!=dst->vkcf_h || src->vkcf_capacity<cells)continue;
+                const uint32_t* bins=src->vkcf_map+9*tiles;
+                if((bins[7]&0xfffffff8u)!=0xd6000000u)continue;
+                for(unsigned r=0;r<(bins[7]&7u);r++){
+                    if(src->ref_pic_poc_array[r]==dst->picture_number && bins[r]<=cells)
+                        demand+=(unsigned)(((uint64_t)bins[r]*256+cells/2)/cells);
+                }
+            }
+            dst->vkcf_map[9*tiles+8]=demand;
+        }
+    }
+    pcs->tpl_is_valid = 0;
+    init_tpl_buffers(enc_ctx);
 '@

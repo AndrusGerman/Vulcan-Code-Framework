@@ -844,13 +844,15 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
 }
 
 function Assert-Av2LayerBudget($Profile,[int]$Mode){
+    $votes=$Profile.reference_votes
+    if($Mode -lt 13 -and $votes){throw 'Unexpected reference votes'}
     $b=$Profile.budget_gpu
     $t=$Profile.rate_trace
     if($Mode -lt 7){
         if($t.allocation){throw 'Unexpected adaptive picture budgets'}
         return
     }
-    if($Mode -notin 7,8,9,11 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
+    if($Mode -notin 7,8,9,11,13,14,15,17 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
        $b.maps -ne $Profile.open_me.frames -or $b.differences -or !$b.changed -or !$b.eligible){
         throw 'Incomplete picture budget map'
     }
@@ -863,7 +865,16 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         if($pictures.ContainsKey($id)){throw 'Duplicate coded picture'}
         $pictures[$id]=$item
     }
-    $eligible=$changed=$sum=0
+    if($Mode -ge 13){
+        foreach($key in 'frames','cells','boost','checked'){
+            if(($votes.$key -isnot [long] -and $votes.$key -isnot [int]) -or $votes.$key -lt 0){
+                throw 'Malformed reference statistics'
+            }
+        }
+        if($votes.frames -ne $b.maps -or !$votes.cells -or $votes.cells -ne $Profile.local_gpu.inter -or
+           $votes.checked -ne 7L*$b.maps*[int]($Mode -eq 14)){throw 'Inconsistent vote coverage'}
+    }
+    $totalBoost=$usage=$eligible=$changed=$sum=0
     foreach($a in $t.allocation){
         foreach($key in 'poc','word','layer','reference','room','delta'){
             if(($a.$key -isnot [long] -and $a.$key -isnot [int]) -or $a.$key -lt 0){throw 'Malformed picture budget'}
@@ -878,22 +889,46 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         $busy=($a.word -shr 19) -band 127
         if($busy -gt 100 -or $confidence -gt 100){throw 'Invalid motion statistics'}
         $tier=[int]($confidence -ge 25)+[int]($confidence -ge 50)+[int]($confidence -ge 77)
-        if($Mode -eq 8){$q=@(0,[Math]::Max(0,$tier-1),$tier,(2*$tier))}
+        if($Mode -in 8,14){$q=@(0,[Math]::Max(0,$tier-1),$tier,(2*$tier))}
         else{
             $pressure=if($Mode -eq 11){2*$tier}else{[Math]::Min(7,[int]((($busy+1) -shr 1)+[Math]::Floor((100-$confidence)/14)))}
-            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -eq 9))
-            $q=@((($pressure -shr 1)+2*[int]($Mode -eq 9)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
+            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -in 9,13,15,17))
+            $q=@((($pressure -shr 1)+2*[int]($Mode -in 9,13,15,17)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
         }
         foreach($i in 0..3){if((($a.word -shr (3*$i)) -band 7) -ne $q[$i]){throw 'Wrong Vulkan layer offset'}}
         $delta=0
-        if($a.layer -and ($Mode -ne 8 -or $a.layer -ge 3)){
+        if($a.layer -and ($Mode -notin 8,14 -or $a.layer -ge 3)){
             $eligible++
             $k=if(!$a.reference){3}elseif($a.layer -lt 3){0}elseif($a.layer -eq 3){1}else{2}
             $delta=[Math]::Min([long]$a.room,[long]$q[$k])
         }
         if($a.delta -ne $delta){throw 'Incorrect layer rate adjustment'}
+        if($Mode -ge 13){
+            foreach($key in 'demand','boost','headroom'){
+                if(($a.$key -isnot [long] -and $a.$key -isnot [int]) -or $a.$key -lt 0){
+                    throw 'Malformed reference adjustment'
+                }
+            }
+            if($a.headroom -gt 1024 -or $a.demand -gt 256L*$b.maps -or (!$a.reference -and $a.demand)){
+                throw 'Invalid reference extent'
+            }
+            $rank=[int]($a.demand -ge 128)+[int]($a.demand -ge 384)+[int]($a.demand -ge 1024)
+            $boost=switch($Mode){
+                13 {2*$rank}
+                14 {0}
+                15 {3*$rank}
+                17 {3*$rank+[int]($a.demand -ge 64)}
+            }
+            if(!$a.layer -and $Mode -ne 17){$boost=$boost -shr 1}
+            $boost=[Math]::Min([long]$boost,[long]$a.headroom+$delta)
+            if($a.boost -ne $boost){throw 'Reference adjustment mismatch'}
+            $totalBoost+=$boost
+            $usage+=$a.demand
+        }elseif($a.demand -or $a.boost){throw 'Unexpected reference adjustment'}
         if($delta){$changed++;$sum+=$delta}
     }
+    if($Mode -ge 13 -and (!$usage -or $totalBoost -ne $votes.boost -or
+       ($Mode -ne 14 -and !$totalBoost))){throw 'Inconsistent reference totals'}
     if($sum -ne $b.qindex_delta -or $eligible -ne $b.eligible -or $changed -ne $b.changed){
         throw 'Inconsistent budget totals'
     }

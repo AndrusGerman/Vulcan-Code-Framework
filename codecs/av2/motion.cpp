@@ -177,7 +177,7 @@ struct Session {
         std::mutex lock;
         uint64_t count=0,invalid=0;
         FrameSize rows[4096]{};
-        struct BudgetEntry {uint64_t poc;unsigned layer,ref,word,room,delta;};
+        struct BudgetEntry {uint64_t poc;unsigned layer,ref,word,room,delta,headroom,demand,boost;};
         BudgetEntry budgets[4096]{};
         size_t allocations=0;
         void allocation(BudgetEntry b){
@@ -209,7 +209,8 @@ struct Session {
             for(size_t i=0;i<allocations;++i){
                 const auto& b=budgets[i];
                 trace["allocation"].push_back({{"poc",b.poc},{"layer",b.layer},{"reference",b.ref},
-                    {"word",b.word},{"room",b.room},{"delta",b.delta}});
+                    {"word",b.word},{"room",b.room},{"delta",b.delta},{"headroom",b.headroom},
+                    {"demand",b.demand},{"boost",b.boost}});
             }
             return trace;
         }
@@ -378,10 +379,12 @@ struct Session {
     const unsigned budgetMode=[](){
         char v[3]{};
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,3);
-        if(n==2&&v[0]=='1'&&v[1]=='1')return 11u;
+        if(n==2&&v[0]=='1'&&(v[1]=='1'||v[1]=='3'||v[1]=='4'||v[1]=='5'||v[1]=='7'))
+            return 10u+unsigned(v[1]-'0');
         if(n!=1||v[0]<'1'||v[0]>'9')return 0u;
         return unsigned(v[0]-'0');
     }();
+    Counter demandCells{0},demandChecked{0},demandFrames{0},demandBoost{0};
     Counter budgetMaps{0},budgetChecks{0},budgetErrors{0},budgetEligible{0},budgetChanged{0},budgetDelta{0};
     const unsigned reconMode=[](){
         char v[2]{};
@@ -1044,6 +1047,8 @@ struct Session {
         if(budgetMode)j["budget_gpu"]={{"mode",budgetMode},{"maps",budgetMaps.load()},
             {"checked",budgetChecks.load()},{"differences",budgetErrors.load()},{"eligible",budgetEligible.load()},
             {"changed",budgetChanged.load()},{"qindex_delta",budgetDelta.load()}};
+        if(budgetMode>=13)j["reference_votes"]={{"cells",demandCells.load()},{"checked",demandChecked.load()},
+            {"frames",demandFrames.load()},{"boost",demandBoost.load()}};
         if(reconMode)j["recon_gpu"]={{"mode",reconMode},{"frames",reconFrames.load()},
             {"votes",reconVotes.load()},{"clean",reconClean.load()},{"blocks",reconUsed[0].load()},
             {"motion",reconUsed[1].load()},{"refine",reconUsed[2].load()},
@@ -2493,6 +2498,23 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
             }
             if(s->budgetMode&&!audit&&cells>9*((w+63)/64)*((h+63)/64)){
                 ++s->budgetMaps;
+                if(s->budgetMode>=13){
+                    auto* bins=map+9*tiles;
+                    unsigned total=0,wrongBins=0;
+                    for(unsigned i=0;i<7;i++){
+                        total+=bins[i];
+                        wrongBins+=bins[i]>cells || (i>=n&&bins[i]);
+                    }
+                    if(s->budgetMode==14){
+                        const auto expected=av2::OpenMe::referenceVotes(*table,map+cells,pitch);
+                        for(unsigned i=0;i<7;i++)wrongBins+=bins[i]!=expected[i];
+                        s->demandChecked+=7;
+                    }
+                    if(total!=inter||wrongBins||bins[7]!=(0xd6000000u|n)||bins[8]){
+                        bins[7]=0;++s->budgetErrors;++s->errors;
+                    }
+                    ++s->demandFrames;s->demandCells+=total;
+                }
                 const unsigned confidence=unsigned(50ull*(inter+clear)/cells);
                 const unsigned tier=confidence<25?0u:confidence<50?1u:confidence<77?2u:3u;
                 const unsigned q=tier+unsigned(tier&&(s->budgetMode==3||s->budgetMode==4));
@@ -2701,7 +2723,7 @@ unsigned vkcf_budget_delta(void* opaque,uint32_t word,unsigned layer,unsigned re
     const bool adaptive=s->budgetMode>=7;
     if(adaptive){
         if((word&0xfc000000u)!=0xa8000000u||((word>>19)&127u)>100)return 0;
-        if(s->budgetMode==8&&layer<3)return 0;
+        if((s->budgetMode==8||s->budgetMode==14)&&layer<3)return 0;
     }else if(!(s->budgetMode&1u)||layer<3||(word&0xfff80000u)!=0xb1000000u)return 0;
     const unsigned shift=adaptive?(!reference?9:layer<3?0:layer==3?3:6):reference?(layer==3?0u:4u):8u;
     const unsigned delta=std::min(room,(word>>shift)&(adaptive?7u:15u));
@@ -2709,12 +2731,29 @@ unsigned vkcf_budget_delta(void* opaque,uint32_t word,unsigned layer,unsigned re
     if(delta){++s->budgetChanged;s->budgetDelta+=delta;}
     return delta;
 }
-unsigned vkcf_budget_picture(void* opaque,uint64_t poc,uint32_t word,unsigned layer,unsigned reference,unsigned room){
+unsigned vkcf_budget_uses_votes(void* opaque){
+    auto s=static_cast<Session*>(opaque);
+    return s&&s->budgetMode>=13&&(s->mode==69||s->mode==71)&&(s->localMode&1u)&&!s->failures;
+}
+int vkcf_budget_picture(void* opaque,uint64_t poc,uint32_t word,unsigned layer,unsigned reference,
+                        unsigned room,unsigned headroom,unsigned demand){
     auto s=static_cast<Session*>(opaque);
     const unsigned delta=vkcf_budget_delta(opaque,word,layer,reference,room);
+    unsigned boost=0;
+    if(vkcf_budget_uses_votes(s)&&s->budgetMode!=14&&reference&&
+       (word&0xfc000000u)==0xa8000000u&&layer<=7){
+        // Sum of predicted dependent picture areas, in 1/256 frames.
+        const unsigned rank=(demand>=128)+(demand>=384)+(demand>=1024);
+        if(s->budgetMode==13)boost=rank*2;
+        else if(s->budgetMode==15)boost=rank*3;
+        else if(s->budgetMode==17)boost=rank*3+(demand>=64);
+        if(!layer)boost=s->budgetMode==17?boost:boost/2;
+        boost=std::min(boost,headroom+delta);
+        s->demandBoost+=boost;
+    }
     if(s&&s->budgetMode>=7&&s->rate&&word)
-        s->rate->allocation({poc,layer,reference,word,room,delta});
-    return delta;
+        s->rate->allocation({poc,layer,reference,word,room,delta,headroom,demand,boost});
+    return int(delta)-int(boost);
 }
 void vkcf_frame_size(void* opaque,uint64_t poc,unsigned bytes,unsigned layer,unsigned qindex,
                      unsigned type,unsigned reference,unsigned shown,unsigned tip){

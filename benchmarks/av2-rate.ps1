@@ -196,7 +196,7 @@ if($runMode -match '^(.+)-rows([2-8])$'){
     $runMode=$Matches[1]
     if([int]$gpu.tip_rows.workers -ne [int]$Matches[2] -or $gpu.tip_rows.audit){throw 'Mismatched TIP workers'}
 }
-if($runMode -match '^(.+)-budget([13579]|11)$'){
+if($runMode -match '^(.+)-budget([13579]|1[1357])$'){
     $runMode=$Matches[1]
     if([int]$gpu.budget_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched rate budget'}
 }
@@ -269,7 +269,7 @@ $settings=[ordered]@{
     VKCF_AV2_GDF_PLANES=[int]$gpu.gdf_planes.mode
     VKCF_AV2_GDF_REUSE=[int]$gpu.gdf_reuse.mode
 }
-if($settings.VKCF_AV2_MOSAIC -in 2,4 -or $settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4,6,8 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_PLANES -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
+if($settings.VKCF_AV2_MOSAIC -in 2,4 -or $settings.VKCF_AV2_LR -in 2,4 -or $settings.VKCF_AV2_BUDGET -in 2,4,6,8,14 -or $settings.VKCF_AV2_RECON -in 2,4,6,8 -or $settings.VKCF_AV2_TIP -in 2,4 -or $settings.VKCF_AV2_JOINT -eq 2 -or $settings.VKCF_AV2_GDF_PLANES -eq 2 -or $settings.VKCF_AV2_GDF_REUSE -eq 2 -or $settings.VKCF_AV2_LOCAL -in 2,4){
     throw 'Select a direct GPU mode for calibration'
 }
 $out=(New-Item -ItemType Directory -Path $OutputDir).FullName
