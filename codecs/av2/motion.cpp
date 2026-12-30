@@ -385,7 +385,7 @@ struct Session {
     const unsigned budgetMode=[](){
         char v[3]{};
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,3);
-        if(n==2&&v[0]=='2'&&(v[1]=='1'||v[1]=='3'))return 20u+unsigned(v[1]-'0');
+        if(n==2&&v[0]=='2'&&(v[1]=='1'||v[1]=='3'||v[1]=='5'||v[1]=='7'||v[1]=='9'))return 20u+unsigned(v[1]-'0');
         if(n==2&&v[0]=='1'&&(v[1]=='1'||v[1]=='3'||v[1]=='4'||v[1]=='5'||v[1]=='7'||v[1]=='9'))
             return 10u+unsigned(v[1]-'0');
         if(n!=1||v[0]<'1'||v[0]>'9')return 0u;
@@ -669,7 +669,7 @@ struct Session {
     std::unique_ptr<av2::Temporal> temporal;
     const unsigned tfProfile=[](){
         char v[2]{};
-        return GetEnvironmentVariableA("VKCF_AV2_TF_PROFILE",v,2)==1&&v[0]>='1'&&v[0]<='3'?unsigned(v[0]-'0'):0u;
+        return GetEnvironmentVariableA("VKCF_AV2_TF_PROFILE",v,2)==1&&v[0]>='1'&&v[0]<='4'?unsigned(v[0]-'0'):0u;
     }();
     const bool tfVerify=[](){
         char v[2]{};
@@ -2815,7 +2815,9 @@ int vkcf_budget_picture(void* opaque,uint64_t poc,uint32_t word,unsigned layer,u
         else if(s->budgetMode==17)boost=rank*3+(demand>=64);
         else if(s->budgetMode>=19&&((word>>3)&7u)<=4u){
             boost=rank*3;
-            if(s->budgetMode>=21&&demand>=64)boost+=s->budgetMode==23?3:1;
+            if(s->budgetMode>=25&&((word>>9)&7u)==2u)
+                boost=rank*(s->budgetMode==25?2u:1u);
+            else if(s->budgetMode>=21&&demand>=64)boost+=s->budgetMode>=23?3:1;
         }
         if(!layer)boost=s->budgetMode==17?boost:boost/2;
         boost=std::min(boost,headroom+delta);

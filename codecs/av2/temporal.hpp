@@ -76,6 +76,7 @@ struct Temporal {
                         int range=fine?24:32,scale=32;
                         switch(profile){
                         case 1:range=14;scale=16;break;
+                        case 4:range=10;scale=8;break;
                         case 2:range=40;scale=64;break;
                         case 3:{
                             const int horizontal=read(0,c,i+1,j)-read(0,c,i-1,j);

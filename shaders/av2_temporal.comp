@@ -45,6 +45,7 @@ int filtered(ivec2 xy,uint c){
     // single noisy centre sample should not be mistaken for an edge.
     int range=p.fine!=0?24:32,scale=32;
     if(p.profile==1u){range=14;scale=16;}
+    if(p.profile==4u){range=10;scale=8;}
     if(p.profile==2u){range=40;scale=64;}
     if(p.profile==3u){
         int l=pixel(0,indexAt(xy-ivec2(1,0),c)),r=pixel(0,indexAt(xy+ivec2(1,0),c));

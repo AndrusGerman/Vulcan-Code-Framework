@@ -198,7 +198,7 @@ if($runMode -match '^(.+)-rows([2-8])$'){
     $runMode=$Matches[1]
     if([int]$gpu.tip_rows.workers -ne [int]$Matches[2] -or $gpu.tip_rows.audit){throw 'Mismatched TIP workers'}
 }
-if($runMode -match '^(.+)-budget([13579]|1[13579]|2[13])$'){
+if($runMode -match '^(.+)-budget([13579]|1[13579]|2[13579])$'){
     $runMode=$Matches[1]
     if([int]$gpu.budget_gpu.mode -ne [int]$Matches[2]){throw 'Mismatched rate budget'}
 }

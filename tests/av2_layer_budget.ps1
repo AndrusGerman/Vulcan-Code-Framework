@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 Assert-Av2LayerBudget @{} 0
 $bad=0
 # At 85% confidence and 3% unstable cells, load=3 and tier=3.
-foreach($mode in 7,8,9,11,13,14,15,17,19,21,23){
+foreach($mode in 7,8,9,11,13,14,15,17,19,21,23,25,27,29){
     $q=switch($mode){
         7 {1,4,5,3}
         8 {0,2,3,6}
@@ -17,6 +17,9 @@ foreach($mode in 7,8,9,11,13,14,15,17,19,21,23){
         19 {3,4,5,3}
         21 {3,4,5,1}
         23 {3,4,5,0}
+        25 {3,4,5,2}
+        27 {3,4,5,2}
+        29 {3,4,5,2}
     }
     $busy=if($mode -ge 19){1}else{3}
     $word=0xa8000000L+$busy*524288+85*4096+$q[0]+8*$q[1]+64*$q[2]+512*$q[3]
@@ -44,6 +47,9 @@ foreach($mode in 7,8,9,11,13,14,15,17,19,21,23){
                     19 {3,6,3,0,0,0}
                     21 {3,7,4,1,0,0}
                     23 {3,9,6,3,0,0}
+                    25 {3,4,2,0,0,0}
+                    27 {1,2,1,0,0,0}
+                    29 {1,2,1,0,0,0}
                 }
                 $t.allocation[$i].boost=$v[$i]
                 $p.reference_votes.boost+=$v[$i]

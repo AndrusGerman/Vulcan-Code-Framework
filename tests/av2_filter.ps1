@@ -3,12 +3,12 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../benchmarks/av2-review.ps1"
 $base='dual-flujo-local3-rank17-contest5-angle1-key3-stop13-warp0'
 Assert-Av2TemporalProfile @{} 0
-foreach($bad in "$base-root27-tf4","$base-root27-tf1-tf2","$base-root28-tf1","cpu-tf2","$base-tf0"){
+foreach($bad in "$base-root27-tf5","$base-root27-tf1-tf2","$base-root28-tf1","cpu-tf2","$base-tf0"){
     try{Get-Av2BranchMode $bad|Out-Null}catch{continue}
     throw "Invalid selector $bad"
 }
 $count=0
-foreach($filter in 1..3){
+foreach($filter in 1..4){
     $branch=Get-Av2BranchMode "$base-root27-tf$filter"
     if($branch.filter -ne $filter -or $branch.base -ne $base -or $branch.root -ne 27){throw 'Temporal suffix'}
     foreach($live in $false,$true){

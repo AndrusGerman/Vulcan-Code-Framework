@@ -44,7 +44,9 @@ struct OpenMe {
         return bins;
     }
     static unsigned layerBudget(unsigned mode,unsigned confidence,unsigned busy){
-        const bool shift=mode==21||mode==23,full=mode==23;
+        const unsigned policy=mode;
+        const bool adjust=mode==25||mode==27||mode==29;
+        const bool shift=mode==21||mode==23||adjust,full=mode==23||adjust;
         if(mode==19||shift)mode=9;
         if(mode==14)mode=8;
         if(mode==13||mode==15||mode==17)mode=9;
@@ -60,11 +62,15 @@ struct OpenMe {
             late=std::min(7u,mid+1);
             last=2+load/2;
             if(shift){
-                if(load<3)last=full?0:1;
+                if(load<3){
+                    last=full?0:1;
+                    if(adjust&&load==0)mid=policy==25?3:4;
+                    if(adjust&&load)last=2;
+                }
                 else{
                     early=std::min(7u,early+2);
                     mid=late=7;
-                    last+=2;
+                    if(policy!=29)last+=2;
                 }
             }
         }

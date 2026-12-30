@@ -470,7 +470,7 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
 }
 function Get-Av2BranchMode([string]$Mode){
     $filter=0
-    if($Mode -match '^(dual-flujo-.+-root(?:[13579]|[12][13579]|3[135]))-tf([123])$'){
+    if($Mode -match '^(dual-flujo-.+-root(?:[13579]|[12][13579]|3[135]))-tf([1234])$'){
         $filter=[int]$Matches[2]
         $Mode=$Matches[1]
     }
@@ -849,7 +849,7 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
-function Assert-Av2TemporalProfile($Profile,[ValidateRange(0,3)][int]$Mode,[switch]$Live){
+function Assert-Av2TemporalProfile($Profile,[ValidateRange(0,4)][int]$Mode,[switch]$Live){
     $f=$Profile.tf_gpu
     if([int]$f.profile -ne $Mode -or [bool]$f.verify_live -ne [bool]$Live -or $f.differences){
         throw 'Unexpected temporal filtering policy'
@@ -896,7 +896,7 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         if($t.allocation){throw 'Unexpected adaptive picture budgets'}
         return
     }
-    if($Mode -notin 7,8,9,11,13,14,15,17,19,21,23 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
+    if($Mode -notin 7,8,9,11,13,14,15,17,19,21,23,25,27,29 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
        $b.maps -ne $Profile.open_me.frames -or $b.differences -or !$b.changed -or !$b.eligible){
         throw 'Incomplete picture budget map'
     }
@@ -936,12 +936,17 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         if($Mode -in 8,14){$q=@(0,[Math]::Max(0,$tier-1),$tier,(2*$tier))}
         else{
             $pressure=if($Mode -eq 11){2*$tier}else{[Math]::Min(7,[int]((($busy+1) -shr 1)+[Math]::Floor((100-$confidence)/14)))}
-            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -in 9,13,15,17,19,21,23))
-            $q=@((($pressure -shr 1)+2*[int]($Mode -in 9,13,15,17,19,21,23)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
+            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -in 9,13,15,17,19,21,23,25,27,29))
+            $q=@((($pressure -shr 1)+2*[int]($Mode -in 9,13,15,17,19,21,23,25,27,29)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
         }
-        if($Mode -in 21,23){
+        if($Mode -in 21,23,25,27,29){
             if($pressure -lt 3){$q[3]=[int]($Mode -eq 21)}
             else{$q=@(($q[0]+2),7,7,($q[3]+2))}
+            if($Mode -ge 25){
+                if(!$pressure){$q[1]=4-[int]($Mode -eq 25)}
+                elseif($pressure -le 2){$q[3]=2}
+                elseif($Mode -eq 29){$q[3]-=2}
+            }
         }
         foreach($i in 0..3){if((($a.word -shr (3*$i)) -band 7) -ne $q[$i]){throw 'Wrong Vulkan layer offset'}}
         $delta=0
@@ -969,6 +974,11 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
                 19 {if($pressure -le 2){3*$rank}else{0}}
                 21 {if($pressure -le 2){3*$rank+[int]($a.demand -ge 64)}else{0}}
                 23 {if($pressure -le 2){3*$rank+3*[int]($a.demand -ge 64)}else{0}}
+                {$_ -in 25,27,29} {
+                    if(!$pressure){3*$rank+3*[int]($a.demand -ge 64)}
+                    elseif($pressure -le 2){(1+[int]($Mode -eq 25))*$rank}
+                    else{0}
+                }
             }
             if(!$a.layer -and $Mode -ne 17){$boost=$boost -shr 1}
             $boost=[Math]::Min([long]$boost,[long]$a.headroom+$delta)

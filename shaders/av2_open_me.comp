@@ -1015,12 +1015,18 @@ void budget(){
                 // more on smooth pictures, less on expensive motion.
                 if(p.txMode>=21u){
                     if(pressure<=2u){
-                        last=p.txMode==23u?0u:1u;
+                        last=p.txMode>=23u?0u:1u;
+                        if(p.txMode>=25u){
+                            // Keep the mid field <= 4: the consumer uses
+                            // it to recognize the low-activity band.
+                            if(pressure==0u)mid=p.txMode==25u?3u:4u;
+                            else last=2u;
+                        }
                     }else{
                         early=min(7u,early+2u);
                         mid=min(7u,mid+2u);
                         late=7u;
-                        last=min(7u,last+2u);
+                        if(p.txMode!=29u)last=min(7u,last+2u);
                     }
                 }
             }

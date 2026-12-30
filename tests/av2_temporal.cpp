@@ -52,6 +52,6 @@ static bool exercise(int mode,unsigned profile=0) {
 }
 int main(){
     if(!exercise(15))return 1;
-    for(unsigned p=0;p<=3;p++)if(!exercise(30,p))return 2+int(p);
+    for(unsigned p=0;p<=4;p++)if(!exercise(30,p))return 2+int(p);
     return 0;
 }

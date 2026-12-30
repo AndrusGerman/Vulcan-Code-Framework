@@ -2851,3 +2851,32 @@ Después de verificar los hashes, AVM decodificó 1.200 imágenes sin errores y 
 En tf1 se recuperaron 0,072 puntos VMAF por 4.547 bytes adicionales respecto al control híbrido. Para las 129 imágenes de actividad cero, la pérdida media bajó de 1,008 a 0,922. El dispositivo registró una media global del 8,23 %, pico del 63 % y 870 MiB máximos. No se puede atribuir toda la ocupación al proceso. El tiempo de GPU sumó 4,83 s en 6.321 envíos. El filtro temporal consumió 265 ms de GPU. Al cambiar el filtrado también cambió la selección posterior de referencias. Hubo 65 en el control, 63 con tf1 y 67 con tf2 y tf3.
 
 La velocidad y la calidad de tf1 superaron los umbrales exploratorios. Para que pase el tamaño hay que recortar 45.124 bytes sin perder otros 0,049 puntos VMAF. Las 44 imágenes con actividad 1–2 acumularon 77.525 bytes más que CPU con pérdida media de 0,359. Son el primer grupo en el que conviene reducir el refuerzo de calidad. El tiempo de tf3 se debe repetir antes de extraer conclusiones. En esta ronda se hizo un push de Git durante la ejecución y varió la carga global del dispositivo.
+
+## 3.41 · Redistribución del presupuesto por actividad
+
+Se mantienen los valores por defecto. Con tip1 y root27 se añaden tres modos de prueba derivados de budget23. El shader calcula la actividad con la confianza de predicción y la proporción de celdas inestables. El consumidor aplica los votos de reutilización acumulados para cada referencia.
+
+- Actividad 0. En la capa temporal 3 se incrementa el índice de cuantización en 3 con budget25 y en 4 con budget27 y budget29. Se conserva el refuerzo de las referencias.
+- Actividad 1–2. Para las imágenes sin uso posterior como referencia, el incremento es 2. El refuerzo de las referencias pasa a dos veces el rango de demanda con budget25 y una vez con budget27 y budget29. Se conserva la reducción a la mitad en la capa base.
+- Actividad 3–7. Budget29 reduce en dos unidades el incremento para las imágenes sin uso posterior como referencia, con la intención de recuperar detalle en movimiento.
+
+El perfil temporal tf4 usa umbral 10 y escala 8. Los verificadores de C++, las pruebas del shader y la revisión de resultados en PowerShell incluyen los nuevos modos. Se rechazaron 350 casos alterados de presupuesto y 96 de filtro.
+
+### Diagnóstico en tiphd96
+
+Una ronda de 96 imágenes HDR10 a 1920×1088 por perfil. Preset 5, CRF 132, LP 0 y API de fotogramas. Las velocidades incluyen arranque y vaciado. Esta prueba corta permite descartar perfiles y no acredita rendimiento sostenido en 4K.
+
+| Ruta | Segundos | Velocidad | Bytes | Diferencia | VMAF | Pérdida |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 21,762 | 1,000× | 483.162 | — | 90,204 | — |
+| budget23 tf1 | 12,264 | 1,775× | 484.936 | +0,37 % | 86,527 | 3,676 |
+| budget25 tf1 | 11,860 | 1,835× | 476.996 | −1,28 % | 86,235 | 3,968 |
+| budget27 tf1 | 12,226 | 1,780× | 474.140 | −1,87 % | 86,158 | 4,045 |
+| budget29 tf1 | 10,734 | 2,027× | 478.602 | −0,94 % | 86,349 | 3,855 |
+| budget29 tf4 | 11,644 | 1,869× | 479.868 | −0,68 % | 86,414 | 3,789 |
+
+Con tf1, pasar de budget23 a budget27 ahorró 10.640 bytes en las 25 imágenes de actividad 1–2. En ese grupo la pérdida media aumentó de 2,503 a 3,469 puntos VMAF. Al pasar de budget27 a budget29 se recuperaron 0,326 puntos en las 31 imágenes de actividad 6–7 por 1.960 bytes. Ninguna variante alcanzó el objetivo de calidad en este fragmento.
+
+AVM verificó las 576 imágenes con 10 bits, rango limitado, CICP 9/16/9 y MDCV conservado. La sonda independiente de budget29 tf4 en la RTX 5070 Laptop completó 1.510 envíos, con un máximo de 3,57 ms de GPU por lote. Las 95 comprobaciones del mapa de presupuesto y 2.322.000 comprobaciones del filtro temporal coincidieron con C++. El archivo de la sonda reprodujo el SHA-256 de la medición sin verificación en vivo, 4D07780108698D28382B5A7F7E7848DF6401C89E89AEF8016403722E4A1BE8B7.
+
+El intento inicial de scene240 se detuvo antes de codificar. Después de 155 s había 7.221 MiB de RAM libre frente a los 9.300 MiB requeridos por el banco. Queda pendiente la validación 4K.

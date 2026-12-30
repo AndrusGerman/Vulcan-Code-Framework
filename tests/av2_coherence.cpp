@@ -295,7 +295,7 @@ int main(){
             if(!std::equal(out.begin(),out.end()-1,baseline.begin()))return 114;
             std::printf("Layer budget mode %u checked %u cells\n",policy,tc);
         }
-        for(unsigned policy:{13u,14u,15u,17u,19u,21u,23u}){
+        for(unsigned policy:{13u,14u,15u,17u,19u,21u,23u,25u,27u,29u}){
             txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
                 false,true,true,10,3,policy,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true);
             const auto expected=OpenMe::referenceVotes(tm,out.data(),(tw+15)/16);
