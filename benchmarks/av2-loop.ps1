@@ -73,6 +73,7 @@ for($round=0;$round -lt $Rounds;$round++){
         $priorPhase=$env:VKCF_AV2_PHASE
         $priorMargin=$env:VKCF_AV2_MARGIN
         $priorScout=$env:VKCF_AV2_SCOUT
+        $priorTF=$env:VKCF_AV2_TF_PROFILE
         $priorRoot=$env:VKCF_AV2_ROOT
         $priorRay=$env:VKCF_AV2_RAY
         $priorOrigin=$env:VKCF_AV2_ORIGIN
@@ -292,6 +293,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_SCOUT="$scout"
             $env:VKCF_AV2_ORIGIN="$origin"
             $env:VKCF_AV2_RAY="$ray"
+            $env:VKCF_AV2_TF_PROFILE="$($branch.filter)"
             $env:VKCF_AV2_ROOT="$rootMode"
             $env:VKCF_AV2_QUOTA="$quota"
             $env:VKCF_AV2_FAN="$fan"
@@ -394,6 +396,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $env:VKCF_AV2_SCOUT=$priorScout
             $env:VKCF_AV2_ORIGIN=$priorOrigin
             $env:VKCF_AV2_RAY=$priorRay
+            $env:VKCF_AV2_TF_PROFILE=$priorTF
             $env:VKCF_AV2_ROOT=$priorRoot
             $env:VKCF_AV2_QUOTA=$priorQuota
             $env:VKCF_AV2_FAN=$priorFan
@@ -527,6 +530,7 @@ for($round=0;$round -lt $Rounds;$round++){
         Assert-Av2Scout $p $scout
         Assert-Av2Origin $p $origin
         Assert-Av2Ray $p $ray
+        Assert-Av2TemporalProfile $p $branch.filter
         Assert-Av2Seed $p $rootMode -Spatial
         Assert-Av2Phase $p $phase
         Assert-Av2Fan $p $fan
@@ -938,7 +942,7 @@ for($round=0;$round -lt $Rounds;$round++){
             jointMode=[int]$joint.mode;jointCalls=[int]$joint.compute.calls;jointMs=$joint.compute.ms;jointPairs=$joint.pairs;jointBlocks=$joint.blocks;
             jointWide=$joint.wide.calls;jointWideMs=$joint.wide.ms;cdefFinishMs=$p.filters.cdef_finish.ms;
             pd0_ms=$p.pd0.ms;pd1_ms=$p.pd1.ms;motion_ms=$p.stages.motion.ms;temporal_ms=$p.stages.temporal_filter.ms;
-            tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
+            tf_profile=[int]$branch.filter;tf_frames=$p.tf_gpu.calls;tf_references=$p.tf_gpu.references;tf_ms=$p.tf_gpu.ms;tf_fractional=$p.tf_gpu.half_pel_vectors;
             gdf_units=$p.gdf.units;gdf_pixels=$p.gdf.pixels;
             gdfPlanes=$planeMode;gdfPlaneBytes=$p.gdf_planes.uploaded_bytes;gdfPlaneUnits=$p.gdf_planes.units
             gdfReuse=[int]$reused.mode;applyCalls=$reused.compute.calls;applyPixels=$reused.pixels;

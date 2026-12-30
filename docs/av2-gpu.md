@@ -2814,3 +2814,40 @@ Se verificaron las huellas de los cinco archivos. AVM decodificó las 1.200 imá
 Con budget23, tip1 conservó 122 de 199 oportunidades frente a 74 con tip3. Se recuperaron 0,050 puntos VMAF y se ahorraron 7.900 bytes por 0,291 s adicionales. En las 129 imágenes de menor actividad, el uso de TIP aumentó de 17 a 53, el exceso en el registro de tasa bajó de 98.698 a 90.097 bytes y la pérdida media pasó de 1,075 a 1,008. Con budget9, tip1 conservó 45 oportunidades adicionales y costó 8,142 s más. Son mediciones exploratorias. El dispositivo registró una media global del 6,24 %, un pico del 48 % y 548 MiB máximos en tip1 budget23. El tiempo de GPU de sus 6.368 envíos sumó 5,37 s.
 
 La ruta tip1 budget23 requiere ahorrar al menos 40.577 bytes y recuperar más de 0,02294 puntos de VMAF en esta muestra. El siguiente experimento debe distinguir las referencias que sostienen secuencias estables de las que solo reciben votos aislados. Las 44 imágenes con actividad 1–2 acumularon 78.020 bytes adicionales para una pérdida media de 0,425. En las 42 imágenes de actividad 6–7 se ahorraron 39.267 bytes con pérdida de 1,513. La redistribución debe considerar esa diferencia y el coste de las referencias usadas por ambos grupos.
+
+## 3.40 · Filtro temporal de 10 bits según el contraste local
+
+El shader conserva la búsqueda a medio píxel de luma, el desplazamiento a cuarto de píxel de croma y el límite de cuatro referencias. A partir de la diferencia absoluta entre la predicción y el píxel central, el filtro reduce linealmente el peso hasta anularlo al alcanzar el umbral. El control usa 24 como umbral y 32 como escala de peso. El multiplicador se divide por 32 antes de combinar la predicción con el centro de peso 64. Se usa aritmética entera y una única división para el peso.
+
+| Sufijo | Umbral | Escala |
+| --- | ---: | ---: |
+| Sin sufijo | 24 | 32 |
+| tf1 | 14 | 16 |
+| tf2 | 40 | 64 |
+| tf3 | 40 − G | 64 − ⌊3G/2⌋ |
+
+G es la suma de las diferencias absolutas izquierda–derecha y arriba–abajo del plano actual, limitada a 32. Los cuatro vecinos se sujetan a los bordes. La medida excluye el píxel central. Las tres variantes reutilizan los envíos y los planos ya residentes.
+
+El banco admite los sufijos -tf1, -tf2 y -tf3 tras un selector de particiones activo de dual-flujo. Se verifica el perfil en los resultados y en la calibración de tasa. VKCF_AV2_TF_PROFILE se configura por sesión y se restaura después de cada trabajo. VKCF_AV2_TF_VERIFY=1 contrasta los resultados del shader con C++ antes de entregarlos a SVT. Ese cálculo adicional queda excluido de la medición de velocidad.
+
+### Comprobaciones
+
+SwiftShader y las capas de validación de sincronización comprobaron todas las muestras y todos los vectores de las imágenes sintéticas de 120×76, con una a cuatro referencias, con y sin croma, filas con relleno y teselas parciales. Los ensayos rechazaron 72 perfiles de medición inconsistentes. La sonda probe340-tf1 en la RTX 5070 Laptop verificó 10.288.782 muestras y vectores de 21 imágenes filtradas, incluyendo los bordes y una selección de teselas interiores. Hubo cero discrepancias y el SHA-256 del vídeo coincidió con el de la ejecución de velocidad. El lote de GPU más largo de la auditoría duró 19,61 ms.
+
+### Resultados de una ronda en scene240
+
+240 imágenes 4K HDR10. CPU SIMD y los perfiles híbridos usaron preset 5, CRF 132, LP 0 y API de fotogramas, con arranque y vaciado incluidos. Los híbridos usaron tip1, budget23 y root27. VMAF tras mapeo tonal a SDR 1080p y PSNR en 4K. Los controles reprodujeron por SHA-256 los archivos de 3.39.
+
+| Ruta | Segundos | Velocidad | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 165,563 | 1,000× | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| Control híbrido | 80,875 | 2,047× | 1.931.872 | 7,25 % | 95,512 | 1,023 | 52,699 dB |
+| tf1 | 79,916 | 2,072× | 1.936.419 | 7,51 % | 95,584 | 0,951 | 52,732 dB |
+| tf2 | 81,780 | 2,024× | 1.947.545 | 8,12 % | 95,364 | 1,170 | 52,592 dB |
+| tf3 | 73,555 | 2,251× | 1.944.386 | 7,95 % | 95,462 | 1,072 | 52,632 dB |
+
+Después de verificar los hashes, AVM decodificó 1.200 imágenes sin errores y confirmó los 10 bits, el rango limitado, CICP 9/16/9 y los metadatos MDCV esperados en los cinco archivos.
+
+En tf1 se recuperaron 0,072 puntos VMAF por 4.547 bytes adicionales respecto al control híbrido. Para las 129 imágenes de actividad cero, la pérdida media bajó de 1,008 a 0,922. El dispositivo registró una media global del 8,23 %, pico del 63 % y 870 MiB máximos. No se puede atribuir toda la ocupación al proceso. El tiempo de GPU sumó 4,83 s en 6.321 envíos. El filtro temporal consumió 265 ms de GPU. Al cambiar el filtrado también cambió la selección posterior de referencias. Hubo 65 en el control, 63 con tf1 y 67 con tf2 y tf3.
+
+La velocidad y la calidad de tf1 superaron los umbrales exploratorios. Para que pase el tamaño hay que recortar 45.124 bytes sin perder otros 0,049 puntos VMAF. Las 44 imágenes con actividad 1–2 acumularon 77.525 bytes más que CPU con pérdida media de 0,359. Son el primer grupo en el que conviene reducir el refuerzo de calidad. El tiempo de tf3 se debe repetir antes de extraer conclusiones. En esta ronda se hizo un push de Git durante la ejecución y varió la carga global del dispositivo.

@@ -9,7 +9,9 @@
 
 // Exercise both shader paths through SVT's split-plane interface. The audit
 // compares every sample and vector here, including the partial edge tiles.
-static bool exercise(int mode) {
+static bool exercise(int mode,unsigned profile=0) {
+    const char env[]={char('0'+profile),0};
+    SetEnvironmentVariableA("VKCF_AV2_TF_PROFILE",env);
     constexpr unsigned w=120,h=76,tiles=((w+15)/16)*((h+15)/16);
     std::string file="tf-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(mode)+".json";
     void* session=vkcf_me_open(mode,file.c_str());
@@ -45,7 +47,11 @@ static bool exercise(int mode) {
     {std::ifstream in(file);in>>j;}
     std::filesystem::remove(file);
     const auto& tf=j.at("tf_gpu");
-    return ok && tf.at("calls")==4 && tf.at("references")==10 && tf.at("checked")==checks &&
+    return ok && tf.at("profile")==profile && tf.at("calls")==4 && tf.at("references")==10 && tf.at("checked")==checks &&
            tf.at("differences")==0 && x==0 && y==0;
 }
-int main(){return exercise(15)&&exercise(30)?0:1;}
+int main(){
+    if(!exercise(15))return 1;
+    for(unsigned p=0;p<=3;p++)if(!exercise(30,p))return 2+int(p);
+    return 0;
+}

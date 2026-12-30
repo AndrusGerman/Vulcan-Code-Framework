@@ -64,6 +64,8 @@ $quota=$branch.quota
 $margin=$branch.margin
 $scout=$branch.scout
 $rootMode=$branch.root
+Assert-Av2TemporalProfile $gpu $branch.filter
+Assert-Av2TipPack $gpu
 if($rootMode -in 2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36){throw 'Root audit is diagnostic only'}
 $ray=$branch.ray
 if($ray -in 2,4,6){throw 'Ray audit is diagnostic only'}
@@ -228,6 +230,9 @@ $settings=[ordered]@{
     VKCF_AV2_ORIGIN=$origin
     VKCF_AV2_RAY=$ray
     VKCF_AV2_ROOT=$rootMode
+    VKCF_AV2_TF_PROFILE=$branch.filter
+    VKCF_AV2_TF_VERIFY=0
+    VKCF_AV2_TIP_PACK=[int]$gpu.tip_pack.mode
     VKCF_AV2_PHASE=$phase
     VKCF_AV2_FAN=$fan
     VKCF_AV2_INTRA_GATE=$intraGate
@@ -305,6 +310,9 @@ foreach($crf in ($Crfs|Sort-Object -Unique)){
     Assert-Av2Origin $p $origin
     Assert-Av2Ray $p $ray
     Assert-Av2Seed $p $rootMode -Spatial
+    Assert-Av2TemporalProfile $p $branch.filter
+    Assert-Av2TipPack $p
+    if([int]$p.tip_pack.mode -ne [int]$gpu.tip_pack.mode){throw 'Different TIP packing policy'}
     Assert-Av2Phase $p $phase
     Assert-Av2Fan $p $fan
     Assert-Av2IntraGate $p $intraGate

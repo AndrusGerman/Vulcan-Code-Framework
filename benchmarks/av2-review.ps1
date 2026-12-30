@@ -469,7 +469,13 @@ function Assert-Av2WarpCounts($r,[bool]$Audit,[switch]$Extra){
     }
 }
 function Get-Av2BranchMode([string]$Mode){
-    $r=@{base=$Mode;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0;root=0}
+    $filter=0
+    if($Mode -match '^(dual-flujo-.+-root(?:[13579]|[12][13579]|3[135]))-tf([123])$'){
+        $filter=[int]$Matches[2]
+        $Mode=$Matches[1]
+    }
+    if($Mode -match '-tf'){throw "Invalid temporal selector $Mode"}
+    $r=@{base=$Mode;filter=$filter;intra=0;fan=0;quota=0;phase=0;margin=0;scout=0;origin=0;ray=0;root=0}
     if($Mode -match '^(.+-rank17-contest5-angle1-key3-stop13-warp0)-(intra|fan|quota|margin|phase|scout|origin|ray|root)([1-9]|1[0-9]|2[0-9]|3[0-6])$'){
         $maxMode=if($Matches[2] -eq 'root'){36}elseif($Matches[2] -in 'phase','margin'){8}else{6}
         if([int]$Matches[3] -gt $maxMode){throw "Invalid branch selector $Mode"}
@@ -843,6 +849,21 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
+function Assert-Av2TemporalProfile($Profile,[ValidateRange(0,3)][int]$Mode,[switch]$Live){
+    $f=$Profile.tf_gpu
+    if([int]$f.profile -ne $Mode -or [bool]$f.verify_live -ne [bool]$Live -or $f.differences){
+        throw 'Unexpected temporal filtering policy'
+    }
+    if(!$Mode -and !$Live){return}
+    foreach($key in 'calls','profile','checked','pixels','references','differences','chroma_frames'){
+        if(($f.$key -isnot [long] -and $f.$key -isnot [int]) -or $f.$key -lt 0){throw "Invalid temporal counter $key"}
+    }
+    if($Profile.mode -ne 71 -or !$f.calls -or !$f.pixels -or $f.references -lt $f.calls -or
+       $f.references -gt 4*$f.calls -or $f.chroma_frames -gt $f.calls -or
+       $f.verify_live -isnot [bool] -or [bool]$f.checked -ne [bool]$Live){
+        throw 'Incomplete temporal filtering coverage'
+    }
+}
 function Assert-Av2TipPack($Profile,[switch]$Audit){
     $a=$Profile.tip_pack
     if(!$a){if($Audit){throw 'Missing TIP reduction audit'};return}

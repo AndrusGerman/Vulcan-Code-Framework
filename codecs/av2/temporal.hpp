@@ -21,7 +21,7 @@ struct Temporal {
     }
     uint64_t verified=0,differences=0,fractional=0;
     // Scalar oracle directly on SVT's split planes, independent of our packing.
-    void verify(const void* buffer,const VkcfTfPic* pic,unsigned refs,int w,int h,bool chroma,bool fine){
+    void verify(const void* buffer,const VkcfTfPic* pic,unsigned refs,int w,int h,bool chroma,bool fine,unsigned profile){
         auto data=static_cast<const uint16_t*>(buffer);
         auto vectors=static_cast<const uint32_t*>(buffer)+samples(w,h)/2;
         auto read=[&](unsigned f,int c,int x,int y){
@@ -73,10 +73,22 @@ struct Temporal {
                 for(int j=y>>sub;j<(std::min(y+16,h)>>sub);j++)
                     for(int i=x>>sub;i<(std::min(x+16,w)>>sub);i++){
                         int v=read(0,c,i,j),sum=64*v,den=64;
+                        int range=fine?24:32,scale=32;
+                        switch(profile){
+                        case 1:range=14;scale=16;break;
+                        case 2:range=40;scale=64;break;
+                        case 3:{
+                            const int horizontal=read(0,c,i+1,j)-read(0,c,i-1,j);
+                            const int vertical=read(0,c,i,j+1)-read(0,c,i,j-1);
+                            int gradient=std::min(std::abs(horizontal)+std::abs(vertical),32);
+                            range=40-gradient;
+                            scale=64-gradient*3/2;
+                            break;
+                        }
+                        }
                         for(unsigned r=0;r<refs;r++){
                             int a=fine?interp(r+1,c,i,j,dx[r],dy[r]):read(r+1,c,i+(dx[r]>>sub),j+(dy[r]>>sub));
-                            int range=fine?24:32;
-                            int weight=wt[r]*std::max(0,range-std::abs(v-a))/range;
+                            int weight=std::max(0,range-std::abs(v-a))*scale*wt[r]/(32*range);
                             sum+=a*weight;den+=weight;
                         }
                         ++verified;differences+=(sum+den/2)/den!=data[base+j*(w>>sub)+i];
@@ -85,9 +97,9 @@ struct Temporal {
         }
     }
     void run(compute::Search& g,unsigned offset,const VkcfTfPic* pic,unsigned refs,unsigned width,unsigned height,
-             bool chroma,unsigned* horz,unsigned* vert,bool audit,bool fine){
+             bool chroma,unsigned* horz,unsigned* vert,bool audit,bool fine,unsigned profile=0,bool verifyLive=false){
         const unsigned size=samples(width,height),nx=(width+15)/16,ny=(height+15)/16;
-        struct {uint32_t base,w,h,size,refs,chroma,stage,fine;} pc{offset/4,width,height,size,refs,chroma,0,fine};
+        struct {uint32_t base,w,h,size,refs,chroma,stage,fine,policy;} pc{offset/4,width,height,size,refs,chroma,0,fine,profile};
         for(unsigned i=0;i<=refs;i++){
             auto base=static_cast<uint8_t*>(g.input.ptr)+offset+i*(size/16*20);
             unsigned start=0;
@@ -117,7 +129,10 @@ struct Temporal {
         cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
         cmd.dispatch(nx,ny,1);
         g.finish();
-        if(audit){verify(g.output.ptr,pic,refs,width,height,chroma,fine);return;}
+        if(audit||verifyLive){
+            verify(g.output.ptr,pic,refs,width,height,chroma,fine,profile);
+            if(audit||differences)return;
+        }
         auto data=static_cast<const uint16_t*>(g.output.ptr);
         for(unsigned c=0;c<(chroma?3u:1u);c++){
             unsigned w=width>>unsigned(c!=0),h=height>>unsigned(c!=0);

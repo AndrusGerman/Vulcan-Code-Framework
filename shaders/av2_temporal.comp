@@ -5,7 +5,7 @@ layout(local_size_x=64) in;
 layout(set=0,binding=0,std430) readonly buffer Src {uint src[];};
 layout(set=0,binding=1,std430) buffer Result {uint result[];};
 layout(push_constant) uniform Params {
-    uint base,width,height,samples,refs,chroma,stage,fine;
+    uint base,width,height,samples,refs,chroma,stage,fine,profile;
 } p;
 shared uint scores[64];
 shared int block[64];
@@ -41,13 +41,24 @@ int interpolate(uint frame,ivec2 xy,ivec2 shift,uint c){
 }
 int filtered(ivec2 xy,uint c){
     int v=pixel(0,indexAt(xy,c)),acc=64*v,den=64;
+    // 10-bit contrast from opposite taps (excluding the centre). A
+    // single noisy centre sample should not be mistaken for an edge.
+    int range=p.fine!=0?24:32,scale=32;
+    if(p.profile==1u){range=14;scale=16;}
+    if(p.profile==2u){range=40;scale=64;}
+    if(p.profile==3u){
+        int l=pixel(0,indexAt(xy-ivec2(1,0),c)),r=pixel(0,indexAt(xy+ivec2(1,0),c));
+        int t=pixel(0,indexAt(xy-ivec2(0,1),c)),b=pixel(0,indexAt(xy+ivec2(0,1),c));
+        int edge=min(32,abs(l-r)+abs(t-b));
+        range=40-edge;
+        scale=64-(edge*3)/2;
+    }
     for(uint f=0;f<p.refs;f++){
         if(wt[f]==0)continue;
         int pred=p.fine!=0?interpolate(f+1,xy,mv[f],c):
             pixel(f+1,indexAt(xy+(mv[f]>>int(min(1u,c))),c));
         int diff=abs(pred-v);
-        int range=p.fine!=0?24:32;
-        int weight=wt[f]*max(0,range-diff)/range;
+        int weight=wt[f]*scale*max(0,range-diff)/(range*32);
         acc+=weight*pred;den+=weight;
     }
     return (acc+den/2)/den;

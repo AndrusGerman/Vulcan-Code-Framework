@@ -667,6 +667,14 @@ struct Session {
     }();
     Counter cdefBlocks{0},cdefUsed{0},cdefErrors{0};
     std::unique_ptr<av2::Temporal> temporal;
+    const unsigned tfProfile=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_TF_PROFILE",v,2)==1&&v[0]>='1'&&v[0]<='3'?unsigned(v[0]-'0'):0u;
+    }();
+    const bool tfVerify=[](){
+        char v[2]{};
+        return GetEnvironmentVariableA("VKCF_AV2_TF_VERIFY",v,2)==1&&v[0]=='1';
+    }();
     Counter tfRefs{0},tfPixels{0},tfChroma{0};
     scheduler::Batch<compute::Region,compute::Search::capacity> batch;
     static int fieldRoute(int m){
@@ -1168,6 +1176,8 @@ struct Session {
         }
         if(temporal){
             j["tf_gpu"]=tfExec.dump();
+            j["tf_gpu"]["profile"]=mode>=28?tfProfile:0u;
+            j["tf_gpu"]["verify_live"]=tfVerify;
             j["tf_gpu"]["references"]=tfRefs.load();
             j["tf_gpu"]["pixels"]=tfPixels.load();
             j["tf_gpu"]["chroma_frames"]=tfChroma.load();
@@ -2859,9 +2869,10 @@ int vkcf_av2_temporal(void* opaque,const VkcfTfPic* pic,unsigned refs,unsigned w
         auto& g=s->field->engine;
         if(!s->temporal)s->temporal=std::make_unique<av2::Temporal>(g);
         auto before=s->temporal->verified,diff=s->temporal->differences;
-        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert,s->auditFilter(),s->mode>=28);
+        s->temporal->run(g,2*s->field->plane,pic,refs,w,h,chroma!=0,horz,vert,s->auditFilter(),s->mode>=28,s->mode>=28?s->tfProfile:0u,s->tfVerify);
         s->checks+=s->temporal->verified-before;s->errors+=s->temporal->differences-diff;
         s->tfExec.add(t);s->tfRefs+=refs;s->tfPixels+=uint64_t(w)*h;s->tfChroma+=chroma!=0;
+        if(s->temporal->differences!=diff){s->failed(__func__,__LINE__);return 0;}
         return s->auditFilter()?0:1;
     }catch(...){s->failed(__func__,__LINE__);return 0;}
 }

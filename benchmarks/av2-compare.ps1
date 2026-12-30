@@ -153,6 +153,11 @@ $cases=foreach($directory in $Directories){
         $ray=$branch.ray
         if(($null -ne $row.ray -and $row.ray -notmatch '^[0-6]$') -or [int]$row.ray -ne $ray){throw "Bad ray metadata $base"}
         Assert-Av2Ray $p $ray
+        Assert-Av2TemporalProfile $p $branch.filter
+        if([int]$row.tf_profile -ne $branch.filter -or ($branch.filter -and (
+           [int]$row.tf_frames -ne $p.tf_gpu.calls -or [int]$row.tf_references -ne $p.tf_gpu.references))){
+            throw "Invalid temporal filter metadata $base"
+        }
         $rootMode=$branch.root
         if(($null -ne $row.rootMode -and $row.rootMode -notmatch '^(?:[0-9]|1[0-9]|2[0-9]|3[0-6])$') -or [int]$row.rootMode -ne $rootMode){throw "Bad root metadata $base"}
         Assert-Av2Seed $p $rootMode -Spatial

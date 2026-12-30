@@ -16,7 +16,10 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateRange(0,6)][int]$Ray=0,
       [switch]$AuditTipPack,
       [ValidateRange(0,36)][int]$RootMode=0,
-      [ValidateSet(1,8,14)][int]$BudgetMode=1,
+      [ValidateSet(1,8,9,14,23)][int]$BudgetMode=1,
+      [ValidateRange(0,3)][int]$TfProfile=0,
+      [ValidateSet(1,3)][int]$TipMode=3,
+      [switch]$VerifyTemporal,
       [ValidateRange(0,8)][int]$Phase=0,
       [ValidateRange(0,6)][int]$Fan=0,
       [ValidateRange(0,6)][int]$IntraGate=0,
@@ -73,7 +76,9 @@ $settings=@{
     VKCF_AV2_RANK="$Rank"
     VKCF_AV2_CONTEST="$Policy"
     VKCF_AV2_LOCAL='3'
-    VKCF_AV2_TIP='3'
+    VKCF_AV2_TIP="$TipMode"
+    VKCF_AV2_TF_PROFILE="$TfProfile"
+    VKCF_AV2_TF_VERIFY=[int][bool]$VerifyTemporal
     VKCF_AV2_TIP_PACK=if($AuditTipPack){'2'}else{'1'}
     VKCF_AV2_RECON='1'
     VKCF_AV2_BUDGET="$BudgetMode"
@@ -132,6 +137,7 @@ try{
        [bool]$p.host_timing.frame_api -ne [bool]$FrameApi){throw 'Incomplete NVIDIA trace'}
     Assert-Av2History $p
     Assert-Av2LayerBudget $p $BudgetMode
+    Assert-Av2TemporalProfile $p $TfProfile -Live:$VerifyTemporal
     $header=Get-Content "$prefix.ivf" -AsByteStream -TotalCount 32
     Assert-Av2GdfPlanes $p $GdfPlanes ([BitConverter]::ToUInt16($header,12)) ([BitConverter]::ToUInt16($header,14))
     if($GdfPlanes -and ($p.gdf_reuse.differences -or !$p.gdf_reuse.pixels -or
