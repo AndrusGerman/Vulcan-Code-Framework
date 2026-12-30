@@ -27,6 +27,21 @@ struct MotionTable {
 
 struct OpenMe {
     static constexpr unsigned cacheSize=8, maxRefs=7;
+    static unsigned layerBudget(unsigned mode,unsigned confidence,unsigned busy){
+        if((mode!=7&&mode!=8&&mode!=9&&mode!=11)||busy>100||confidence>100)
+            throw std::invalid_argument("AV2 layered budget");
+        unsigned tier=confidence<25?0:confidence<50?1:confidence<77?2:3;
+        unsigned early=0,mid=tier?tier-1:0,late=tier,last=tier*2;
+        if(mode!=8){
+            unsigned load=std::min(7u,(busy+1)/2+(100-confidence)/14);
+            if(mode==11)load=tier*2;
+            early=load/2+(mode==9?2:0);
+            mid=std::min(7u,load+(mode==9?2:1));
+            late=std::min(7u,mid+1);
+            last=2+load/2;
+        }
+        return 0xa8000000u|(busy<<19)|(confidence<<12)|(last<<9)|(late<<6)|(mid<<3)|early;
+    }
     static unsigned inBytes(unsigned w,unsigned h){return (cacheSize+1)*w*h+Dip::matrixBytes;}
     std::unique_ptr<Dip> dip;
     static unsigned rayWords(unsigned w,unsigned h){return 2*((w+31)/32)*((h+31)/32);}
@@ -1002,6 +1017,7 @@ struct OpenMe {
                 if(rate){
                     g.cb.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
                     pc.tree=budget>=5?17u:budget>=3?14u:13u;
+                    pc.txMode=budget;
                     g.cb.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(pc),&pc);
                     g.cb.dispatch(1,1,1);
                 }

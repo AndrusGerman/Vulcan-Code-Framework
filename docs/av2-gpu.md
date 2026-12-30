@@ -2658,3 +2658,43 @@ El decodificador AVM confirmó 240 imágenes en cada una de las cinco salidas, s
 Se verificaron las huellas de CPU y de root5 en loop329, loop331, loop332, loop333 y loop334 sobre scene240. Cada ruta produjo el mismo vídeo en las cinco mediciones. El tiempo acumulado fue de 766,757 s en CPU y 375,826 s en root5, una relación de 2,0402×. Entre rondas se observaron 2,056×, 2,096×, 2,019×, 2,119× y 1,919×. Esta comparación entre versiones de una misma muestra es exploratoria. Falta cumplir simultáneamente velocidad, tamaño y calidad en todas las repeticiones sobre las dos escenas.
 
 La orientación aislada no explica la mayor parte del exceso. El siguiente experimento debería estimar cuánto aportan las referencias intermedias a la calidad de los fotogramas que dependen de ellas. En root27 las capas 1 a 4 sumaron 177.178 bytes adicionales frente a CPU, mientras la última capa perdió más calidad pese a emplear 23.426 bytes más.
+
+## 3.35 · Presupuesto de bits en Vulkan según la estabilidad del movimiento
+
+Se amplió la reducción de los votos de movimiento de 16×16 para contar regiones cuyos cuatro hijos de 8×8 se pueden predecir con poco error y apenas ganan al dividirse. El porcentaje de regiones inestables excluye los mosaicos de 64×64 incompletos. El cálculo conserva la escala previa de confianza. La GPU devuelve una palabra de 32 bits por imagen con ambos porcentajes y cuatro ajustes para las capas de referencia 1–2, 3 y 4 o superior, y las imágenes sin uso como referencia. No hay un envío adicional. La capa base queda sin ajuste. Las restricciones de CRF de una pasada, límites de índice y parámetros externos se mantienen.
+
+La medida de actividad se limita a 7 y suma la mitad del porcentaje inestable redondeada hacia arriba y la parte entera del complemento de la confianza dividido entre 14. budget7 aumenta la cuantización de referencias según ese valor. budget9 aplica mayor reducción de bits en las capas intermedias. budget11 usa dos veces el nivel de confianza anterior en lugar de esa medida. budget8 es una auditoría que calcula ambos porcentajes y mantiene los ajustes de budget1. El banco de rendimiento excluye budget8.
+
+El trazado de actividad registra el número de imagen, la capa temporal, el uso como referencia, la palabra devuelta, el margen hasta el índice máximo y el ajuste aplicado. Se cotejan esos registros con los fotogramas codificados. Para consultar las pérdidas por actividad, usar `benchmarks/av2-layer-loss.ps1 -Directory <directorio> -Mode <modo> -ByMotion`. El grupo −1 carece de estimación inter. La agrupación describe asociaciones y no mide la causalidad de una referencia individual.
+
+### Comprobaciones
+
+SwiftShader y la validación de sincronización comprobaron los cuatro modos en dos órdenes de referencias con 1.440 celdas por caso. Las pruebas de informe detectaron 72 alteraciones. En probe335-budget8 la RTX 5070 Laptop reprodujo por SHA-256 el vídeo de control margin7. Coincidieron los 238 presupuestos y los 121.380 árboles con el cálculo escalar. La máxima duración de un lote fue 23,33 ms. El modo de auditoría cambió 195 índices en 200 imágenes elegibles con un incremento acumulado de 811, igual que budget1.
+
+### Segunda escena 4K
+
+loop335-scene240, 240 imágenes 3840×2160 HDR10 por ruta, una ronda, preset 5, CRF 132, LP 0. Mismo árbol root27 en todos los híbridos. Incluye arranque y vaciado del codificador. Se mide VMAF sobre SDR 1080p tras mapeo tonal y PSNR sobre 4K. Los bytes corresponden al vídeo IVF.
+
+| Ruta | Tiempo | Mejora frente a CPU | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 159,056 s | — | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| budget1 | 74,483 s | +113,55 % | 1.977.614 | 9,79 % | 95,479 | 1,056 | 52,797 dB |
+| budget7 | 73,004 s | +117,87 % | 1.902.188 | 5,60 % | 95,345 | 1,189 | 52,644 dB |
+| budget9 | 63,772 s | +149,42 % | 1.861.767 | 3,36 % | 95,220 | 1,315 | 52,544 dB |
+| budget11 | 62,408 s | +154,87 % | 1.889.408 | 4,90 % | 95,248 | 1,287 | 52,602 dB |
+
+budget11 se quedó 1.887 bytes por debajo del tope de tamaño. Para alcanzar el objetivo de calidad hay que recuperar más de 0,2869 puntos VMAF. La actividad global media de GPU fue 6,62 %, el pico del 57 % y la memoria máxima registrada de 732 MiB. Los 6.092 envíos sumaron 3,86 s de trabajo medido en GPU. El tiempo acumulado en PD1 bajó de 122,65 s entre trabajadores con budget1 a 97,68 s con budget11. Parte del ahorro procede del cambio de cuantización y de las decisiones posteriores de CPU. Una ronda no prueba repetibilidad.
+
+AVM decodificó los 1.200 fotogramas de las cinco salidas sin errores. Las cinco conservaron los 10 bits, el rango limitado, CICP 9/16/9 y los metadatos MDCV de HDR10.
+
+### Efecto por actividad
+
+Los tres mapas nuevos coincidieron para los mismos 238 números de imagen. Se usaron las mismas agrupaciones en el control. Las cifras son pérdidas medias de VMAF por grupo. Se excluyen las dos imágenes intra.
+
+| Actividad | Imágenes | budget1 | budget7 | budget9 | budget11 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 129 | 1,419 | 1,354 | 1,482 | 1,589 |
+| 1 a 5 | 67 | 0,733 | 0,930 | 1,074 | 1,118 |
+| 6 y 7 | 42 | 0,502 | 1,149 | 1,242 | 0,686 |
+
+En el primer grupo, budget7 empleó 15.379 bytes adicionales frente al control y recuperó solo 0,065 puntos. En el último, ahorró 75.491 bytes a costa de 0,647 puntos. Conviene proteger las referencias con impacto en varias imágenes y medir el coste de mejorar sus predictores antes de aplicar más cuantización general. Ninguna variante de esta ronda supera los tres criterios.

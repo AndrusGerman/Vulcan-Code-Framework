@@ -843,6 +843,61 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
+function Assert-Av2LayerBudget($Profile,[int]$Mode){
+    $b=$Profile.budget_gpu
+    $t=$Profile.rate_trace
+    if($Mode -lt 7){
+        if($t.allocation){throw 'Unexpected adaptive picture budgets'}
+        return
+    }
+    if($Mode -notin 7,8,9,11 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
+       $b.maps -ne $Profile.open_me.frames -or $b.differences -or !$b.changed -or !$b.eligible){
+        throw 'Incomplete picture budget map'
+    }
+    if(!$t -or $t.invalid -or $t.truncated -or $t.count -ne $t.pictures.Count -or $t.allocation.Count -ne $b.maps){
+        throw 'Incomplete picture budget trace'
+    }
+    $pictures=@{}
+    foreach($item in $t.pictures){
+        $id=[string]$item.poc
+        if($pictures.ContainsKey($id)){throw 'Duplicate coded picture'}
+        $pictures[$id]=$item
+    }
+    $eligible=$changed=$sum=0
+    foreach($a in $t.allocation){
+        foreach($key in 'poc','word','layer','reference','room','delta'){
+            if(($a.$key -isnot [long] -and $a.$key -isnot [int]) -or $a.$key -lt 0){throw 'Malformed picture budget'}
+        }
+        $id=[string]$a.poc
+        $item=$pictures[$id]
+        if(!$item -or $a.layer -gt 7 -or $a.reference -gt 1 -or $a.reference -ne $item.reference -or
+           $a.layer -ne $item.layer -or !$a.room -or $a.room -gt 1024 -or $a.word -gt 0xffffffffL -or
+           ($a.word -shr 26) -ne 42){throw 'Inconsistent picture budget'}
+        $pictures.Remove($id)
+        $confidence=($a.word -shr 12) -band 127
+        $busy=($a.word -shr 19) -band 127
+        if($busy -gt 100 -or $confidence -gt 100){throw 'Invalid motion statistics'}
+        $tier=[int]($confidence -ge 25)+[int]($confidence -ge 50)+[int]($confidence -ge 77)
+        if($Mode -eq 8){$q=@(0,[Math]::Max(0,$tier-1),$tier,(2*$tier))}
+        else{
+            $pressure=if($Mode -eq 11){2*$tier}else{[Math]::Min(7,[int]((($busy+1) -shr 1)+[Math]::Floor((100-$confidence)/14)))}
+            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -eq 9))
+            $q=@((($pressure -shr 1)+2*[int]($Mode -eq 9)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
+        }
+        foreach($i in 0..3){if((($a.word -shr (3*$i)) -band 7) -ne $q[$i]){throw 'Wrong Vulkan layer offset'}}
+        $delta=0
+        if($a.layer -and ($Mode -ne 8 -or $a.layer -ge 3)){
+            $eligible++
+            $k=if(!$a.reference){3}elseif($a.layer -lt 3){0}elseif($a.layer -eq 3){1}else{2}
+            $delta=[Math]::Min([long]$a.room,[long]$q[$k])
+        }
+        if($a.delta -ne $delta){throw 'Incorrect layer rate adjustment'}
+        if($delta){$changed++;$sum+=$delta}
+    }
+    if($sum -ne $b.qindex_delta -or $eligible -ne $b.eligible -or $changed -ne $b.changed){
+        throw 'Inconsistent budget totals'
+    }
+}
 function Assert-Av2Seed($Profile,[ValidateRange(0,30)][int]$Mode,[switch]$Spatial){
     if(!$Spatial -and $Mode -gt 6){throw 'Invalid seed policy'}
     $s=if($Spatial){$Profile.root_gpu}else{$Profile.seed_gpu}

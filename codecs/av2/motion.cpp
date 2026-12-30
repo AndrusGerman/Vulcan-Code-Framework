@@ -177,6 +177,13 @@ struct Session {
         std::mutex lock;
         uint64_t count=0,invalid=0;
         FrameSize rows[4096]{};
+        struct BudgetEntry {uint64_t poc;unsigned layer,ref,word,room,delta;};
+        BudgetEntry budgets[4096]{};
+        size_t allocations=0;
+        void allocation(BudgetEntry b){
+            std::lock_guard guard(lock);
+            if(allocations<std::size(budgets))budgets[allocations++]=b;
+        }
         void record(FrameSize f){
             std::lock_guard guard(lock);
             if(f.layer>=std::size(layers)){++invalid;return;}
@@ -198,6 +205,11 @@ struct Session {
                 const auto& f=rows[i];
                 trace["pictures"].push_back({{"poc",f.poc},{"bytes",f.bytes},{"layer",f.layer},{"qindex",f.qindex},
                     {"type",f.type},{"reference",f.reference},{"shown",f.shown},{"tip",f.tip}});
+            }
+            for(size_t i=0;i<allocations;++i){
+                const auto& b=budgets[i];
+                trace["allocation"].push_back({{"poc",b.poc},{"layer",b.layer},{"reference",b.ref},
+                    {"word",b.word},{"room",b.room},{"delta",b.delta}});
             }
             return trace;
         }
@@ -364,8 +376,10 @@ struct Session {
     Profile rowTime;
     Counter rowCount{0},rowSamples{0},rowFailures{0};
     const unsigned budgetMode=[](){
-        char v[2]{};
-        if(GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,2)!=1||v[0]<'1'||v[0]>'6')return 0u;
+        char v[3]{};
+        DWORD n=GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,3);
+        if(n==2&&v[0]=='1'&&v[1]=='1')return 11u;
+        if(n!=1||v[0]<'1'||v[0]>'9')return 0u;
         return unsigned(v[0]-'0');
     }();
     Counter budgetMaps{0},budgetChecks{0},budgetErrors{0},budgetEligible{0},budgetChanged{0},budgetDelta{0};
@@ -2483,7 +2497,10 @@ void vkcf_av2_open_prepare_layer(void* opaque,const void* key,const VkcfMePlane*
                 const unsigned tier=confidence<25?0u:confidence<50?1u:confidence<77?2u:3u;
                 const unsigned q=tier+unsigned(tier&&(s->budgetMode==3||s->budgetMode==4));
                 const unsigned disposable=s->budgetMode>=5?tier:2*q;
-                const unsigned expected=0xb1000000u|(confidence<<12)|(q?((q-1)|(q<<4)|(disposable<<8)):0u);
+                const unsigned full=(w/64)*(h/64)*16;
+                const unsigned expected=s->budgetMode>=7?
+                    av2::OpenMe::layerBudget(s->budgetMode,confidence,100*(full-stable)/full):
+                    0xb1000000u|(confidence<<12)|(q?((q-1)|(q<<4)|(disposable<<8)):0u);
                 ++s->budgetChecks;++s->checks;
                 if(map[cells-1]!=expected){
                     map[cells-1]=0;++s->budgetErrors;++s->errors;
@@ -2679,12 +2696,24 @@ void vkcf_av2_md_record(void* opaque,unsigned pass,unsigned intra,unsigned area,
 }
 unsigned vkcf_budget_delta(void* opaque,uint32_t word,unsigned layer,unsigned reference,unsigned room){
     auto s=static_cast<Session*>(opaque);
-    if(!s||!(s->budgetMode&1u)||(s->mode!=69&&s->mode!=71)||!(s->localMode&1u)||
-       s->failures||layer<3||layer>7||(word&0xfff80000u)!=0xb1000000u||((word>>12)&127u)>100)return 0;
-    const unsigned shift=reference?(layer==3?0u:4u):8u;
-    const unsigned delta=std::min(room,(word>>shift)&15u);
+    if(!s||!s->budgetMode||(s->mode!=69&&s->mode!=71)||!(s->localMode&1u)||
+       s->failures||!layer||layer>7||((word>>12)&127u)>100)return 0;
+    const bool adaptive=s->budgetMode>=7;
+    if(adaptive){
+        if((word&0xfc000000u)!=0xa8000000u||((word>>19)&127u)>100)return 0;
+        if(s->budgetMode==8&&layer<3)return 0;
+    }else if(!(s->budgetMode&1u)||layer<3||(word&0xfff80000u)!=0xb1000000u)return 0;
+    const unsigned shift=adaptive?(!reference?9:layer<3?0:layer==3?3:6):reference?(layer==3?0u:4u):8u;
+    const unsigned delta=std::min(room,(word>>shift)&(adaptive?7u:15u));
     ++s->budgetEligible;
     if(delta){++s->budgetChanged;s->budgetDelta+=delta;}
+    return delta;
+}
+unsigned vkcf_budget_picture(void* opaque,uint64_t poc,uint32_t word,unsigned layer,unsigned reference,unsigned room){
+    auto s=static_cast<Session*>(opaque);
+    const unsigned delta=vkcf_budget_delta(opaque,word,layer,reference,room);
+    if(s&&s->budgetMode>=7&&s->rate&&word)
+        s->rate->allocation({poc,layer,reference,word,room,delta});
     return delta;
 }
 void vkcf_frame_size(void* opaque,uint64_t poc,unsigned bytes,unsigned layer,unsigned qindex,

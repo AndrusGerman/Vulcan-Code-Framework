@@ -948,22 +948,52 @@ void makePairs(){
 // tile contributes two confidence votes; unclassified borders contribute 0.
 // The three offsets are for layer 3, higher references, and disposable frames.
 shared uint totals[128];
+// One reduction for the whole picture. Stable cells have four
+// individually predictable 8x8 children and little gain from splitting.
+shared uint consistentCells[128];
 void budget(){
     uint lane=gl_LocalInvocationIndex;
     uint base=(p.w/64)*(p.h/64)*p.refs*85;
     uint cells=((p.w+15)/16)*((p.h+15)/16);
     uint tiles=((p.w+63)/64)*((p.h+63)/64);
-    uint n=0;
-    for(uint i=lane;i<cells;i+=128u)n+=uint(bitCount((outData[base+i]>>14)&3u));
+    uint n=0,stable=0;
+    for(uint i=lane;i<cells;i+=128u){
+        uint votes=outData[base+i]>>10;
+        n+=uint(bitCount((votes>>4)&3u));
+        stable+=uint((votes&15u)==15u);
+    }
     totals[lane]=n;
+    consistentCells[lane]=stable;
     barrier();
     for(uint s=64u;s>0u;s>>=1){
-        if(lane<s)totals[lane]+=totals[lane+s];
+        if(lane<s){
+            totals[lane]+=totals[lane+s];
+            consistentCells[lane]+=consistentCells[lane+s];
+        }
         barrier();
     }
     if(lane==0u){
         uint confidence=totals[0]*50u/cells;
         uint tier=uint(confidence>=25u)+uint(confidence>=50u)+uint(confidence>=77u);
+        if(p.txMode>=7u){
+            // Partial 64x64 tiles have no local votes. Exclude them
+            // from instability while preserving the old confidence scale.
+            uint full=(p.w/64u)*(p.h/64u)*16u;
+            uint busy=(full-consistentCells[0])*100u/full;
+            uint stress=min(7u,(busy+1u)/2u+(100u-confidence)/14u);
+            uint early=0u,mid=tier>0u?tier-1u:0u,late=tier,last=2u*tier;
+            if(p.txMode!=8u){
+                // 8 audits the new statistics using budget1 decisions.
+                uint pressure=p.txMode==11u ? 2u*tier : stress;
+                early=min(7u,pressure/2u+(p.txMode==9u?2u:0u));
+                mid=min(7u,pressure+(p.txMode==9u?2u:1u));
+                late=min(7u,mid+1u);
+                last=min(7u,2u+pressure/2u);
+            }
+            uint offsets=early|(mid<<3)|(late<<6)|(last<<9);
+            outData[base+cells+9u*tiles]=0xa8000000u|(busy<<19)|(confidence<<12)|offsets;
+            return;
+        }
         uint extra=(tier!=0u&&p.tree==14u)?1u:0u;
         // Mode 17 preserves reference offsets but halves the increase
         // on pictures that will never be used as prediction references.

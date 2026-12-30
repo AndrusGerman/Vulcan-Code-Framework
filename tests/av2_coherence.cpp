@@ -281,6 +281,21 @@ int main(){
             if(((out[tc+14*nt+y*tx+x]>>(8*q))&255u)!=OpenMe::fanVote(tm,refs[0],x,y,q))return 93;
         std::printf("Spatial margin plus fan quadrants=%u\n",4*nt);
         const auto baseline=out;
+        for(unsigned policy:{7u,8u,9u,11u}){
+            txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
+                false,true,true,10,3,policy,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true);
+            unsigned score=0,stable=0;
+            for(unsigned k=0;k<tc;k++){
+                unsigned flags=(out[k]>>10)&63u;
+                score+=unsigned(flags>=31u)+unsigned(flags==63u);
+                stable+=unsigned((flags&15u)==15u);
+            }
+            const unsigned full=(tw/64)*(th/64)*16;
+            if(out.back()!=OpenMe::layerBudget(policy,score*50/tc,(full-stable)*100/full))return 113;
+            if(!std::equal(out.begin(),out.end()-1,baseline.begin()))return 114;
+            std::printf("Layer budget mode %u checked %u cells\n",policy,tc);
+        }
+        out=baseline;
         const unsigned rayCols=(tw+31)/32,rayRows=(th+31)/32;
         std::vector<uint32_t> ray(2*rayCols*rayRows+2,~0u);
         unsigned previousRayCount=0;
