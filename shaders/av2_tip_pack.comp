@@ -1,0 +1,46 @@
+#version 450
+// Each lane packs four 8x8 decisions. A group sums at most 512 SADs,
+// each bounded by 64*1023. The host combines groups with 64-bit counters.
+layout(local_size_x=128) in;
+layout(set=0,binding=1,std430) buffer Output { uint data[]; };
+layout(push_constant) uniform Config {uint pitch,cells,base,mask,limit;} p;
+shared uvec4 sums[128],counts[128];
+void main(){
+    uint id=gl_GlobalInvocationID.x,lane=gl_LocalInvocationIndex;
+    uvec4 sum=uvec4(0),count=uvec4(0);
+    if(id<p.cells){
+        uint first=(id/p.pitch)*4u*p.pitch+2u*(id%p.pitch);
+        uint value=0u;
+        for(uint q=0u;q<4u;q++){
+            uint at=4u*(first+(q&1u)+(q>>1)*2u*p.pitch);
+            uvec4 raw=uvec4(data[at],data[at+1],data[at+2],data[at+3]);
+            uvec4 c=raw&65535u;
+            uint flags=raw.w>>16;
+            uint best=min(c.x,c.y);
+            uint predicted=uint((flags&p.mask)!=0u);
+            uint clean=(flags>>2)&1u;
+            value|=(predicted|(clean<<4)|((flags&8u)<<5)|((flags&16u)<<8)|((flags&32u)<<11))<<q;
+            sum+=uvec4(best,best-min(best,c.z),c.w,1u);
+            count+=uvec4(predicted,clean,uint((flags&56u)!=0u),
+                uint(flags>p.limit || any(greaterThan(c,uvec4(64u*1023u)))));
+        }
+        data[p.base+id]=value;
+    }
+    sums[lane]=sum;
+    counts[lane]=count;
+    barrier();
+    for(uint n=64u;n>0u;n>>=1){
+        if(lane<n){
+            sums[lane]+=sums[lane+n];
+            counts[lane]+=counts[lane+n];
+        }
+        barrier();
+    }
+    if(lane==0u){
+        uint at=p.base+p.cells+8u*gl_WorkGroupID.x;
+        for(uint j=0u;j<4u;j++){
+            data[at+j]=sums[0][j];
+            data[at+4u+j]=counts[0][j];
+        }
+    }
+}

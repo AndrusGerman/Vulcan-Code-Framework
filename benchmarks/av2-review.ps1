@@ -843,6 +843,29 @@ function Assert-Av2Direct($Profile,[ValidateRange(0,2)][int]$Mode,[switch]$Expec
     }
 }
 
+function Assert-Av2TipPack($Profile,[switch]$Audit){
+    $a=$Profile.tip_pack
+    if(!$a){if($Audit){throw 'Missing TIP reduction audit'};return}
+    foreach($key in 'mode','frames','cells','groups','checked','errors'){
+        $v=$a.$key
+        if(($v -isnot [int] -and $v -isnot [long]) -or $v -lt 0){throw "Invalid TIP reduction counter $key"}
+    }
+    if($a.mode -ne (1+[int][bool]$Audit) -or $a.errors -or $a.checked -ne ([int][bool]$Audit*$a.cells)){
+        throw 'Invalid TIP reduction mode or comparison'
+    }
+    if(!$a.frames){
+        if($Audit -or $a.cells -or $a.groups){throw 'Empty TIP reduction'}
+        return
+    }
+    $r=$Profile.recon_gpu
+    $t=$Profile.tip_gpu
+    if($r.mode -notin 1,3,5,7 -or $t.mode -notin 1,3 -or $Profile.intra_gate -or
+       $a.frames -ne $r.frames -or $a.frames -ne $t.compute.calls -or
+       $a.cells -le 0 -or $a.cells%$a.frames -or 4L*$a.cells -ne $t.blocks -or
+       $a.groups -ne $a.frames*[math]::Ceiling($a.cells/$a.frames/128)){
+        throw 'Inconsistent TIP coverage'
+    }
+}
 function Assert-Av2LayerBudget($Profile,[int]$Mode){
     $votes=$Profile.reference_votes
     if($Mode -lt 13 -and $votes){throw 'Unexpected reference votes'}

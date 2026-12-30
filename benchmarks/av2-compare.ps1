@@ -31,6 +31,7 @@ $binary=$null
 $params=$null
 $planesSetting=$null
 $tipSetting=$null
+$packSetting=$null
 $budgetSetting=$null
 $reconSetting=$null
 $localSetting=$null
@@ -431,6 +432,10 @@ $cases=foreach($directory in $Directories){
                 throw "Invalid local profile $base"
             }
             $localSetting=[int]$row.localMode
+            Assert-Av2TipPack $p
+            if([int]$row.tipPack -ne [int]$p.tip_pack.mode -or [long]$row.tipPacked -ne [long]$p.tip_pack.cells -or
+               ($null -ne $packSetting -and [int]$row.tipPack -ne $packSetting)){throw "Inconsistent TIP packing $base"}
+            $packSetting=[int]$row.tipPack
             if([int]$row.tipMode -ne [int]$p.tip_gpu.mode -or $p.tip_gpu.differences -or
                [int]$row.tipCalls -ne [int]$p.tip_gpu.compute.calls -or
                [int]$row.tipSkipped -ne [int]$p.tip_gpu.skipped -or

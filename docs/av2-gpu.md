@@ -2782,3 +2782,35 @@ El control en C++ recorre los bloques en orden espacial y usa una matriz explíc
 El control de CPU y root27 reprodujeron las huellas de 3.37. AVM decodificó los cinco archivos, 1.200 imágenes en total sin errores y con 10 bits, rango limitado, CICP 9/16/9 y MDCV verificado. root33 redujo el número de hojas de 32×32 de 161.788 a 117.064. El tiempo acumulado entre hilos de PD1 bajó de 132,54 a 127,45 s. En la RTX el tiempo de búsqueda previa subió de 1,12 a 1,52 s. Se mantuvieron los 6.370 envíos totales. La actividad global media fue del 7,39 %, con un pico del 49 % y un máximo de 548 MiB. El tiempo total de GPU fue 5,34 s.
 
 Las 129 imágenes de menor actividad de root33 acumularon 101.172 bytes más que CPU en el registro de tasa. Las 42 de actividad más alta ahorraron 50.470 bytes y perdieron 1,573 puntos de media. En root27, SVT con CPU mantuvo TIP en las 129 imágenes de actividad mínima y el híbrido en 17. Es una asociación que conviene medir al cambiar solo el criterio de interpolación temporal. Ninguna variante supera conjuntamente los umbrales de velocidad, tamaño y calidad.
+
+## 3.39 · Reducción de la interpolación temporal en Vulkan
+
+El nuevo shader av2_tip_pack.comp agrupa en una palabra los indicadores de cuatro bloques de 8×8. Cada grupo de 128 hilos combina hasta 512 bloques y devuelve ocho enteros con los costes, contadores y errores. La suma más grande de un grupo está acotada por 512 × 64 × 1.023. La CPU acumula los totales de los grupos con 64 bits y conserva la decisión de activar TIP en la imagen. Se usa una barrera de escritura a lectura dentro del mismo envío de Vulkan. El mapa y los resúmenes ocupan una zona separada de las puntuaciones, los momentos, el refinamiento de vectores y la salida TIP8.
+
+La reducción está activa por defecto en las rutas compatibles con mapas de reconstrucción. Si falta espacio, se necesita la auditoría escalar original o se usan las decisiones espaciales intra, se conserva el recorrido anterior. VKCF_AV2_TIP_PACK=0 permite desactivarla. El modo 2 compara el mapa completo y los totales con C++ antes de publicar. El banco de rendimiento rechaza ese modo de diagnóstico y comprueba la cobertura declarada.
+
+### Corrección
+
+Pasaron los ensayos TIP con SwiftShader y validación de sincronización, incluidas las cuatro políticas activas de reconstrucción. Las pruebas rechazaron 28 perfiles alterados. En la RTX, probe339-tip auditó 200 imágenes con TIP, 25.920.000 bloques de 8×8, 6.480.000 palabras de mapa y 50.800 grupos. No hubo diferencias. El vídeo coincidió por SHA-256 con el control margin7. El lote de GPU más largo duró 30,86 ms.
+
+### Medición de la reducción
+
+En loop339-scene240 las dos salidas que conservaron tip3 reprodujeron las huellas, las sumas de coste y los recuentos de TIP de loop337-scene240. En 199 imágenes de 3840×2160 se pasó de recorrer 412.646.400 bytes de puntuaciones a consultar 27.407.872 bytes de mapas y sumas, un 93,36 % menos para este recorrido. Es el tamaño lógico de las lecturas de CPU. No incluye las copias de momentos, ni representa el tráfico PCIe medido o el ahorro de tiempo total. La función pasó de 3,635 a 3,286 s con budget23 y de 3,354 a 3,164 s con budget9, comparando ejecuciones distintas sin aislar la variación de frecuencia.
+
+### Efecto de conservar más predicciones temporales
+
+Una ronda por ruta de 240 imágenes 4K HDR10, preset 5, CRF 132, LP 0 y API de fotogramas. Se usó root27 en todas las rutas híbridas. Cada par de políticas TIP coincidió en demanda, actividad y ajustes de cuantización. El tiempo incluye arranque y vaciado. Se midió VMAF sobre SDR 1080p con mapeo tonal y PSNR en 4K.
+
+| Ruta | Segundos | Velocidad | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 165,890 | 1,000× | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| tip3 budget23 | 79,882 | 2,077× | 1.939.772 | 7,69 % | 95,462 | 1,073 | 52,670 dB |
+| tip1 budget23 | 80,173 | 2,069× | 1.931.872 | 7,25 % | 95,512 | 1,023 | 52,699 dB |
+| tip3 budget9 | 77,902 | 2,129× | 1.861.767 | 3,36 % | 95,220 | 1,315 | 52,544 dB |
+| tip1 budget9 | 86,043 | 1,928× | 1.851.189 | 2,77 % | 95,262 | 1,273 | 52,571 dB |
+
+Se verificaron las huellas de los cinco archivos. AVM decodificó las 1.200 imágenes sin errores, con 10 bits, rango limitado, CICP 9/16/9 y MDCV coincidente.
+
+Con budget23, tip1 conservó 122 de 199 oportunidades frente a 74 con tip3. Se recuperaron 0,050 puntos VMAF y se ahorraron 7.900 bytes por 0,291 s adicionales. En las 129 imágenes de menor actividad, el uso de TIP aumentó de 17 a 53, el exceso en el registro de tasa bajó de 98.698 a 90.097 bytes y la pérdida media pasó de 1,075 a 1,008. Con budget9, tip1 conservó 45 oportunidades adicionales y costó 8,142 s más. Son mediciones exploratorias. El dispositivo registró una media global del 6,24 %, un pico del 48 % y 548 MiB máximos en tip1 budget23. El tiempo de GPU de sus 6.368 envíos sumó 5,37 s.
+
+La ruta tip1 budget23 requiere ahorrar al menos 40.577 bytes y recuperar más de 0,02294 puntos de VMAF en esta muestra. El siguiente experimento debe distinguir las referencias que sostienen secuencias estables de las que solo reciben votos aislados. Las 44 imágenes con actividad 1–2 acumularon 78.020 bytes adicionales para una pérdida media de 0,425. En las 42 imágenes de actividad 6–7 se ahorraron 39.267 bytes con pérdida de 1,513. La redistribución debe considerar esa diferencia y el coste de las referencias usadas por ambos grupos.

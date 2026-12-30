@@ -612,6 +612,9 @@ int main(){
     if(!momentTest(1)||!momentTest(2)||!momentTest(1,true)){std::fprintf(stderr,"TIP moments failed\n");return 1;}
     for(unsigned i=1;i<=4;i++)if(!mosaicTest(i)){std::fprintf(stderr,"Partition map %u failed\n",i);return 1;}
     for(unsigned i=1;i<=4;i++)if(!lrTest(i)){std::fprintf(stderr,"LR probe %u failed\n",i);return 1;}
+    SetEnvironmentVariableA("VKCF_AV2_TIP_PACK","2");
+    for(unsigned i:{1u,3u,5u,7u})if(!mapTest(i)){std::fprintf(stderr,"TIP reduction %u failed\n",i);return 1;}
+    SetEnvironmentVariableA("VKCF_AV2_TIP_PACK","1");
     for(unsigned i=1;i<=8;i++)if(!mapTest(i)){std::fprintf(stderr,"map %u failed\n",i);return 1;}
     if(!rowTest()||!budgetTest()||!isolation()||!run(2)||!run(1)||!run(3)){std::fprintf(stderr,"TIP probe failed\n");return 1;}
     return 0;

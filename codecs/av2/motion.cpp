@@ -315,7 +315,7 @@ struct Session {
     Counter screened{0},screenPixels{0},screenRejected{0},avoided{0},screenChecks{0},screenErrors{0};
     Counter centerRefs{0},centerTiles{0},centerUsed{0},centerErrors{0},centerPixels{0};
     std::unique_ptr<av2::CdefMap> cdefMap;
-    vk::UniquePipeline centerPipe,jointPipe,tipPipe,tip8Pipe,rmvPipe,lrPipe,tplPipe,tplWidePipe;
+    vk::UniquePipeline centerPipe,jointPipe,tipPipe,tipPackPipe,tip8Pipe,rmvPipe,lrPipe,tplPipe,tplWidePipe;
     const unsigned lrMode=[](){
         char v[2]{};
         if(GetEnvironmentVariableA("VKCF_AV2_LR",v,2)!=1||v[0]<'1'||v[0]>'4')return 0u;
@@ -371,6 +371,12 @@ struct Session {
         if(GetEnvironmentVariableA("VKCF_AV2_TIP",v,2)!=1)return 0;
         return v[0]>='1'&&v[0]<='4'?v[0]-'0':0;
     }();
+    const unsigned tipPack=[](){
+        char v[2]{};
+        if(GetEnvironmentVariableA("VKCF_AV2_TIP_PACK",v,2)!=1)return 1u;
+        return v[0]=='2'?2u:v[0]=='0'?0u:1u;
+    }();
+    Counter tipPackFrames{0},tipPackCells{0},tipPackGroups{0},tipPackVerified{0},tipPackErrors{0};
     Counter tipBlocks{0},tipGain{0},tipSingle{0},tipDelta{0},tipSkipped{0},tipProposed{0};
     std::unique_ptr<av2::TipRows> rowPool;
     bool rowAudit=false;
@@ -1062,6 +1068,9 @@ struct Session {
             {"cache_bytes",field?uint64_t(field->engine.residentSlots)*field->w*field->h*2:0ull},
             {"references",tplRefs.load()},{"submits",tplSubmits.load()},{"uploaded_bytes",tplUploaded.load()},
             {"consumed",tplUsed.load()},{"fallback",tplNative.load()},{"checked",tplChecked.load()},{"differences",tplWrong.load()}};
+        if(tipMode&&tipPack)j["tip_pack"]={{"mode",tipPack},{"frames",tipPackFrames.load()},
+            {"cells",tipPackCells.load()},{"groups",tipPackGroups.load()},
+            {"checked",tipPackVerified.load()},{"errors",tipPackErrors.load()}};
         if(tipMode)j["tip_gpu"]={{"mode",tipMode},{"bypassed",tipBypassed.load()},{"compute",tipExec.dump()},{"blocks",tipBlocks.load()},
             {"bidirectional",tipBidir.load()},{"gain",tipGain.load()},{"single",tipSingle.load()},
             {"delta",tipDelta.load()},{"proposed",tipProposed.load()},{"skipped",tipSkipped.load()},
@@ -1865,14 +1874,35 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
             cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(cfg),cfg);
             cmd.dispatch(pitch,rows,1);
         }
-        g.finish();
-        auto scores=static_cast<const uint32_t*>(g.output.ptr);
         const bool reuse=map&&s->reconMode&&pitch==w/16&&rows==h/16&&words>=cells+1&&
             w==16*pitch&&h==16*rows&&!vkcf_center_enabled(s);
         const bool audit=s->tipMode==2 || (reuse&&!(s->reconMode&1u));
+        // Output slices: scores, moments, refined MV, TIP8, packed cells
+        // and finally eight words per group. Never overwrite another consumer.
+        const unsigned packBase=tip8Base+blocks,groups=(cells+127)/128;
+        const bool pack=s->tipPack&&reuse&&!audit&&!intraGate&&
+            (packBase+cells+8*groups)*sizeof(uint32_t)<=g.outputCapacity;
+        if(pack){
+            if(!s->tipPackPipe){
+                static const uint32_t code[]=
+#include "av2_tip_pack.inc"
+                ;
+                s->tipPackPipe=compute::kernel(*g.device,*g.layout,code,sizeof(code));
+            }
+            auto cs=vk::PipelineStageFlagBits::eComputeShader;
+            vk::MemoryBarrier dep(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eShaderRead);
+            cmd.pipelineBarrier(cs,cs,{},1,&dep,0,nullptr,0,nullptr);
+            const uint32_t cfg[]={pitch,cells,packBase,((s->reconMode-1)&2u)?2u:1u,transform?63u:7u};
+            cmd.bindPipeline(cp,*s->tipPackPipe);
+            cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(cfg),cfg);
+            cmd.dispatch(groups,1,1);
+        }
+        g.finish();
+        auto scores=static_cast<const uint32_t*>(g.output.ptr);
         unsigned votes=0,clean=0,shortlist=0;
         uint64_t single=0,gain=0,disagree=0,differences=0;
-        for(unsigned i=0;i<blocks;i++){
+        const bool verifyPack=pack&&s->tipPack==2;
+        if(!pack||verifyPack)for(unsigned i=0;i<blocks;i++){
             const auto raw=scores+4*i;
             const unsigned grade=raw[3]>>22;
             if(grade>(intraGate?3u:0u)){s->failed(__func__,__LINE__);return 0;}
@@ -1969,6 +1999,31 @@ int vkcf_tip_predict(void* opaque,unsigned w,unsigned h,const uint16_t* src,unsi
             single+=best;
             gain+=best-std::min(best,cost[2]);
             disagree+=cost[3];
+        }
+        if(pack){
+            auto packed=scores+packBase;
+            uint64_t sum[8]{};
+            for(unsigned i=0;i<groups;i++){
+                const auto row=packed+cells+i*8;
+                for(unsigned k=0;k<8;k++)sum[k]+=row[k];
+                if(row[3]!=4*std::min(128u,cells-128*i)||row[7]||row[1]>row[0]||
+                   row[0]>row[3]*65472u||row[2]>row[3]*65472u||
+                   row[4]>row[3]||row[5]>row[3]||row[6]>row[3]){
+                    s->failed(__func__,__LINE__);return 0;
+                }
+            }
+            if(verifyPack){
+                s->tipPackVerified+=cells;
+                if(single!=sum[0]||gain!=sum[1]||disagree!=sum[2]||votes!=sum[4]||
+                   clean!=sum[5]||shortlist!=sum[6]||!std::equal(packed,packed+cells,map+1)){
+                    ++s->tipPackErrors;++s->errors;s->failed(__func__,__LINE__);return 0;
+                }
+            }else{
+                single=sum[0];gain=sum[1];disagree=sum[2];
+                votes=unsigned(sum[4]);clean=unsigned(sum[5]);shortlist=unsigned(sum[6]);
+                std::memcpy(map+1,packed,cells*sizeof(uint32_t));
+            }
+            ++s->tipPackFrames;s->tipPackCells+=cells;s->tipPackGroups+=groups;
         }
         if(intraGate){
             ++s->gateMaps;s->gateTiles+=blocks;
@@ -2130,7 +2185,7 @@ unsigned vkcf_cdef_dispatch(void* opaque,const uint16_t* src,unsigned stride,uns
             if(!s->field||w>s->field->w||h>s->field->h||(chroma?6u:trial?4u:2u)*w*h>s->scratchBytes(s->field->w,s->field->h))return 0;
         }else if(!s->field||w!=s->field->w||h!=s->field->h){
             const auto t=vkcf_me_clock();
-            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tipPackPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->field=std::make_unique<av2::Field>(w,h,(uvMode?6:trialMode?4:2)*w*h,(uvMode?124:trialMode?44:4)*blocks,false,0,s->diagnostic);
             char enable[2]{};
             if(GetEnvironmentVariableA("VKCF_AV2_TIMELINE",enable,2)==1&&enable[0]=='1')
@@ -2824,7 +2879,7 @@ int vkcf_av2_field(void* opaque,const uint8_t* data,uint32_t stride,uint32_t w,u
         if(!s->field||s->field->w!=w||s->field->h!=h){
             auto t=vkcf_me_clock();
             const bool fused=s->route>=11;
-            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
+            s->centerPipe.reset();s->cdefMap.reset();s->jointPipe.reset();s->tipPipe.reset();s->tipPackPipe.reset();s->tip8Pipe.reset();s->rmvPipe.reset();s->lrPipe.reset();s->tplPipe.reset();s->tplWidePipe.reset();
             s->gdf.reset();
             s->temporal.reset();
             s->open.reset();

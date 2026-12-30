@@ -638,6 +638,7 @@ for($round=0;$round -lt $Rounds;$round++){
             $budget.qindex_delta -gt 8*$budget.changed -or $budget.qindex_delta -lt $budget.changed -or
             ($budgetMode -in 2,4,6 -and $budget.eligible) -or
             ($budgetMode -in 1,3,5,7,9,11,13,15,17,19,21,23 -and !$budget.changed)))){throw "Invalid GPU rate budget $prefix"}
+        Assert-Av2TipPack $p
         $tip=$p.tip_gpu
         $recon=$p.recon_gpu
         $auditRecon=$reconMode -in 2,4,6,8
@@ -928,6 +929,7 @@ for($round=0;$round -lt $Rounds;$round++){
             budgetMode=$budgetMode;budgetMaps=$budget.maps;budgetChanged=$budget.changed;budgetDelta=$budget.qindex_delta;
             satdBlocks=$recon.satd_blocks;satdVotes=$recon.satd_votes;satdQueries=$recon.satd_queries;satdShortcuts=$recon.satd_shortcuts;
             reconMode=$reconMode;reconFrames=$recon.frames;reconVotes=$recon.votes;reconBlocks=$recon.blocks;reconMotion=$recon.motion;reconRefine=$recon.refine;
+            tipPack=[int]$p.tip_pack.mode;tipPacked=[long]$p.tip_pack.cells
             tipBypassed=$tip.bypassed;tipMode=$tipMode;tipCalls=$tip.compute.calls;tipSkipped=$tip.skipped;tipBlocks=$tip.blocks;tipMs=$tip.compute.ms;
             localMode=[int]$localGpu.mode;localCells=$localGpu.cells;localStable=$localGpu.stable;localChecked=$localGpu.checked;
             localInter=$localGpu.inter;localClear=$localGpu.clear;localWarpSkip=$localGpu.warp_skipped;

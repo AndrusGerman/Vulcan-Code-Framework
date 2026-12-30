@@ -14,6 +14,7 @@ param([Parameter(Mandatory)][string]$Source,
       [ValidateRange(0,6)][int]$Scout=0,
       [ValidateRange(0,2)][int]$Origin=0,
       [ValidateRange(0,6)][int]$Ray=0,
+      [switch]$AuditTipPack,
       [ValidateRange(0,36)][int]$RootMode=0,
       [ValidateSet(1,8,14)][int]$BudgetMode=1,
       [ValidateRange(0,8)][int]$Phase=0,
@@ -73,6 +74,7 @@ $settings=@{
     VKCF_AV2_CONTEST="$Policy"
     VKCF_AV2_LOCAL='3'
     VKCF_AV2_TIP='3'
+    VKCF_AV2_TIP_PACK=if($AuditTipPack){'2'}else{'1'}
     VKCF_AV2_RECON='1'
     VKCF_AV2_BUDGET="$BudgetMode"
     VKCF_AV2_ROWS='6'
@@ -152,6 +154,7 @@ try{
     Assert-Av2Origin $p $Origin
     Assert-Av2Ray $p $Ray
     Assert-Av2Seed $p $RootMode -Spatial
+    Assert-Av2TipPack $p -Audit:$AuditTipPack
     Assert-Av2Phase $p $Phase
     Assert-Av2Fan $p $Fan
     Assert-Av2IntraGate $p $IntraGate
