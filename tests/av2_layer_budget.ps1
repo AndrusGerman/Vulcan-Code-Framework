@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 Assert-Av2LayerBudget @{} 0
 $bad=0
 # At 85% confidence and 3% unstable cells, load=3 and tier=3.
-foreach($mode in 7,8,9,11,13,14,15,17){
+foreach($mode in 7,8,9,11,13,14,15,17,19,21,23){
     $q=switch($mode){
         7 {1,4,5,3}
         8 {0,2,3,6}
@@ -14,8 +14,12 @@ foreach($mode in 7,8,9,11,13,14,15,17){
         14 {0,2,3,6}
         15 {3,5,6,3}
         17 {3,5,6,3}
+        19 {3,4,5,3}
+        21 {3,4,5,1}
+        23 {3,4,5,0}
     }
-    $word=0xa8000000L+3*524288+85*4096+$q[0]+8*$q[1]+64*$q[2]+512*$q[3]
+    $busy=if($mode -ge 19){1}else{3}
+    $word=0xa8000000L+$busy*524288+85*4096+$q[0]+8*$q[1]+64*$q[2]+512*$q[3]
     foreach($case in 'ok','inactive','other','tag','bit','percent','negative','fractional','same','wrong','ref','cap','delta','total','incomplete','missing','unknown','mixed','truncated','usage','credit','headroom','hist','coverage','audit','totalBoost'){
         $b=@{mode=$mode;maps=6;checked=6;differences=0;changed=0;eligible=0;qindex_delta=0}
         $t=@{pictures=@();allocation=@();count=6}
@@ -27,7 +31,7 @@ foreach($mode in 7,8,9,11,13,14,15,17){
         foreach($i in 0..5){
             $r=[int]($i -lt 5)
             $t.pictures+=@{poc=$i;layer=$i;reference=$r}
-            $delta=@(0,$q[0],$q[0],$q[1],$q[2],1)[$i]
+            $delta=@(0,$q[0],$q[0],$q[1],$q[2],[int]($q[3] -gt 0))[$i]
             $t.allocation+=@{poc=$i;layer=$i;reference=$r;word=$word;room=if($r){20}else{1};delta=$delta}
             if($mode -ge 13){
                 $t.allocation[$i].demand=@(1024,384,128,64,1,0)[$i]
@@ -37,6 +41,9 @@ foreach($mode in 7,8,9,11,13,14,15,17){
                     14 {0,0,0,0,0,0}
                     15 {3,6,3,0,0,0}
                     17 {3,7,4,1,0,0}
+                    19 {3,6,3,0,0,0}
+                    21 {3,7,4,1,0,0}
+                    23 {3,9,6,3,0,0}
                 }
                 $t.allocation[$i].boost=$v[$i]
                 $p.reference_votes.boost+=$v[$i]

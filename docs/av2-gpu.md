@@ -2726,3 +2726,33 @@ loop336-scene240, una ronda por ruta, 240 imágenes HDR10 3840×2160, preset 5, 
 Las tres políticas coincidieron en la demanda de las 238 imágenes. budget15 recuperó 0,487 puntos frente a budget9 y gastó 196.067 bytes adicionales. De las 112 imágenes sin uso como referencia, la pérdida media bajó de 1,38 a 0,96 puntos sin alterar sus incrementos de cuantización. budget15 registró un uso global medio del dispositivo del 6,91 %, un pico del 40 % y 565 MiB máximos. El tiempo de GPU sumó 4,65 s en 6.275 envíos. AVM decodificó las 1.200 imágenes sin errores. Se conservaron los 10 bits, el rango limitado, CICP 9/16/9 y MDCV.
 
 Al comparar budget15 con budget9, en las 129 imágenes de actividad mínima se recuperaron 0,531 puntos de VMAF por 26.010 bytes adicionales. Para las 29 de actividad máxima, la recuperación fue de 0,357 puntos por 114.434 bytes. Estas cifras incluyen los efectos de las referencias sobre otras imágenes. La prueba siguiente debe limitar el refuerzo según la actividad y la demanda conjuntamente. Ninguna política de esta ronda cumple los tres requisitos a la vez.
+
+## 3.37 · Asignación por actividad y demanda temporal
+
+En las imágenes de actividad de 0 a 2, budget19 protege las referencias como budget15. En el resto conserva los ajustes de budget9. El shader calcula los cuatro incrementos en el mismo envío y el host lee el de la capa 3 para distinguir los dos grupos. Se comprueba la equivalencia con el cálculo a partir de los porcentajes originales.
+
+En el grupo de menor actividad, budget21 y budget23 refuerzan las referencias con demanda de al menos 64/256 de imagen en una y tres unidades adicionales respectivamente, antes de dividir la bonificación de la capa base. Para las imágenes de ese grupo sin uso como referencia, los incrementos quedan en uno y cero. En el grupo de mayor actividad se aumentan en dos unidades los incrementos de las capas 1 y 2 y de las imágenes sin reutilización, con tope de siete. Las demás capas superiores usan siete.
+
+### Pruebas
+
+La prueba con SwiftShader comparó el resultado del shader con C++ en ambos órdenes de referencias. El verificador de presupuestos rechazó 275 casos inválidos. En la RTX, probe337-budget14 comprobó la segunda escena, action240. Se reprodujo la huella de margin7 de loop323-action240. Coincidieron los 1.666 contadores de 238 imágenes inter con 7.334.693 votos de bloques. La auditoría comprobó además 121.380 árboles. El lote más largo duró 38,71 ms. La demanda máxima fue de 1.880/256 imágenes en la referencia 96. Esta es una prueba de corrección independiente de la comparación de velocidad.
+
+### Rendimiento exploratorio
+
+loop337-scene240, 240 imágenes 4K HDR10 de Shang-Chi, una ronda por ruta. CPU SIMD y rutas híbridas con preset 5, CRF 132, LP 0 y la API de fotogramas. Los tiempos de codificación incluyen inicio y vaciado. VMAF se calcula en SDR 1080p con mapeo tonal y PSNR en 4K. Las diferencias de VMAF se expresan como pérdida frente a CPU.
+
+| Ruta | Segundos | Velocidad | Bytes | Exceso | VMAF | Pérdida | PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU SIMD | 161,274 | 1,000× | 1.801.234 | — | 96,534 | — | 53,638 dB |
+| root27 budget9 | 74,548 | 2,163× | 1.861.767 | 3,36 % | 95,220 | 1,315 | 52,544 dB |
+| root27 budget19 | 77,564 | 2,079× | 1.924.046 | 6,82 % | 95,371 | 1,163 | 52,649 dB |
+| root27 budget21 | 82,196 | 1,962× | 1.907.333 | 5,89 % | 95,343 | 1,191 | 52,595 dB |
+| root27 budget23 | 79,310 | 2,033× | 1.939.772 | 7,69 % | 95,462 | 1,073 | 52,670 dB |
+
+Se verificaron las huellas SHA-256 antes de la decodificación. AVM decodificó las 1.200 imágenes sin errores y confirmó 10 bits, rango limitado, CICP 9/16/9 y los mismos datos MDCV en los cinco flujos.
+
+Las tres variantes coincidieron en actividad y demanda para las 238 imágenes inter. budget23 recuperó 0,242 puntos frente a budget9 y añadió 78.005 bytes. Para cumplir el límite de 1.891.295 bytes tendría que ahorrar 48.477 bytes y recuperar más de 0,0726 puntos adicionales. Las 129 imágenes de actividad cero recuperaron en promedio 0,408 puntos a cambio de 60.067 bytes. Las 42 imágenes de actividad 6–7 perdieron otros 0,326 puntos a cambio de ahorrar 27.562 bytes. Los resultados incluyen propagación temporal.
+
+budget23 registró un uso medio del dispositivo del 6,54 %, un pico del 47 % y 565 MiB de VRAM máxima registrada. El perfilador acumuló 5,19 s de trabajo Vulkan en 6.370 envíos. La etapa de decisión de modos estuvo activa 41,13 s, incluidos 15,16 s sin otras etapas medidas simultáneamente. Estas medidas pueden solaparse. La ejecución sigue siendo híbrida. La siguiente prueba debe reducir el coste de las predicciones y particiones que generan más residuo en referencias de movimiento complejo. Aumentar de nuevo su cuantización compromete demasiado la calidad.
+
+Ninguna variante se aprueba para convertir la película. La prueba sostenida exige al menos dos rondas alternadas en dos escenas, identidad de los flujos en cada ruta y el cumplimiento simultáneo de velocidad mínima de 2×, tamaño máximo del 105 % y pérdida inferior a un punto de VMAF.

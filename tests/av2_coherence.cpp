@@ -295,7 +295,7 @@ int main(){
             if(!std::equal(out.begin(),out.end()-1,baseline.begin()))return 114;
             std::printf("Layer budget mode %u checked %u cells\n",policy,tc);
         }
-        for(unsigned policy:{13u,14u,15u,17u}){
+        for(unsigned policy:{13u,14u,15u,17u,19u,21u,23u}){
             txMe.run(txGpu,0,tm,refs,tw,th,false,3,out.data(),out.data()+tc,
                 false,true,true,10,3,policy,false,3,false,0,17,0,nullptr,nullptr,5,1,0,13,0,0,true,false,false,true);
             const auto expected=OpenMe::referenceVotes(tm,out.data(),(tw+15)/16);
@@ -306,6 +306,14 @@ int main(){
                 sum+=bins[r];
             }
             if(!sum||bins[7]!=0xd6000007u||bins[8])return 116;
+            unsigned score=0,stable=0;
+            for(unsigned k=0;k<tc;k++){
+                const unsigned flags=(out[k]>>10)&63u;
+                score+=(flags>=31u)+(flags==63u);
+                stable+=(flags&15u)==15u;
+            }
+            const unsigned full=(tw/64)*(th/64)*16;
+            if(out.back()!=OpenMe::layerBudget(policy,score*50/tc,(full-stable)*100/full))return 118;
             for(unsigned k=0;k+1<out.size();k++)
                 if((k<tc+9*nt||k>=tc+9*nt+9)&&baseline[k]!=out[k])return 117;
             std::printf("Reference votes mode %u covered %u cells\n",policy,sum);

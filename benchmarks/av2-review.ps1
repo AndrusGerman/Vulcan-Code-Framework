@@ -852,7 +852,7 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         if($t.allocation){throw 'Unexpected adaptive picture budgets'}
         return
     }
-    if($Mode -notin 7,8,9,11,13,14,15,17 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
+    if($Mode -notin 7,8,9,11,13,14,15,17,19,21,23 -or $b.mode -ne $Mode -or !$b.maps -or $b.maps -ne $b.checked -or
        $b.maps -ne $Profile.open_me.frames -or $b.differences -or !$b.changed -or !$b.eligible){
         throw 'Incomplete picture budget map'
     }
@@ -892,8 +892,12 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
         if($Mode -in 8,14){$q=@(0,[Math]::Max(0,$tier-1),$tier,(2*$tier))}
         else{
             $pressure=if($Mode -eq 11){2*$tier}else{[Math]::Min(7,[int]((($busy+1) -shr 1)+[Math]::Floor((100-$confidence)/14)))}
-            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -in 9,13,15,17))
-            $q=@((($pressure -shr 1)+2*[int]($Mode -in 9,13,15,17)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
+            $mid=[Math]::Min(7,$pressure+1+[int]($Mode -in 9,13,15,17,19,21,23))
+            $q=@((($pressure -shr 1)+2*[int]($Mode -in 9,13,15,17,19,21,23)),$mid,[Math]::Min(7,$mid+1),(2+($pressure -shr 1)))
+        }
+        if($Mode -in 21,23){
+            if($pressure -lt 3){$q[3]=[int]($Mode -eq 21)}
+            else{$q=@(($q[0]+2),7,7,($q[3]+2))}
         }
         foreach($i in 0..3){if((($a.word -shr (3*$i)) -band 7) -ne $q[$i]){throw 'Wrong Vulkan layer offset'}}
         $delta=0
@@ -918,6 +922,9 @@ function Assert-Av2LayerBudget($Profile,[int]$Mode){
                 14 {0}
                 15 {3*$rank}
                 17 {3*$rank+[int]($a.demand -ge 64)}
+                19 {if($pressure -le 2){3*$rank}else{0}}
+                21 {if($pressure -le 2){3*$rank+[int]($a.demand -ge 64)}else{0}}
+                23 {if($pressure -le 2){3*$rank+3*[int]($a.demand -ge 64)}else{0}}
             }
             if(!$a.layer -and $Mode -ne 17){$boost=$boost -shr 1}
             $boost=[Math]::Min([long]$boost,[long]$a.headroom+$delta)

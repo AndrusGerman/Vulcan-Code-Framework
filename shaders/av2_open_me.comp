@@ -1011,6 +1011,18 @@ void budget(){
                 mid=min(7u,pressure+(compact?2u:1u));
                 late=min(7u,mid+1u);
                 last=min(7u,2u+pressure/2u);
+                // Keep mid <= 4 as the low-activity indicator. Spend
+                // more on smooth pictures, less on expensive motion.
+                if(p.txMode>=21u){
+                    if(pressure<=2u){
+                        last=p.txMode==23u?0u:1u;
+                    }else{
+                        early=min(7u,early+2u);
+                        mid=min(7u,mid+2u);
+                        late=7u;
+                        last=min(7u,last+2u);
+                    }
+                }
             }
             uint offsets=early|(mid<<3)|(late<<6)|(last<<9);
             outData[base+cells+9u*tiles]=0xa8000000u|(busy<<19)|(confidence<<12)|offsets;

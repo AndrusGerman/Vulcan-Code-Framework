@@ -379,7 +379,8 @@ struct Session {
     const unsigned budgetMode=[](){
         char v[3]{};
         DWORD n=GetEnvironmentVariableA("VKCF_AV2_BUDGET",v,3);
-        if(n==2&&v[0]=='1'&&(v[1]=='1'||v[1]=='3'||v[1]=='4'||v[1]=='5'||v[1]=='7'))
+        if(n==2&&v[0]=='2'&&(v[1]=='1'||v[1]=='3'))return 20u+unsigned(v[1]-'0');
+        if(n==2&&v[0]=='1'&&(v[1]=='1'||v[1]=='3'||v[1]=='4'||v[1]=='5'||v[1]=='7'||v[1]=='9'))
             return 10u+unsigned(v[1]-'0');
         if(n!=1||v[0]<'1'||v[0]>'9')return 0u;
         return unsigned(v[0]-'0');
@@ -2747,6 +2748,10 @@ int vkcf_budget_picture(void* opaque,uint64_t poc,uint32_t word,unsigned layer,u
         if(s->budgetMode==13)boost=rank*2;
         else if(s->budgetMode==15)boost=rank*3;
         else if(s->budgetMode==17)boost=rank*3+(demand>=64);
+        else if(s->budgetMode>=19&&((word>>3)&7u)<=4u){
+            boost=rank*3;
+            if(s->budgetMode>=21&&demand>=64)boost+=s->budgetMode==23?3:1;
+        }
         if(!layer)boost=s->budgetMode==17?boost:boost/2;
         boost=std::min(boost,headroom+delta);
         s->demandBoost+=boost;
